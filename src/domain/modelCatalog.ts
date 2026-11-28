@@ -1,3 +1,4 @@
+import rawDefaultProviders from "./default-providers.json";
 import { type ProviderConfig, type ProviderId, isProviderId } from "./types.ts";
 
 export type VendorId =
@@ -104,148 +105,30 @@ function mustProviderId(raw: string): ProviderId {
   return raw;
 }
 
-export const MODEL_PRESETS: readonly ModelPreset[] = [
-  {
-    id: mustProviderId("prov-ollama"),
-    vendor: "ollama",
-    shortLabel: "Qwen 2.5 14B",
-    kind: "ollama",
-    name: "Ollama · Qwen 2.5 14B",
-    baseUrl: "http://localhost:11434",
-    apiKeyRef: "",
-    model: "qwen2.5:14b",
-  },
-  {
-    id: mustProviderId("prov-lmstudio"),
-    vendor: "lmstudio",
-    shortLabel: "Qwen 2.5 14B (LM Studio)",
-    kind: "openai-compatible",
-    name: "LM Studio · Qwen 2.5 14B",
-    baseUrl: "http://localhost:1234/v1",
-    apiKeyRef: "",
-    model: "qwen2.5-14b-instruct",
-  },
-  {
-    id: mustProviderId("prov-openai"),
-    vendor: "openai",
-    shortLabel: "GPT-6.2 Sol",
-    kind: "openai-compatible",
-    name: "OpenAI · GPT-6.2 Sol",
-    baseUrl: "https://api.openai.com/v1",
-    apiKeyRef: "key:openai",
-    model: "gpt-6.2-sol",
-  },
-  {
-    id: mustProviderId("prov-openai-gpt6-luna"),
-    vendor: "openai",
-    shortLabel: "GPT-6 Luna",
-    kind: "openai-compatible",
-    name: "OpenAI · GPT-6 Luna",
-    baseUrl: "https://api.openai.com/v1",
-    apiKeyRef: "key:openai",
-    model: "gpt-6-luna",
-  },
-  {
-    id: mustProviderId("prov-openai-gpt62-astra"),
-    vendor: "openai",
-    shortLabel: "GPT-6.2 Astra",
-    kind: "openai-compatible",
-    name: "OpenAI · GPT-6.2 Astra",
-    baseUrl: "https://api.openai.com/v1",
-    apiKeyRef: "key:openai",
-    model: "gpt-6.2-astra",
-  },
-  {
-    id: mustProviderId("prov-anthropic"),
-    vendor: "anthropic",
-    shortLabel: "Claude Sonnet 5.5",
-    kind: "anthropic",
-    name: "Anthropic · Claude Sonnet 5.5",
-    baseUrl: "https://api.anthropic.com",
-    apiKeyRef: "key:anthropic",
-    model: "claude-sonnet-5-5",
-  },
-  {
-    id: mustProviderId("prov-anthropic-haiku-55"),
-    vendor: "anthropic",
-    shortLabel: "Claude Haiku 5.5",
-    kind: "anthropic",
-    name: "Anthropic · Claude Haiku 5.5",
-    baseUrl: "https://api.anthropic.com",
-    apiKeyRef: "key:anthropic",
-    model: "claude-haiku-5-5",
-  },
-  {
-    id: mustProviderId("prov-anthropic-opus-55"),
-    vendor: "anthropic",
-    shortLabel: "Claude Opus 5.5",
-    kind: "anthropic",
-    name: "Anthropic · Claude Opus 5.5",
-    baseUrl: "https://api.anthropic.com",
-    apiKeyRef: "key:anthropic",
-    model: "claude-opus-5-5",
-  },
-  {
-    id: mustProviderId("provider-deepseek"),
-    vendor: "deepseek",
-    shortLabel: "DeepSeek V4.1 Flash",
-    kind: "openai-compatible",
-    name: "DeepSeek · DeepSeek V4.1 Flash",
-    baseUrl: "https://api.deepseek.com/v1",
-    apiKeyRef: "deepseek",
-    model: "deepseek-v4.1-flash-1017",
-  },
-  {
-    id: mustProviderId("prov-deepseek-v4-pro"),
-    vendor: "deepseek",
-    shortLabel: "DeepSeek V4 Pro",
-    kind: "openai-compatible",
-    name: "DeepSeek · DeepSeek V4 Pro",
-    baseUrl: "https://api.deepseek.com/v1",
-    apiKeyRef: "deepseek",
-    model: "deepseek-v4-pro",
-  },
-  {
-    id: mustProviderId("provider-gemini"),
-    vendor: "gemini",
-    shortLabel: "Gemini 3.8 Flash",
-    kind: "openai-compatible",
-    name: "Google · Gemini 3.8 Flash",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    apiKeyRef: "gemini",
-    model: "gemini-3.8-flash",
-  },
-  {
-    id: mustProviderId("prov-gemini-4-hydrogen"),
-    vendor: "gemini",
-    shortLabel: "Gemini 4 Hydrogen",
-    kind: "openai-compatible",
-    name: "Google · Gemini 4 Hydrogen",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    apiKeyRef: "gemini",
-    model: "gemini-4-hydrogen",
-  },
-  {
-    id: mustProviderId("prov-gemini-4-carbon"),
-    vendor: "gemini",
-    shortLabel: "Gemini 4 Carbon",
-    kind: "openai-compatible",
-    name: "Google · Gemini 4 Carbon",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    apiKeyRef: "gemini",
-    model: "gemini-4-carbon",
-  },
-  {
-    id: mustProviderId("provider-openrouter"),
-    vendor: "openrouter",
-    shortLabel: "Claude Sonnet 5.5",
-    kind: "openai-compatible",
-    name: "OpenRouter · Claude Sonnet 5.5",
-    baseUrl: "https://openrouter.ai/api/v1",
-    apiKeyRef: "openrouter",
-    model: "anthropic/claude-sonnet-5.5",
-  },
-];
+function mustVendorId(raw: string): VendorId {
+  if (!(raw in VENDOR_META)) {
+    throw new Error(`Invalid built-in VendorId: ${raw}`);
+  }
+  return raw as VendorId;
+}
+
+function mustProviderKind(raw: string): ProviderConfig["kind"] {
+  if (raw === "ollama" || raw === "openai-compatible" || raw === "anthropic") {
+    return raw;
+  }
+  throw new Error(`Invalid built-in ProviderKind: ${raw}`);
+}
+
+export const MODEL_PRESETS: readonly ModelPreset[] = rawDefaultProviders.map((entry) => ({
+  id: mustProviderId(entry.id),
+  vendor: mustVendorId(entry.vendor),
+  shortLabel: entry.shortLabel,
+  kind: mustProviderKind(entry.kind),
+  name: entry.name,
+  baseUrl: entry.baseUrl,
+  apiKeyRef: entry.apiKeyRef,
+  model: entry.model,
+}));
 
 export function presetToProviderConfig(preset: ModelPreset): ProviderConfig {
   switch (preset.kind) {
