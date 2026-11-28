@@ -12,12 +12,18 @@ function checkVersionParity() {
   const pkg = JSON.parse(readText("package.json"));
   const tauriConf = JSON.parse(readText("src-tauri/tauri.conf.json"));
   const cargoToml = readText("src-tauri/Cargo.toml");
+  const cargoLock = readText("src-tauri/Cargo.lock");
   const cargoMatch = /^version\s*=\s*"([^"]+)"/m.exec(cargoToml);
+  const cargoLockMatch =
+    /\[\[package\]\]\r?\nname\s*=\s*"grammatical-analysis"\r?\nversion\s*=\s*"([^"]+)"/m.exec(
+      cargoLock,
+    );
 
   const versions = {
     "package.json": pkg.version,
     "src-tauri/tauri.conf.json": tauriConf.version,
     "src-tauri/Cargo.toml": cargoMatch?.[1] ?? "<missing>",
+    "src-tauri/Cargo.lock": cargoLockMatch?.[1] ?? "<missing>",
   };
 
   const unique = new Set(Object.values(versions));
@@ -26,7 +32,7 @@ function checkVersionParity() {
       .map(([file, ver]) => `${file}=${ver}`)
       .join(", ");
     errors.push(
-      `Version mismatch across release manifests (${details}). Update all three files together.`,
+      `Version mismatch across release manifests (${details}). Update package.json, src-tauri/tauri.conf.json, and src-tauri/Cargo.toml together, then run cargo check --offline --manifest-path src-tauri/Cargo.toml to sync src-tauri/Cargo.lock.`,
     );
   }
 }
