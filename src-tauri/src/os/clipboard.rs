@@ -184,11 +184,21 @@ impl ClipboardPort for TargetedSystemClipboard {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn utf8_command(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command
+        .env_remove("LC_ALL")
+        .env("LC_CTYPE", "UTF-8")
+        .env("LANG", "en_US.UTF-8");
+    command
+}
+
 impl ClipboardPort for SystemClipboard {
     fn read_text(&self) -> Result<Option<String>, ClipboardError> {
         #[cfg(target_os = "macos")]
         {
-            let output = std::process::Command::new("pbpaste")
+            let output = utf8_command("pbpaste")
                 .output()
                 .map_err(|e| ClipboardError::ReadFailed(e.to_string()))?;
             if !output.status.success() {
@@ -216,9 +226,9 @@ impl ClipboardPort for SystemClipboard {
         #[cfg(target_os = "macos")]
         {
             use std::io::Write;
-            use std::process::{Command, Stdio};
+            use std::process::Stdio;
 
-            let mut child = Command::new("pbcopy")
+            let mut child = utf8_command("pbcopy")
                 .stdin(Stdio::piped())
                 .spawn()
                 .map_err(|e| ClipboardError::WriteFailed(e.to_string()))?;
@@ -526,5 +536,45 @@ mod tests {
                 Some("USER_ORIGINAL_TEXT")
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn utf8_command_forces_utf8_locale_and_clears_lc_all() {
+        use std::ffi::OsStr;
+
+        let mut cmd = utf8_command("/bin/sh");
+        let envs: Vec<(&OsStr, Option<&OsStr>)> = cmd.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("LC_ALL"), None)));
+
+        let output = cmd
+            .args([
+                "-c",
+                r#"printf '%s|%s|%s' "${LC_ALL-<unset>}" "${LC_CTYPE-<unset>}" "${LANG-<unset>}""#,
+            ])
+            .output()
+            .expect("spawn /bin/sh with utf8_command");
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "<unset>|UTF-8|en_US.UTF-8"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "mutates macOS system pasteboard; run explicitly outside sandbox"]
+    fn system_clipboard_preserves_utf8_under_non_utf8_locale() {
+        let _guard = ClipboardGuard::snapshot(&SystemClipboard).expect("snapshot clipboard");
+        let sample = "If you’ve “experienced” — a bad one… 中文 😀";
+
+        SystemClipboard
+            .write_text(sample)
+            .expect("write UTF-8 text to system clipboard");
+        let read_back = SystemClipboard
+            .read_text()
+            .expect("read UTF-8 text from system clipboard");
+
+        assert_eq!(read_back.as_deref(), Some(sample));
     }
 }
