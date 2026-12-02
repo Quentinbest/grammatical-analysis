@@ -1,4 +1,5 @@
 import type {
+  BasicSentencePattern,
   ClauseGroup,
   ClauseId,
   GapIndex,
@@ -12,6 +13,21 @@ export type FoldedClauses = ReadonlySet<ClauseId>;
 export interface TokenNote {
   readonly title: string;
   readonly note: string;
+}
+
+export interface ClausePatternItem {
+  readonly clauseId: ClauseId;
+  readonly badge: string;
+  readonly pattern: BasicSentencePattern;
+  readonly skeleton: string;
+  readonly depth: number;
+}
+
+export interface SentencePatternSummary {
+  readonly sentenceKind: "simple" | "complex";
+  readonly mainPattern: BasicSentencePattern;
+  readonly mainSkeleton: string;
+  readonly clauses: readonly ClausePatternItem[];
 }
 
 export function createEmptyFoldState(): FoldedClauses {
@@ -29,6 +45,45 @@ export function toggleClauseFold(
     next.add(clauseId);
   }
   return next;
+}
+
+function findClausePath(clause: ClauseGroup, targetId: ClauseId): ClauseId[] | null {
+  if (clause.id === targetId) {
+    return [clause.id];
+  }
+  for (const item of clause.items) {
+    if (item.kind === "clause") {
+      const childPath = findClausePath(item, targetId);
+      if (childPath !== null) {
+        return [clause.id, ...childPath];
+      }
+    }
+  }
+  return null;
+}
+
+export function unfoldClausePath(
+  card: StructuredGrammarCard,
+  folded: FoldedClauses,
+  clauseId: ClauseId,
+): FoldedClauses {
+  for (const part of card.parts) {
+    if (part.kind !== "clause") {
+      continue;
+    }
+    const path = findClausePath(part, clauseId);
+    if (path !== null) {
+      if (!path.some((id) => folded.has(id))) {
+        return folded;
+      }
+      const next = new Set<ClauseId>(folded);
+      for (const id of path) {
+        next.delete(id);
+      }
+      return next;
+    }
+  }
+  return folded;
 }
 
 function collectClauseIds(clause: ClauseGroup, target: Set<ClauseId>): void {
@@ -314,4 +369,123 @@ export function findTokenNote(
   }
 
   return null;
+}
+
+function derivePatternFromRoleCounts(objCount: number, compCount: number): BasicSentencePattern {
+  if (objCount >= 2) {
+    return "S+V+O+O";
+  }
+  if (objCount >= 1 && compCount >= 1) {
+    return "S+V+O+C";
+  }
+  if (objCount >= 1) {
+    return "S+V+O";
+  }
+  if (compCount >= 1) {
+    return "S+V+C";
+  }
+  return "S+V";
+}
+
+function collectClausePatterns(
+  clause: ClauseGroup,
+  depth: number,
+  target: ClausePatternItem[],
+): void {
+  let hasSubj = false;
+  let seenPred = false;
+  let objCount = 0;
+  let compCount = 0;
+  let postPredGapCount = 0;
+  const skeletonParts: string[] = [];
+  const nestedClauses: ClauseGroup[] = [];
+
+  for (const item of clause.items) {
+    switch (item.kind) {
+      case "sub-token":
+        if (item.role === "subj") {
+          hasSubj = true;
+        } else if (item.role === "pred") {
+          seenPred = true;
+        } else if (item.role === "obj") {
+          objCount += 1;
+        } else if (item.role === "comp") {
+          compCount += 1;
+        }
+        if (item.role !== "mod") {
+          skeletonParts.push(item.text);
+        }
+        break;
+      case "gap":
+        if (seenPred) {
+          postPredGapCount += 1;
+        }
+        skeletonParts.push(`□${item.index}`);
+        break;
+      case "clause":
+        nestedClauses.push(item);
+        break;
+      case "connector":
+        break;
+      default: {
+        const _exhaustive: never = item;
+        return _exhaustive;
+      }
+    }
+  }
+
+  const effectiveObjCount = hasSubj && objCount === 0 && postPredGapCount > 0 ? 1 : objCount;
+
+  target.push({
+    clauseId: clause.id,
+    badge: clause.badge,
+    pattern: clause.pattern ?? derivePatternFromRoleCounts(effectiveObjCount, compCount),
+    skeleton: skeletonParts.join(" · "),
+    depth,
+  });
+
+  for (const nested of nestedClauses) {
+    collectClausePatterns(nested, depth + 1, target);
+  }
+}
+
+export function deriveSentencePatternSummary(
+  card: StructuredGrammarCard,
+): SentencePatternSummary {
+  let mainObjCount = 0;
+  let mainCompCount = 0;
+  const mainSkeletonParts: string[] = [];
+  const clauses: ClausePatternItem[] = [];
+
+  for (const part of card.parts) {
+    switch (part.kind) {
+      case "token":
+        if (part.role === "obj") {
+          mainObjCount += 1;
+        } else if (part.role === "comp") {
+          mainCompCount += 1;
+        }
+        if (part.role !== "mod") {
+          mainSkeletonParts.push(part.text);
+        }
+        break;
+      case "clause":
+        collectClausePatterns(part, 1, clauses);
+        break;
+      case "connector":
+      case "punct":
+        break;
+      default: {
+        const _exhaustive: never = part;
+        return _exhaustive;
+      }
+    }
+  }
+
+  return {
+    sentenceKind: clauses.length > 0 ? "complex" : "simple",
+    mainPattern: card.sentencePattern ?? derivePatternFromRoleCounts(mainObjCount, mainCompCount),
+    mainSkeleton: mainSkeletonParts.join(" · "),
+    clauses,
+  };
 }

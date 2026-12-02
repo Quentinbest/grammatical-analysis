@@ -6,6 +6,7 @@ export type ClauseId = string & { readonly __brand: "ClauseId" };
 export type GapIndex = 1 | 2 | 3;
 
 export type SyntacticRole = "subj" | "pred" | "obj" | "comp" | "mod";
+export type BasicSentencePattern = "S+V" | "S+V+O" | "S+V+O+O" | "S+V+C" | "S+V+O+C";
 export type CardTheme = "dark-ink" | "warm-paper";
 
 function isNonEmptyString(value: unknown): value is string {
@@ -48,6 +49,16 @@ export function isSyntacticRole(value: unknown): value is SyntacticRole {
 
 export function isCardTheme(value: unknown): value is CardTheme {
   return value === "dark-ink" || value === "warm-paper";
+}
+
+export function isBasicSentencePattern(value: unknown): value is BasicSentencePattern {
+  return (
+    value === "S+V" ||
+    value === "S+V+O" ||
+    value === "S+V+O+O" ||
+    value === "S+V+C" ||
+    value === "S+V+O+C"
+  );
 }
 
 export interface MainToken {
@@ -95,6 +106,7 @@ export interface ClauseGroup {
   readonly kind: "clause";
   readonly id: ClauseId;
   readonly badge: string;
+  readonly pattern?: BasicSentencePattern;
   readonly connector?: string;
   readonly omittedHint?: string;
   readonly star?: boolean;
@@ -118,6 +130,7 @@ export interface StructuredGrammarCard {
   readonly kind: "structured";
   readonly sourceText: string;
   readonly meaning: string;
+  readonly sentencePattern?: BasicSentencePattern;
   readonly parts: readonly SentencePart[];
   readonly recombination: string;
   readonly caveatNote: string | null;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   areAllClausesFolded,
   createEmptyFoldState,
+  deriveSentencePatternSummary,
   findTokenNote,
   hasFoldableClauses,
   hasGapSlots,
@@ -95,14 +96,11 @@ describe("cardViewModel", () => {
     const empty = createEmptyFoldState();
     const foldC1 = toggleClauseFold(empty, toClauseId("c1"));
 
-    // Main token remains visible regardless of folds or gap toggle
     expect(isTokenVisible(SINGLE_GAP_CARD, toTokenId("t1"), foldC1, false)).toBe(true);
 
-    // Sub-token hidden when its clause is folded
     expect(isTokenVisible(SINGLE_GAP_CARD, toTokenId("t2"), empty, true)).toBe(true);
     expect(isTokenVisible(SINGLE_GAP_CARD, toTokenId("t2"), foldC1, true)).toBe(false);
 
-    // Gap slot hidden when gap layer is off OR when its clause is folded
     expect(isTokenVisible(SINGLE_GAP_CARD, toTokenId("g1"), empty, true)).toBe(true);
     expect(isTokenVisible(SINGLE_GAP_CARD, toTokenId("g1"), empty, false)).toBe(false);
     expect(isTokenVisible(SINGLE_GAP_CARD, toTokenId("g1"), foldC1, true)).toBe(false);
@@ -169,7 +167,6 @@ describe("cardViewModel", () => {
     expect(foldAll.has(toClauseId("c-inner"))).toBe(true);
     expect(areAllClausesFolded(parsed, foldAll)).toBe(true);
 
-    // Folding ONLY outer clause hides inner tokens and inner gaps even if inner clause is not in folded set
     const foldOuterOnly = toggleClauseFold(createEmptyFoldState(), toClauseId("c-outer"));
     expect(areAllClausesFolded(parsed, foldOuterOnly)).toBe(true);
     expect(isTokenVisible(parsed, toTokenId("st-inner"), foldOuterOnly, true)).toBe(false);
@@ -187,6 +184,133 @@ describe("cardViewModel", () => {
     expect(findTokenNote(parsed, toTokenId("cn-top"))).toEqual({
       title: "and",
       note: "并列连接说明。",
+    });
+  });
+
+  it("derives sentence pattern summary for simple, complex, nested, explicit, and all 5 textbook patterns", () => {
+    const simpleSummary = deriveSentencePatternSummary(SIMPLE_CARD);
+    expect(simpleSummary).toEqual({
+      sentenceKind: "simple",
+      mainPattern: "S+V+O",
+      mainSkeleton: "The students · finished · the assignment",
+      clauses: [],
+    });
+
+    const singleGapSummary = deriveSentencePatternSummary(SINGLE_GAP_CARD);
+    expect(singleGapSummary).toEqual({
+      sentenceKind: "complex",
+      mainPattern: "S+V+O",
+      mainSkeleton: "The book · won · a prize",
+      clauses: [
+        {
+          clauseId: toClauseId("c1"),
+          badge: "关系子句",
+          pattern: "S+V+O",
+          skeleton: "Maya · recommended · □1",
+          depth: 1,
+        },
+      ],
+    });
+
+    const makeCard = (
+      parts: ReadonlyArray<Record<string, unknown>>,
+      sentencePattern?: string,
+    ) => {
+      const parsed = parseGrammarCard(
+        {
+          meaning: "测试句型。",
+          ...(sentencePattern ? { sentencePattern } : {}),
+          parts,
+          recombination: "测试。",
+        },
+        "Test.",
+      );
+      if (parsed.kind !== "structured") {
+        throw new Error(`Expected structured card, got fallback: ${parsed.parseError}`);
+      }
+      return parsed;
+    };
+
+    const svCard = makeCard([
+      { kind: "token", id: "t1", text: "Birds", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "fly", role: "pred", note: "v" },
+      { kind: "token", id: "t3", text: "south", role: "mod", note: "m" },
+    ]);
+    expect(deriveSentencePatternSummary(svCard).mainPattern).toBe("S+V");
+
+    const svcCard = makeCard([
+      { kind: "token", id: "t1", text: "She", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "became", role: "pred", note: "v" },
+      { kind: "token", id: "t3", text: "a doctor", role: "comp", note: "c" },
+    ]);
+    expect(deriveSentencePatternSummary(svcCard).mainPattern).toBe("S+V+C");
+
+    const svooCard = makeCard([
+      { kind: "token", id: "t1", text: "She", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "gave", role: "pred", note: "v" },
+      { kind: "token", id: "t3", text: "him", role: "obj", note: "o1" },
+      { kind: "token", id: "t4", text: "a book", role: "obj", note: "o2" },
+    ]);
+    expect(deriveSentencePatternSummary(svooCard).mainPattern).toBe("S+V+O+O");
+
+    const svocCard = makeCard([
+      { kind: "token", id: "t1", text: "They", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "elected", role: "pred", note: "v" },
+      { kind: "token", id: "t3", text: "her", role: "obj", note: "o" },
+      { kind: "token", id: "t4", text: "captain", role: "comp", note: "c" },
+    ]);
+    expect(deriveSentencePatternSummary(svocCard).mainPattern).toBe("S+V+O+C");
+
+    const explicitNestedCard = makeCard(
+      [
+        { kind: "token", id: "t1", text: "I", role: "subj", note: "s" },
+        { kind: "token", id: "t2", text: "think", role: "pred", note: "v" },
+        {
+          kind: "clause",
+          id: "c1",
+          badge: "宾语从句",
+          pattern: "S+V+C",
+          items: [
+            { kind: "sub-token", id: "st1", text: "it", role: "subj", note: "s" },
+            { kind: "sub-token", id: "st2", text: "is", role: "pred", note: "v" },
+            { kind: "sub-token", id: "st3", text: "clear", role: "comp", note: "c" },
+            {
+              kind: "clause",
+              id: "c2",
+              badge: "定语从句",
+              pattern: "S+V+O",
+              items: [
+                { kind: "sub-token", id: "st4", text: "we", role: "subj", note: "s" },
+                { kind: "sub-token", id: "st5", text: "need", role: "pred", note: "v" },
+                { kind: "sub-token", id: "st6", text: "help", role: "obj", note: "o" },
+              ],
+            },
+          ],
+        },
+      ],
+      "S+V+O",
+    );
+
+    expect(deriveSentencePatternSummary(explicitNestedCard)).toEqual({
+      sentenceKind: "complex",
+      mainPattern: "S+V+O",
+      mainSkeleton: "I · think",
+      clauses: [
+        {
+          clauseId: toClauseId("c1"),
+          badge: "宾语从句",
+          pattern: "S+V+C",
+          skeleton: "it · is · clear",
+          depth: 1,
+        },
+        {
+          clauseId: toClauseId("c2"),
+          badge: "定语从句",
+          pattern: "S+V+O",
+          skeleton: "we · need · help",
+          depth: 2,
+        },
+      ],
     });
   });
 });
