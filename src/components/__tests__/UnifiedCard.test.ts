@@ -621,4 +621,184 @@ describe("UnifiedCard", () => {
     expect(childRow()?.classList.contains("active")).toBe(true);
     expect(childRow()?.classList.contains("dimmed")).toBe(false);
   });
+
+  it("previews constituent on hover, locks on click, returns to locked after hovering another token, and dismisses via re-click, Escape, close button, or outside click", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "oxford-navy" }));
+    });
+
+    const sentBody = container.querySelector<HTMLElement>(".sent-body");
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(sentBody).not.toBeNull();
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+    expect(container.querySelectorAll(".sent-punct").length).toBeGreaterThan(0);
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+
+    expect(sentBody?.classList.contains("has-focus")).toBe(true);
+    expect(sentBody?.getAttribute("data-has-focus")).toBe("true");
+    expect(t1?.classList.contains("is-focused")).toBe(true);
+    expect(t1?.classList.contains("is-locked")).toBe(false);
+
+    const previewPopover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(previewPopover).not.toBeNull();
+    expect(previewPopover?.getAttribute("data-locked")).toBe("false");
+    expect(previewPopover?.getAttribute("role")).toBe("tooltip");
+    expect(previewPopover?.textContent).toContain("成分说明 · The book");
+    expect(previewPopover?.textContent).toContain("悬停预览");
+    expect(previewPopover?.querySelector('button[aria-label="关闭成分说明"]')).toBeNull();
+    expect(container.querySelector(".inspector-head")?.textContent).toContain("成分说明 · The book");
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+
+    expect(sentBody?.classList.contains("has-focus")).toBe(false);
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+    expect(container.querySelector(".inspector-head")?.textContent).toContain("结构要点");
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    act(() => {
+      t1?.click();
+    });
+
+    const lockedPopover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(lockedPopover?.getAttribute("data-locked")).toBe("true");
+    expect(lockedPopover?.getAttribute("role")).toBe("dialog");
+    expect(lockedPopover?.textContent).toContain("已锁定");
+    expect(lockedPopover?.querySelector('button[aria-label="关闭成分说明"]')).not.toBeNull();
+    expect(t1?.classList.contains("is-focused")).toBe(true);
+    expect(t1?.classList.contains("is-locked")).toBe(true);
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("The book");
+
+    act(() => {
+      t2?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(t2?.classList.contains("is-focused")).toBe(true);
+    expect(t1?.classList.contains("is-focused")).toBe(false);
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "false",
+    );
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("Maya");
+    expect(container.querySelector(".inspector-head")?.textContent).toContain("Maya");
+
+    act(() => {
+      t2?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    expect(t1?.classList.contains("is-focused")).toBe(true);
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "true",
+    );
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("The book");
+
+    act(() => {
+      t1?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+    expect(sentBody?.classList.contains("has-focus")).toBe(false);
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("The book");
+
+    act(() => {
+      t1?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "true",
+    );
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+    act(() => {
+      t1?.click();
+    });
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="关闭成分说明"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+    act(() => {
+      t1?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).not.toBeNull();
+    act(() => {
+      container.querySelector<HTMLElement>(".translation-box")?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+  });
+
+  it("positions popover with Smart Flip above lower-line tokens and below top-line tokens", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "sage-study" }));
+    });
+
+    const sentWrap = container.querySelector<HTMLElement>(".sent-wrap");
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(sentWrap).not.toBeNull();
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+
+    if (!sentWrap || !t1 || !t2) {
+      return;
+    }
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) satisfies DOMRect;
+
+    sentWrap.getBoundingClientRect = () => makeRect(0, 0, 520, 220);
+    t1.getBoundingClientRect = () => makeRect(40, 10, 80, 26);
+    t2.getBoundingClientRect = () => makeRect(200, 140, 60, 26);
+
+    act(() => {
+      t1.click();
+    });
+    const belowPop = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(belowPop?.getAttribute("data-placement")).toBe("below");
+    expect(belowPop?.style.top).toBe("46px");
+
+    act(() => {
+      t2.click();
+    });
+    const abovePop = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(abovePop?.getAttribute("data-placement")).toBe("above");
+    expect(abovePop?.style.top).toBe("44px");
+    expect(abovePop?.style.left).toBe("90px");
+  });
 });

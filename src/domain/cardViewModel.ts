@@ -5,14 +5,115 @@ import type {
   GapIndex,
   SentencePart,
   StructuredGrammarCard,
+  SyntacticRole,
   TokenId,
 } from "./types.ts";
 
 export type FoldedClauses = ReadonlySet<ClauseId>;
 
+export type TokenNoteRole = SyntacticRole | "conn" | "gap";
+
 export interface TokenNote {
   readonly title: string;
   readonly note: string;
+  readonly role: TokenNoteRole;
+}
+
+export interface ConstituentFocusState {
+  readonly lockedId: TokenId | null;
+  readonly hoveredId: TokenId | null;
+  readonly suppressedHoverId: TokenId | null;
+}
+
+export const IDLE_CONSTITUENT_FOCUS: ConstituentFocusState = {
+  lockedId: null,
+  hoveredId: null,
+  suppressedHoverId: null,
+};
+
+export function hoverConstituent(
+  state: ConstituentFocusState,
+  id: TokenId,
+): ConstituentFocusState {
+  if (state.suppressedHoverId === id) {
+    return state;
+  }
+  if (state.hoveredId === id && state.suppressedHoverId === null) {
+    return state;
+  }
+  return {
+    lockedId: state.lockedId,
+    hoveredId: id,
+    suppressedHoverId: null,
+  };
+}
+
+export function leaveConstituent(
+  state: ConstituentFocusState,
+  id: TokenId,
+): ConstituentFocusState {
+  const nextHovered = state.hoveredId === id ? null : state.hoveredId;
+  const nextSuppressed = state.suppressedHoverId === id ? null : state.suppressedHoverId;
+  if (nextHovered === state.hoveredId && nextSuppressed === state.suppressedHoverId) {
+    return state;
+  }
+  return {
+    lockedId: state.lockedId,
+    hoveredId: nextHovered,
+    suppressedHoverId: nextSuppressed,
+  };
+}
+
+export function toggleLockConstituent(
+  state: ConstituentFocusState,
+  id: TokenId,
+): ConstituentFocusState {
+  if (state.lockedId === id) {
+    return {
+      lockedId: null,
+      hoveredId: null,
+      suppressedHoverId: id,
+    };
+  }
+  return {
+    lockedId: id,
+    hoveredId: state.hoveredId,
+    suppressedHoverId: null,
+  };
+}
+
+export function pruneConstituentFocus(
+  state: ConstituentFocusState,
+  isVisible: (id: TokenId) => boolean,
+): ConstituentFocusState {
+  const nextLocked = state.lockedId !== null && isVisible(state.lockedId) ? state.lockedId : null;
+  const nextHovered =
+    state.hoveredId !== null && isVisible(state.hoveredId) ? state.hoveredId : null;
+  const nextSuppressed =
+    state.suppressedHoverId !== null && isVisible(state.suppressedHoverId)
+      ? state.suppressedHoverId
+      : null;
+  if (
+    nextLocked === state.lockedId &&
+    nextHovered === state.hoveredId &&
+    nextSuppressed === state.suppressedHoverId
+  ) {
+    return state;
+  }
+  return {
+    lockedId: nextLocked,
+    hoveredId: nextHovered,
+    suppressedHoverId: nextSuppressed,
+  };
+}
+
+export function resolveActiveConstituentId(state: ConstituentFocusState): TokenId | null {
+  return state.hoveredId ?? state.lockedId;
+}
+
+export function isConstituentLocked(state: ConstituentFocusState): boolean {
+  const active = resolveActiveConstituentId(state);
+  return active !== null && state.lockedId === active;
 }
 
 export interface ClausePatternItem {
@@ -344,17 +445,17 @@ function findTokenNoteInClause(clause: ClauseGroup, id: TokenId): TokenNote | nu
     switch (item.kind) {
       case "sub-token":
         if (item.id === id && item.note.trim().length > 0) {
-          return { title: item.text, note: item.note };
+          return { title: item.text, note: item.note, role: item.role };
         }
         break;
       case "gap":
         if (item.id === id && item.note.trim().length > 0) {
-          return { title: formatGapTitle(item.index), note: item.note };
+          return { title: formatGapTitle(item.index), note: item.note, role: "gap" };
         }
         break;
       case "connector":
         if (item.id === id && item.note.trim().length > 0) {
-          return { title: item.text, note: item.note };
+          return { title: item.text, note: item.note, role: "conn" };
         }
         break;
       case "clause": {
@@ -384,9 +485,13 @@ export function findTokenNote(
   for (const part of card.parts) {
     switch (part.kind) {
       case "token":
+        if (part.id === id && part.note.trim().length > 0) {
+          return { title: part.text, note: part.note, role: part.role };
+        }
+        break;
       case "connector":
         if (part.id === id && part.note.trim().length > 0) {
-          return { title: part.text, note: part.note };
+          return { title: part.text, note: part.note, role: "conn" };
         }
         break;
       case "clause": {

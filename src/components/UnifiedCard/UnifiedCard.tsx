@@ -1,6 +1,9 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
+  type ConstituentFocusState,
   type FoldedClauses,
+  IDLE_CONSTITUENT_FOCUS,
+  type TokenNoteRole,
   areAllClausesFolded,
   createEmptyFoldState,
   deriveSentencePatternSummary,
@@ -10,12 +13,18 @@ import {
   hasLineBreakTargets,
   hasOmittedHints,
   hasVisibleGapSlots,
+  hoverConstituent,
   isClauseFolded,
+  isConstituentLocked,
   isTokenVisible,
+  leaveConstituent,
+  pruneConstituentFocus,
+  resolveActiveConstituentId,
   setAllClausesFolded,
   shouldBreakBeforePart,
   shouldDrawGapArc,
   toggleClauseFold,
+  toggleLockConstituent,
   unfoldClausePath,
 } from "../../domain/cardViewModel.ts";
 import {
@@ -123,6 +132,35 @@ function AudioIcon() {
   );
 }
 
+interface PopoverPosition {
+  readonly left: number;
+  readonly top: number;
+  readonly placement: "above" | "below";
+}
+
+function roleDotColorVar(role: TokenNoteRole): string {
+  switch (role) {
+    case "subj":
+      return "var(--subj-fg)";
+    case "pred":
+      return "var(--pred-fg)";
+    case "obj":
+      return "var(--obj-fg)";
+    case "comp":
+      return "var(--comp-fg)";
+    case "mod":
+      return "var(--mod-fg)";
+    case "conn":
+      return "var(--conn-fg)";
+    case "gap":
+      return "var(--gap-fg)";
+    default: {
+      const _exhaustive: never = role;
+      return _exhaustive;
+    }
+  }
+}
+
 function microSubClassForRole(role: SyntacticRole): string {
   switch (role) {
     case "subj":
@@ -223,7 +261,8 @@ function StructuredCardView({
   const [showGapLayer, setShowGapLayer] = useState(true);
   const [showOmitted, setShowOmitted] = useState(false);
   const [lineBreakMode, setLineBreakMode] = useState(false);
-  const [selectedId, setSelectedId] = useState<TokenId | null>(null);
+  const [focusState, setFocusState] = useState<ConstituentFocusState>(IDLE_CONSTITUENT_FOCUS);
+  const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
   const [highlightedClauseId, setHighlightedClauseId] = useState<ClauseId | null>(null);
   const [patternClausesCollapsed, setPatternClausesCollapsed] = useState(false);
   const [traceArcs, setTraceArcs] = useState<readonly TraceArc[]>([]);
@@ -232,7 +271,8 @@ function StructuredCardView({
   if (prevCard !== card) {
     setPrevCard(card);
     setFoldedClauses(createEmptyFoldState());
-    setSelectedId(null);
+    setFocusState(IDLE_CONSTITUENT_FOCUS);
+    setPopoverPos(null);
     setHighlightedClauseId(null);
     setPatternClausesCollapsed(false);
     setTraceArcs([]);
@@ -240,6 +280,7 @@ function StructuredCardView({
 
   const cardRef = useRef<HTMLElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const markerPrefix = useId().replace(/:/g, "");
 
   const clausesPresent = hasFoldableClauses(card);
@@ -248,23 +289,31 @@ function StructuredCardView({
   const omittedPresent = hasOmittedHints(card);
   const foldedNow = areAllClausesFolded(card, foldedClauses);
   const traceVisible = hasVisibleGapSlots(card, foldedClauses) && showGapLayer;
-  const activeNote = findTokenNote(card, selectedId);
+  const activeId = resolveActiveConstituentId(focusState);
+  const isLocked = isConstituentLocked(focusState);
+  const activeNote = findTokenNote(card, activeId);
+  const hasActiveNote = activeNote !== null;
   const patternSummary = deriveSentencePatternSummary(card);
 
   const recomputeTraces = useCallback(() => {
     const wrap = wrapRef.current;
     const cardEl = cardRef.current;
     if (!wrap || !cardEl || !gapsPresent || !showGapLayer) {
-      setTraceArcs([]);
+      setTraceArcs((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
     const styles = getComputedStyle(cardEl);
-    setTraceColors({
+    const nextColors: TraceColors = {
       1: styles.getPropertyValue("--gap-badge-bg").trim() || DEFAULT_TRACE_COLORS[1],
       2: styles.getPropertyValue("--gap2-badge-bg").trim() || DEFAULT_TRACE_COLORS[2],
       3: styles.getPropertyValue("--gap3-badge-bg").trim() || DEFAULT_TRACE_COLORS[3],
-    });
+    };
+    setTraceColors((prev) =>
+      prev[1] === nextColors[1] && prev[2] === nextColors[2] && prev[3] === nextColors[3]
+        ? prev
+        : nextColors,
+    );
 
     const wrapRect = wrap.getBoundingClientRect();
     const gapNodes = wrap.querySelectorAll<HTMLElement>("[data-gap-idx]");
@@ -287,8 +336,8 @@ function StructuredCardView({
       const gapRect = gapEl.getBoundingClientRect();
       const sameLine = Math.abs(gapRect.top - antRect.top) < 16;
       const isSelected =
-        selectedId !== null &&
-        (selectedId === gapEl.dataset.tokId || selectedId === antEl.dataset.tokId);
+        activeId !== null &&
+        (activeId === gapEl.dataset.tokId || activeId === antEl.dataset.tokId);
 
       if (!shouldDrawGapArc(sameLine, isSelected)) {
         return;
@@ -310,11 +359,62 @@ function StructuredCardView({
     });
 
     setTraceArcs(nextArcs);
-  }, [gapsPresent, showGapLayer, selectedId]);
+  }, [gapsPresent, showGapLayer, activeId]);
+
+  const recomputePopoverPosition = useCallback(() => {
+    const wrap = wrapRef.current;
+    const pop = popoverRef.current;
+    if (!wrap || !pop || activeId === null || !hasActiveNote) {
+      setPopoverPos((prev) => (prev === null ? prev : null));
+      return;
+    }
+
+    const activeEl = Array.from(wrap.querySelectorAll<HTMLElement>("[data-tok-id]")).find(
+      (el) => el.dataset.tokId === activeId,
+    );
+    if (!activeEl) {
+      setPopoverPos((prev) => (prev === null ? prev : null));
+      return;
+    }
+
+    const wrapRect = wrap.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const popW = pop.offsetWidth || 280;
+    const popH = pop.offsetHeight || 86;
+    const hasMicroSub = activeEl.querySelector(".micro-sub") !== null;
+    const centerX = elRect.left - wrapRect.left + elRect.width / 2;
+    const maxLeft = Math.max(0, wrapRect.width - popW);
+    const rawLeft = Math.max(0, Math.min(maxLeft, centerX - popW / 2));
+
+    const topAbove = elRect.top - wrapRect.top - popH - 10;
+    const topBelow = elRect.bottom - wrapRect.top + (hasMicroSub ? 20 : 10);
+    const useAbove = topAbove >= -8;
+    const rawTop = useAbove ? topAbove : topBelow;
+
+    const left = Number.isFinite(rawLeft) ? Math.round(rawLeft) : 0;
+    const top = Number.isFinite(rawTop) ? Math.round(rawTop) : 0;
+    const placement = useAbove ? "above" : "below";
+
+    setPopoverPos((prev) =>
+      prev && prev.left === left && prev.top === top && prev.placement === placement
+        ? prev
+        : { left, top, placement },
+    );
+  }, [activeId, hasActiveNote]);
 
   useLayoutEffect(() => {
     recomputeTraces();
-  }, [recomputeTraces, card, theme, compact, foldedClauses, showOmitted, lineBreakMode]);
+    recomputePopoverPosition();
+  }, [
+    recomputeTraces,
+    recomputePopoverPosition,
+    card,
+    theme,
+    compact,
+    foldedClauses,
+    showOmitted,
+    lineBreakMode,
+  ]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -323,15 +423,55 @@ function StructuredCardView({
     }
     const observer = new ResizeObserver(() => {
       recomputeTraces();
+      recomputePopoverPosition();
     });
     observer.observe(wrap);
     return () => {
       observer.disconnect();
     };
-  }, [recomputeTraces]);
+  }, [recomputeTraces, recomputePopoverPosition]);
 
-  const handleSelectToken = (id: TokenId) => {
-    setSelectedId((prev) => (prev === id ? null : id));
+  useEffect(() => {
+    if (focusState.lockedId === null) {
+      return undefined;
+    }
+    const onDocumentClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Element)) {
+        return;
+      }
+      if (
+        event.target.closest("[data-tok-id]") ||
+        event.target.closest(".constituent-popover") ||
+        event.target.closest(".ctrl-btn") ||
+        event.target.closest("[data-fold-clause]")
+      ) {
+        return;
+      }
+      setFocusState(IDLE_CONSTITUENT_FOCUS);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setFocusState(IDLE_CONSTITUENT_FOCUS);
+      }
+    };
+    document.addEventListener("click", onDocumentClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("click", onDocumentClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [focusState.lockedId]);
+
+  const handleHoverToken = (id: TokenId) => {
+    setFocusState((prev) => hoverConstituent(prev, id));
+  };
+
+  const handleLeaveToken = (id: TokenId) => {
+    setFocusState((prev) => leaveConstituent(prev, id));
+  };
+
+  const handleClickToken = (id: TokenId) => {
+    setFocusState((prev) => toggleLockConstituent(prev, id));
   };
 
   const handleToggleClause = (clauseId: ClauseId) => {
@@ -340,9 +480,9 @@ function StructuredCardView({
     if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
       setHighlightedClauseId(null);
     }
-    if (selectedId !== null && !isTokenVisible(card, selectedId, nextFolded, showGapLayer)) {
-      setSelectedId(null);
-    }
+    setFocusState((prev) =>
+      pruneConstituentFocus(prev, (id) => isTokenVisible(card, id, nextFolded, showGapLayer)),
+    );
   };
 
   const handleToggleFoldAll = () => {
@@ -351,9 +491,9 @@ function StructuredCardView({
     if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
       setHighlightedClauseId(null);
     }
-    if (selectedId !== null && !isTokenVisible(card, selectedId, nextFolded, showGapLayer)) {
-      setSelectedId(null);
-    }
+    setFocusState((prev) =>
+      pruneConstituentFocus(prev, (id) => isTokenVisible(card, id, nextFolded, showGapLayer)),
+    );
   };
 
   const handleSelectPatternClause = (clauseId: ClauseId) => {
@@ -367,24 +507,34 @@ function StructuredCardView({
   const handleToggleGapLayer = () => {
     const nextShowGap = !showGapLayer;
     setShowGapLayer(nextShowGap);
-    if (selectedId !== null && !isTokenVisible(card, selectedId, foldedClauses, nextShowGap)) {
-      setSelectedId(null);
-    }
+    setFocusState((prev) =>
+      pruneConstituentFocus(prev, (id) => isTokenVisible(card, id, foldedClauses, nextShowGap)),
+    );
+  };
+
+  const focusClassesFor = (id: TokenId): string => {
+    const focused = activeId === id;
+    const locked = focusState.lockedId === id;
+    return `${focused ? " is-focused" : ""}${focused && isLocked ? " is-locked" : ""}${locked ? " selected" : ""}`;
   };
 
   const renderWordToken = (token: MainToken | SubToken) => {
     const isMain = token.kind === "token";
-    const isSelected = selectedId === token.id;
     const subTypeClass = microSubClassForRole(token.role);
     const antIdx = token.antecedentIndex;
 
     return (
       <span
         key={token.id}
-        className={`tok ${isMain ? "main-tok" : "sub-tok"} u-${token.role}${isSelected ? " selected" : ""}`}
+        className={`tok ${isMain ? "main-tok" : "sub-tok"} u-${token.role}${focusClassesFor(token.id)}`}
         data-tok-id={token.id}
         data-antecedent-idx={antIdx !== undefined && showGapLayer ? String(antIdx) : undefined}
-        onClick={() => handleSelectToken(token.id)}
+        onMouseEnter={() => handleHoverToken(token.id)}
+        onMouseLeave={() => handleLeaveToken(token.id)}
+        onClick={(event) => {
+          event.stopPropagation();
+          handleClickToken(token.id);
+        }}
       >
         {token.text}
         {antIdx !== undefined && showGapLayer ? (
@@ -399,7 +549,6 @@ function StructuredCardView({
   };
 
   const renderInlineConnector = (connector: InlineConnector) => {
-    const isSelected = selectedId === connector.id;
     return (
       <Fragment key={connector.id}>
         <span className="clause-badge conn-badge-static">
@@ -407,9 +556,14 @@ function StructuredCardView({
           {connector.star ? <span className="star-sup">★</span> : null}
         </span>
         <span
-          className={`conn-oval conn-interactive${isSelected ? " selected" : ""}`}
+          className={`conn-oval conn-interactive${focusClassesFor(connector.id)}`}
           data-tok-id={connector.id}
-          onClick={() => handleSelectToken(connector.id)}
+          onMouseEnter={() => handleHoverToken(connector.id)}
+          onMouseLeave={() => handleLeaveToken(connector.id)}
+          onClick={(event) => {
+            event.stopPropagation();
+            handleClickToken(connector.id);
+          }}
         >
           {connector.text}
           <ConnectorOvalSvg />
@@ -428,14 +582,18 @@ function StructuredCardView({
           return null;
         }
         const idxCls = gapIndexClass(item.index);
-        const isSelected = selectedId === item.id;
         return (
           <span
             key={item.id}
-            className={`gap-slot ${idxCls}${isSelected ? " selected" : ""}`}
+            className={`gap-slot${idxCls ? ` ${idxCls}` : ""}${focusClassesFor(item.id)}`}
             data-tok-id={item.id}
             data-gap-idx={String(item.index)}
-            onClick={() => handleSelectToken(item.id)}
+            onMouseEnter={() => handleHoverToken(item.id)}
+            onMouseLeave={() => handleLeaveToken(item.id)}
+            onClick={(event) => {
+              event.stopPropagation();
+              handleClickToken(item.id);
+            }}
           >
             □<span className={`idx-dot ${idxCls}`}>{item.index}</span>
           </span>
@@ -588,14 +746,22 @@ function StructuredCardView({
           <AudioIcon />
         </button>
 
-        <div className="sent-body" data-linebreak={lineBreakMode ? "true" : undefined}>
+        <div
+          className={`sent-body${activeId !== null ? " has-focus" : ""}`}
+          data-has-focus={activeId !== null ? "true" : undefined}
+          data-linebreak={lineBreakMode ? "true" : undefined}
+        >
           {card.parts.map((part, idx) => {
             const leadingSpace = idx > 0 && part.kind !== "punct" ? " " : null;
             const shouldLineBreak = lineBreakMode && shouldBreakBeforePart(card.parts, idx);
 
             switch (part.kind) {
               case "punct":
-                return <Fragment key={`punct-${idx}`}>{part.text}</Fragment>;
+                return (
+                  <span key={`punct-${idx}`} className="sent-punct">
+                    {part.text}
+                  </span>
+                );
               case "token":
                 return (
                   <Fragment key={part.id}>
@@ -627,6 +793,51 @@ function StructuredCardView({
             }
           })}
         </div>
+
+        {activeId !== null && activeNote !== null ? (
+          <div
+            ref={popoverRef}
+            className={`constituent-popover${isLocked ? " is-locked" : ""}`}
+            role={isLocked ? "dialog" : "tooltip"}
+            aria-label={`成分说明 · ${activeNote.title}`}
+            data-constituent-popover="true"
+            data-locked={isLocked ? "true" : "false"}
+            data-placement={popoverPos?.placement ?? "below"}
+            style={
+              popoverPos
+                ? { left: `${popoverPos.left}px`, top: `${popoverPos.top}px` }
+                : { left: "0px", top: "0px" }
+            }
+          >
+            <div className="popover-head">
+              <span className="popover-title">
+                <span
+                  className="popover-role-dot"
+                  style={{ backgroundColor: roleDotColorVar(activeNote.role) }}
+                  aria-hidden="true"
+                />
+                <span>成分说明 · {activeNote.title}</span>
+              </span>
+              <span className="popover-meta">
+                <span className="popover-pill">{isLocked ? "已锁定" : "悬停预览"}</span>
+                {isLocked ? (
+                  <button
+                    type="button"
+                    className="popover-close"
+                    aria-label="关闭成分说明"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setFocusState(IDLE_CONSTITUENT_FOCUS);
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </span>
+            </div>
+            <div className="popover-body">{activeNote.note}</div>
+          </div>
+        ) : null}
       </div>
 
       <div className="controls-row">
