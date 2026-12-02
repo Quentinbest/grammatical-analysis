@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { CardTheme } from "../../domain/types.ts";
+import { type CardTheme, DEFAULT_THEME } from "../../domain/types.ts";
 import { sanitizeCssTemplate, sanitizeHtmlTemplate } from "./sanitizeTemplate.ts";
 
 export interface CustomTemplateSandboxProps {
@@ -14,7 +14,7 @@ const BASE_SHADOW_CSS = `:host { display: block; contain: layout style; position
 export function CustomTemplateSandbox({
   html,
   css = null,
-  theme = "dark-ink",
+  theme = DEFAULT_THEME,
   className,
 }: CustomTemplateSandboxProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);

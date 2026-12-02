@@ -18,20 +18,21 @@ import {
   toggleClauseFold,
   unfoldClausePath,
 } from "../../domain/cardViewModel.ts";
-import type {
-  BasicSentencePattern,
-  CardTheme,
-  ClauseGroup,
-  ClauseId,
-  ClauseItem,
-  FallbackGrammarCard,
-  GapIndex,
-  GrammarCard,
-  InlineConnector,
-  MainToken,
-  StructuredGrammarCard,
-  SubToken,
-  TokenId,
+import {
+  type BasicSentencePattern,
+  type CardTheme,
+  type ClauseGroup,
+  type ClauseId,
+  type ClauseItem,
+  DEFAULT_THEME,
+  type FallbackGrammarCard,
+  type GapIndex,
+  type GrammarCard,
+  type InlineConnector,
+  type MainToken,
+  type StructuredGrammarCard,
+  type SubToken,
+  type TokenId,
 } from "../../domain/types.ts";
 import "../../styles/tokens.css";
 
@@ -134,7 +135,7 @@ function CardLegend({ theme }: { readonly theme: CardTheme }) {
       {items.map((item) => (
         <span key={item.key} className="leg-item">
           <kbd className={`leg-key ${item.keyClass}`}>{item.key}</kbd>
-          <span className={theme === "dark-ink" ? item.darkClass : undefined}>{item.label}</span>
+          <span className={theme === "oxford-navy" ? item.darkClass : undefined}>{item.label}</span>
         </span>
       ))}
     </div>
@@ -732,7 +733,7 @@ function StructuredCardView({
 
 export function UnifiedCard({
   card,
-  theme = "dark-ink",
+  theme = DEFAULT_THEME,
   compact = false,
   onSpeak,
 }: UnifiedCardProps) {

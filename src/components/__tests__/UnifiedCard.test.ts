@@ -27,13 +27,13 @@ describe("UnifiedCard", () => {
 
   it("hides fold and gap controls on a simple sentence", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
     });
 
     expect(container.querySelector('[data-action="fold-all"]')).toBeNull();
     expect(container.querySelector('[data-action="toggle-gap"]')).toBeNull();
     expect(container.querySelector('[data-action="toggle-omitted"]')).toBeNull();
-    expect(container.querySelector(".unified-card")?.getAttribute("data-card-theme")).toBe("dark-ink");
+    expect(container.querySelector(".unified-card")?.getAttribute("data-card-theme")).toBe("oxford-navy");
   });
 
   it("supports interactive clause folding, token note inspection, and warm-paper theme", () => {
@@ -74,7 +74,7 @@ describe("UnifiedCard", () => {
     const fallbackCard = parseGrammarCard("{bad json", "The book fell.");
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: fallbackCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: fallbackCard, theme: "oxford-navy" }));
     });
 
     const cardEl = container.querySelector('[data-card-kind="fallback"]');
@@ -111,7 +111,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: duplicatedCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: duplicatedCard, theme: "oxford-navy" }));
     });
 
     const ovals = container.querySelectorAll(".conn-oval");
@@ -119,7 +119,7 @@ describe("UnifiedCard", () => {
     expect(container.querySelector(".sent-body")?.textContent).not.toContain("Although Although");
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const complexOvals = container.querySelectorAll(".conn-oval");
@@ -129,7 +129,7 @@ describe("UnifiedCard", () => {
 
   it("clears inspector selection when hiding a selected gap or folding a clause containing the selected token", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "oxford-navy" }));
     });
 
     const gapEl = container.querySelector<HTMLElement>('[data-tok-id="g1"]');
@@ -195,7 +195,7 @@ describe("UnifiedCard", () => {
         });
       }, [card]);
 
-      return createElement(UnifiedCard, { card, theme: "dark-ink" });
+      return createElement(UnifiedCard, { card, theme: "oxford-navy" });
     }
 
     act(() => {
@@ -223,7 +223,7 @@ describe("UnifiedCard", () => {
 
   it("does not insert a stray space before punctuation tokens", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
     });
 
     expect(container.querySelector(".sent-body")?.textContent).toBe(
@@ -231,7 +231,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const complexText = container.querySelector(".sent-body")?.textContent ?? "";
@@ -242,7 +242,7 @@ describe("UnifiedCard", () => {
 
   it("applies .selected and .conn-interactive to inline connectors, and keeps clause.connector non-interactive", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const inlineConn = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
@@ -284,7 +284,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: staticConnectorCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: staticConnectorCard, theme: "oxford-navy" }));
     });
 
     const staticOval = container.querySelector<HTMLElement>(".conn-oval");
@@ -345,7 +345,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: nestedCompCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: nestedCompCard, theme: "oxford-navy" }));
     });
 
     expect(container.querySelector(".legend")?.textContent).toContain("补语");
@@ -413,7 +413,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: leadingClauseCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: leadingClauseCard, theme: "oxford-navy" }));
     });
 
     const lineBreakBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-linebreak"]');
@@ -426,9 +426,9 @@ describe("UnifiedCard", () => {
     expect(container.querySelectorAll(".sent-linebreak").length).toBe(1);
   });
 
-  it("renders S/V/O/C keycap legend in both dark-ink and warm-paper themes", () => {
+  it("renders S/V/O/C keycap legend in both oxford-navy and warm-paper themes", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
     });
 
     const darkKeys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
@@ -459,7 +459,7 @@ describe("UnifiedCard", () => {
 
   it("renders simple sentence pattern panel without clause rows or collapse toggle", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
     });
 
     const panel = container.querySelector(".pattern-panel");
@@ -475,7 +475,7 @@ describe("UnifiedCard", () => {
 
   it("renders complex sentence pattern hierarchy, toggles clause rows, and unfolds & highlights matching clause box", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const panel = container.querySelector(".pattern-panel");
@@ -570,7 +570,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: nestedCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: nestedCard, theme: "oxford-navy" }));
     });
 
     const childRow = () =>
