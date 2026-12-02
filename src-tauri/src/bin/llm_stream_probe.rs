@@ -9,7 +9,7 @@ use grammatical_analysis_lib::llm::{
     create_provider, AnalysisPromptRequest, LlmProvider, SseParser,
 };
 
-const GOLDEN_CARD_JSON: &str = r#"{"kind":"structured","sourceText":"The book Maya recommended won a prize.","meaning":"玛雅推荐的那本书获得了奖项。","parts":[{"kind":"token","id":"t1","text":"The book","role":"subj","antecedentIndex":1,"note":"主句主语，同时作为关系子句的先行词。"},{"kind":"clause","id":"c1","badge":"关系子句","omittedHint":"(that)","items":[{"kind":"sub-token","id":"t2","text":"Maya","role":"subj","note":"子句主语。"},{"kind":"sub-token","id":"t3","text":"recommended","role":"pred","note":"子句谓语动词。"},{"kind":"gap","id":"g1","index":1,"note":"省略的关系代词 that 在此处作宾语。"}]},{"kind":"token","id":"t4","text":"won","role":"pred","note":"主句谓语动词。"},{"kind":"token","id":"t5","text":"a prize","role":"obj","note":"主句宾语。"},{"kind":"punct","text":"."}],"recombination":"主干是 The book won a prize，中间的关系子句 Maya recommended 修饰 The book。","caveatNote":null,"bookRef":{"chapter":"ch19","section":"关系子句","passageId":"ch19-p04"}}"#;
+const GOLDEN_CARD_JSON: &str = r#"{"kind":"structured","sourceText":"The book Maya recommended won a prize.","meaning":"玛雅推荐的那本书获得了奖项。","sentencePattern":"S+V+O","parts":[{"kind":"token","id":"t1","text":"The book","role":"subj","antecedentIndex":1,"note":"主句主语，同时作为关系子句的先行词。"},{"kind":"clause","id":"c1","badge":"关系子句","pattern":"S+V+O","omittedHint":"(that)","items":[{"kind":"sub-token","id":"t2","text":"Maya","role":"subj","note":"子句主语。"},{"kind":"sub-token","id":"t3","text":"recommended","role":"pred","note":"子句谓语动词。"},{"kind":"gap","id":"g1","index":1,"note":"省略的关系代词 that 在此处作宾语。"}]},{"kind":"token","id":"t4","text":"won","role":"pred","note":"主句谓语动词。"},{"kind":"token","id":"t5","text":"a prize","role":"obj","note":"主句宾语。"},{"kind":"punct","text":"."}],"recombination":"主干是 The book won a prize，中间的关系子句 Maya recommended 修饰 The book。","caveatNote":null,"bookRef":{"chapter":"ch19","section":"关系子句","passageId":"ch19-p04"}}"#;
 
 async fn start_mock_sse_server() -> String {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -25,7 +25,6 @@ async fn start_mock_sse_server() -> String {
         let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
         stream.write_all(header.as_bytes()).await.unwrap();
 
-        // Stream the golden StructuredGrammarCard JSON in 24-char chunks over SSE.
         let chars: Vec<char> = GOLDEN_CARD_JSON.chars().collect();
         for piece in chars.chunks(24) {
             let text: String = piece.iter().collect();

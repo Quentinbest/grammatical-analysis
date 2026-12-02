@@ -1,4 +1,5 @@
 import type {
+  BasicSentencePattern,
   ClauseGroup,
   ClauseId,
   GapIndex,
@@ -12,6 +13,21 @@ export type FoldedClauses = ReadonlySet<ClauseId>;
 export interface TokenNote {
   readonly title: string;
   readonly note: string;
+}
+
+export interface ClausePatternItem {
+  readonly clauseId: ClauseId;
+  readonly badge: string;
+  readonly pattern: BasicSentencePattern;
+  readonly skeleton: string;
+  readonly depth: number;
+}
+
+export interface SentencePatternSummary {
+  readonly sentenceKind: "simple" | "complex";
+  readonly mainPattern: BasicSentencePattern;
+  readonly mainSkeleton: string;
+  readonly clauses: readonly ClausePatternItem[];
 }
 
 export function createEmptyFoldState(): FoldedClauses {
@@ -29,6 +45,45 @@ export function toggleClauseFold(
     next.add(clauseId);
   }
   return next;
+}
+
+function findClausePath(clause: ClauseGroup, targetId: ClauseId): ClauseId[] | null {
+  if (clause.id === targetId) {
+    return [clause.id];
+  }
+  for (const item of clause.items) {
+    if (item.kind === "clause") {
+      const childPath = findClausePath(item, targetId);
+      if (childPath !== null) {
+        return [clause.id, ...childPath];
+      }
+    }
+  }
+  return null;
+}
+
+export function unfoldClausePath(
+  card: StructuredGrammarCard,
+  folded: FoldedClauses,
+  clauseId: ClauseId,
+): FoldedClauses {
+  for (const part of card.parts) {
+    if (part.kind !== "clause") {
+      continue;
+    }
+    const path = findClausePath(part, clauseId);
+    if (path !== null) {
+      if (!path.some((id) => folded.has(id))) {
+        return folded;
+      }
+      const next = new Set<ClauseId>(folded);
+      for (const id of path) {
+        next.delete(id);
+      }
+      return next;
+    }
+  }
+  return folded;
 }
 
 function collectClauseIds(clause: ClauseGroup, target: Set<ClauseId>): void {
@@ -102,6 +157,43 @@ export function areAllClausesFolded(
     }
   }
   return topLevelCount > 0;
+}
+
+function findClauseFoldedState(
+  clause: ClauseGroup,
+  targetId: ClauseId,
+  folded: FoldedClauses,
+  ancestorFolded: boolean,
+): boolean | null {
+  const selfFolded = ancestorFolded || folded.has(clause.id);
+  if (clause.id === targetId) {
+    return selfFolded;
+  }
+  for (const item of clause.items) {
+    if (item.kind === "clause") {
+      const found = findClauseFoldedState(item, targetId, folded, selfFolded);
+      if (found !== null) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+export function isClauseFolded(
+  card: StructuredGrammarCard,
+  clauseId: ClauseId,
+  folded: FoldedClauses,
+): boolean {
+  for (const part of card.parts) {
+    if (part.kind === "clause") {
+      const found = findClauseFoldedState(part, clauseId, folded, false);
+      if (found !== null) {
+        return found;
+      }
+    }
+  }
+  return false;
 }
 
 function clauseHasVisibleGapSlots(clause: ClauseGroup, folded: FoldedClauses): boolean {
@@ -314,4 +406,155 @@ export function findTokenNote(
   }
 
   return null;
+}
+
+function derivePatternFromRoleCounts(objCount: number, compCount: number): BasicSentencePattern {
+  if (objCount >= 2) {
+    return "S+V+O+O";
+  }
+  if (objCount >= 1 && compCount >= 1) {
+    return "S+V+O+C";
+  }
+  if (objCount >= 1) {
+    return "S+V+O";
+  }
+  if (compCount >= 1) {
+    return "S+V+C";
+  }
+  return "S+V";
+}
+
+function isObjectClauseBadge(badge: string): boolean {
+  return (
+    badge.includes("宾语从句") ||
+    badge.includes("宾语子句") ||
+    badge.includes("名词子句") ||
+    badge.includes("名词从句") ||
+    badge.includes("受词子句")
+  );
+}
+
+function collectClausePatterns(
+  clause: ClauseGroup,
+  depth: number,
+  target: ClausePatternItem[],
+): void {
+  let hasSubj = false;
+  let seenPred = false;
+  let objCount = 0;
+  let compCount = 0;
+  let postPredGapCount = 0;
+  let stopPatternCount = false;
+  const skeletonParts: string[] = [];
+  const nestedClauses: ClauseGroup[] = [];
+
+  for (const item of clause.items) {
+    switch (item.kind) {
+      case "sub-token":
+        if (!stopPatternCount) {
+          if (item.role === "subj") {
+            hasSubj = true;
+          } else if (item.role === "pred") {
+            seenPred = true;
+          } else if (item.role === "obj") {
+            objCount += 1;
+          } else if (item.role === "comp") {
+            compCount += 1;
+          }
+        }
+        if (item.role !== "mod") {
+          skeletonParts.push(item.text);
+        }
+        break;
+      case "gap":
+        if (!stopPatternCount && seenPred) {
+          postPredGapCount += 1;
+        }
+        skeletonParts.push(`□${item.index}`);
+        break;
+      case "clause":
+        if (!stopPatternCount && seenPred && isObjectClauseBadge(item.badge)) {
+          objCount += 1;
+        }
+        nestedClauses.push(item);
+        break;
+      case "connector":
+        if (seenPred) {
+          stopPatternCount = true;
+        }
+        break;
+      default: {
+        const _exhaustive: never = item;
+        return _exhaustive;
+      }
+    }
+  }
+
+  const effectiveObjCount = hasSubj ? objCount + postPredGapCount : objCount;
+
+  target.push({
+    clauseId: clause.id,
+    badge: clause.badge,
+    pattern: clause.pattern ?? derivePatternFromRoleCounts(effectiveObjCount, compCount),
+    skeleton: skeletonParts.join(" · "),
+    depth,
+  });
+
+  for (const nested of nestedClauses) {
+    collectClausePatterns(nested, depth + 1, target);
+  }
+}
+
+export function deriveSentencePatternSummary(
+  card: StructuredGrammarCard,
+): SentencePatternSummary {
+  let seenMainPred = false;
+  let stopMainPatternCount = false;
+  let mainObjCount = 0;
+  let mainCompCount = 0;
+  const mainSkeletonParts: string[] = [];
+  const clauses: ClausePatternItem[] = [];
+
+  for (const part of card.parts) {
+    switch (part.kind) {
+      case "token":
+        if (!stopMainPatternCount) {
+          if (part.role === "pred") {
+            seenMainPred = true;
+          } else if (part.role === "obj") {
+            mainObjCount += 1;
+          } else if (part.role === "comp") {
+            mainCompCount += 1;
+          }
+        }
+        if (part.role !== "mod") {
+          mainSkeletonParts.push(part.text);
+        }
+        break;
+      case "clause":
+        if (!stopMainPatternCount && seenMainPred && isObjectClauseBadge(part.badge)) {
+          mainObjCount += 1;
+        }
+        collectClausePatterns(part, 1, clauses);
+        break;
+      case "connector":
+        if (seenMainPred) {
+          stopMainPatternCount = true;
+        }
+        break;
+      case "punct":
+        break;
+      default: {
+        const _exhaustive: never = part;
+        return _exhaustive;
+      }
+    }
+  }
+
+  return {
+    sentenceKind: clauses.length > 0 ? "complex" : "simple",
+    mainPattern: card.sentencePattern ?? derivePatternFromRoleCounts(mainObjCount, mainCompCount),
+    mainSkeleton: mainSkeletonParts.join(" · "),
+    clauses,
+  };
 }

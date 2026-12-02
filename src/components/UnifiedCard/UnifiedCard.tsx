@@ -3,19 +3,23 @@ import {
   type FoldedClauses,
   areAllClausesFolded,
   createEmptyFoldState,
+  deriveSentencePatternSummary,
   findTokenNote,
   hasFoldableClauses,
   hasGapSlots,
   hasLineBreakTargets,
   hasOmittedHints,
   hasVisibleGapSlots,
+  isClauseFolded,
   isTokenVisible,
   setAllClausesFolded,
   shouldBreakBeforePart,
   shouldDrawGapArc,
   toggleClauseFold,
+  unfoldClausePath,
 } from "../../domain/cardViewModel.ts";
 import type {
+  BasicSentencePattern,
   CardTheme,
   ClauseGroup,
   ClauseId,
@@ -118,35 +122,40 @@ function AudioIcon() {
 }
 
 function CardLegend({ theme }: { readonly theme: CardTheme }) {
-  if (theme === "warm-paper") {
-    return (
-      <div className="legend">
-        <span>
-          <i className="swatch swatch-subj" aria-hidden="true" />
-          主语
-        </span>
-        <span>
-          <i className="swatch swatch-pred" aria-hidden="true" />
-          谓语
-        </span>
-        <span>
-          <i className="swatch swatch-obj" aria-hidden="true" />
-          宾语
-        </span>
-        <span>
-          <i className="swatch swatch-comp" aria-hidden="true" />
-          补语
-        </span>
-      </div>
-    );
-  }
+  const items = [
+    { key: "S", keyClass: "k-s", label: "主语", darkClass: "leg-dark-subj" },
+    { key: "V", keyClass: "k-v", label: "谓语", darkClass: "leg-dark-pred" },
+    { key: "O", keyClass: "k-o", label: "宾语", darkClass: "leg-dark-obj" },
+    { key: "C", keyClass: "k-c", label: "补语", darkClass: "leg-dark-comp" },
+  ] as const;
+
   return (
     <div className="legend">
-      <span className="leg-dark-subj">主语</span>
-      <span className="leg-dark-pred">谓语</span>
-      <span className="leg-dark-obj">宾语</span>
-      <span className="leg-dark-comp">补语</span>
+      {items.map((item) => (
+        <span key={item.key} className="leg-item">
+          <kbd className={`leg-key ${item.keyClass}`}>{item.key}</kbd>
+          <span className={theme === "dark-ink" ? item.darkClass : undefined}>{item.label}</span>
+        </span>
+      ))}
     </div>
+  );
+}
+
+function PatternFormula({ pattern }: { readonly pattern: BasicSentencePattern }) {
+  const parts = pattern.split("+");
+  return (
+    <span className="formula-tokens" aria-label={pattern}>
+      {parts.map((symbol, index) => (
+        <Fragment key={`${symbol}-${index}`}>
+          {index > 0 ? (
+            <span className="formula-plus" aria-hidden="true">
+              +
+            </span>
+          ) : null}
+          <span className={`ftok f-${symbol}`}>{symbol}</span>
+        </Fragment>
+      ))}
+    </span>
   );
 }
 
@@ -197,6 +206,8 @@ function StructuredCardView({
   const [showOmitted, setShowOmitted] = useState(false);
   const [lineBreakMode, setLineBreakMode] = useState(false);
   const [selectedId, setSelectedId] = useState<TokenId | null>(null);
+  const [highlightedClauseId, setHighlightedClauseId] = useState<ClauseId | null>(null);
+  const [patternClausesCollapsed, setPatternClausesCollapsed] = useState(false);
   const [traceArcs, setTraceArcs] = useState<readonly TraceArc[]>([]);
   const [traceColors, setTraceColors] = useState<TraceColors>(DEFAULT_TRACE_COLORS);
 
@@ -204,6 +215,8 @@ function StructuredCardView({
     setPrevCard(card);
     setFoldedClauses(createEmptyFoldState());
     setSelectedId(null);
+    setHighlightedClauseId(null);
+    setPatternClausesCollapsed(false);
     setTraceArcs([]);
   }
 
@@ -218,6 +231,7 @@ function StructuredCardView({
   const foldedNow = areAllClausesFolded(card, foldedClauses);
   const traceVisible = hasVisibleGapSlots(card, foldedClauses) && showGapLayer;
   const activeNote = findTokenNote(card, selectedId);
+  const patternSummary = deriveSentencePatternSummary(card);
 
   const recomputeTraces = useCallback(() => {
     const wrap = wrapRef.current;
@@ -305,6 +319,9 @@ function StructuredCardView({
   const handleToggleClause = (clauseId: ClauseId) => {
     const nextFolded = toggleClauseFold(foldedClauses, clauseId);
     setFoldedClauses(nextFolded);
+    if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
+      setHighlightedClauseId(null);
+    }
     if (selectedId !== null && !isTokenVisible(card, selectedId, nextFolded, showGapLayer)) {
       setSelectedId(null);
     }
@@ -313,9 +330,20 @@ function StructuredCardView({
   const handleToggleFoldAll = () => {
     const nextFolded = setAllClausesFolded(card, !foldedNow);
     setFoldedClauses(nextFolded);
+    if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
+      setHighlightedClauseId(null);
+    }
     if (selectedId !== null && !isTokenVisible(card, selectedId, nextFolded, showGapLayer)) {
       setSelectedId(null);
     }
+  };
+
+  const handleSelectPatternClause = (clauseId: ClauseId) => {
+    const nextFolded = unfoldClausePath(card, foldedClauses, clauseId);
+    if (nextFolded !== foldedClauses) {
+      setFoldedClauses(nextFolded);
+    }
+    setHighlightedClauseId((prev) => (prev === clauseId ? null : clauseId));
   };
 
   const handleToggleGapLayer = () => {
@@ -425,10 +453,12 @@ function StructuredCardView({
     const hasLeadingInlineConnector = clause.items[0]?.kind === "connector";
     const showClauseConnector = Boolean(clause.connector) && !hasLeadingInlineConnector;
 
+    const isHighlighted = highlightedClauseId === clause.id;
+
     return (
       <span
         key={clause.id}
-        className={`clause-box${depth > 1 ? " nested-clause" : ""}`}
+        className={`clause-box${depth > 1 ? " nested-clause" : ""}${isHighlighted ? " highlighted" : ""}`}
         data-clause-id={clause.id}
         data-clause-depth={String(depth)}
       >
@@ -626,6 +656,61 @@ function StructuredCardView({
         </div>
         <CardLegend theme={theme} />
       </div>
+
+      <section className="pattern-panel" aria-label="句型结构分解">
+        <div className="pattern-main-row">
+          <div className="pattern-main-content">
+            <span className="pattern-role-tag">
+              {patternSummary.sentenceKind === "complex" ? "主干框架" : "基本句型"}
+            </span>
+            <PatternFormula pattern={patternSummary.mainPattern} />
+            {patternSummary.mainSkeleton.length > 0 ? (
+              <span className="pattern-skeleton">{patternSummary.mainSkeleton}</span>
+            ) : null}
+          </div>
+          {patternSummary.clauses.length > 0 ? (
+            <button
+              type="button"
+              className="pattern-toggle-btn"
+              data-action="toggle-pattern-clauses"
+              aria-expanded={!patternClausesCollapsed}
+              onClick={() => setPatternClausesCollapsed((prev) => !prev)}
+            >
+              {patternClausesCollapsed
+                ? `展开 ${patternSummary.clauses.length} 个从句`
+                : "收起从句"}
+            </button>
+          ) : null}
+        </div>
+        {patternSummary.clauses.length > 0 && !patternClausesCollapsed ? (
+          <div className="pattern-clauses">
+            {patternSummary.clauses.map((clause, idx) => {
+              const isLast = idx === patternSummary.clauses.length - 1;
+              const isHighlighted = highlightedClauseId === clause.clauseId;
+              const isRowDimmed = isClauseFolded(card, clause.clauseId, foldedClauses);
+              return (
+                <button
+                  key={clause.clauseId}
+                  type="button"
+                  className={`pattern-clause-row${isRowDimmed ? " dimmed" : ""}${isHighlighted ? " active" : ""}`}
+                  data-pattern-clause={clause.clauseId}
+                  style={clause.depth > 1 ? { paddingLeft: `${(clause.depth - 1) * 14 + 6}px` } : undefined}
+                  onClick={() => handleSelectPatternClause(clause.clauseId)}
+                >
+                  <span className="pattern-tree-branch" aria-hidden="true">
+                    {isLast ? "└─" : "├─"}
+                  </span>
+                  <span className="pattern-clause-badge">{clause.badge}</span>
+                  <PatternFormula pattern={clause.pattern} />
+                  {clause.skeleton.length > 0 ? (
+                    <span className="pattern-skeleton">{clause.skeleton}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+      </section>
 
       <div className="translation-box">{card.meaning}</div>
 

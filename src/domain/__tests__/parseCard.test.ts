@@ -512,4 +512,103 @@ describe("parseGrammarCard", () => {
       expect(card.parseError).toContain("exceeds maximum clause depth");
     }
   });
+
+  it("parses and normalizes optional sentencePattern and clause pattern while treating null as omitted", () => {
+    const valid = parseGrammarCard(
+      {
+        meaning: "她使他成为团队负责人。",
+        sentencePattern: " S + v + o + c ",
+        parts: [
+          { kind: "token", id: "t1", text: "She", role: "subj", note: "主语。" },
+          { kind: "token", id: "t2", text: "made", role: "pred", note: "谓语。" },
+          { kind: "token", id: "t3", text: "him", role: "obj", note: "宾语。" },
+          { kind: "token", id: "t4", text: "lead", role: "comp", note: "宾补。" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "状语从句",
+            pattern: "s + v + o + o",
+            items: [
+              { kind: "sub-token", id: "st1", text: "after she gave him time", role: "pred", note: "从句。" },
+            ],
+          },
+        ],
+        recombination: "主句 S+V+O+C，从句 S+V+O+O。",
+      },
+      "She made him lead.",
+    );
+
+    expect(valid.kind).toBe("structured");
+    if (valid.kind === "structured") {
+      expect(valid.sentencePattern).toBe("S+V+O+C");
+      const clause = valid.parts[4];
+      expect(clause?.kind).toBe("clause");
+      if (clause?.kind === "clause") {
+        expect(clause.pattern).toBe("S+V+O+O");
+      }
+    }
+
+    const withNulls = parseGrammarCard(
+      {
+        meaning: "鸟儿飞翔。",
+        sentencePattern: null,
+        parts: [
+          { kind: "token", id: "t1", text: "Birds", role: "subj", note: "主语。" },
+          { kind: "token", id: "t2", text: "fly", role: "pred", note: "谓语。" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "状语从句",
+            pattern: null,
+            items: [{ kind: "sub-token", id: "st1", text: "when spring comes", role: "pred", note: "从句。" }],
+          },
+        ],
+        recombination: "主干 Birds fly。",
+      },
+      "Birds fly when spring comes.",
+    );
+
+    expect(withNulls.kind).toBe("structured");
+    if (withNulls.kind === "structured") {
+      expect(withNulls.sentencePattern).toBeUndefined();
+      const clause = withNulls.parts[2];
+      expect(clause?.kind).toBe("clause");
+      if (clause?.kind === "clause") {
+        expect(clause.pattern).toBeUndefined();
+      }
+    }
+
+    const invalidCases: unknown[] = [
+      {
+        meaning: "无效顶层句型。",
+        sentencePattern: "S+V+X",
+        parts: [{ kind: "token", id: "t1", text: "Run", role: "pred", note: "谓语。" }],
+        recombination: "test",
+      },
+      {
+        meaning: "非字符串顶层句型。",
+        sentencePattern: 123,
+        parts: [{ kind: "token", id: "t1", text: "Run", role: "pred", note: "谓语。" }],
+        recombination: "test",
+      },
+      {
+        meaning: "无效从句句型。",
+        parts: [
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "从句",
+            pattern: "SVO",
+            items: [{ kind: "sub-token", id: "st1", text: "x", role: "pred", note: "谓语。" }],
+          },
+        ],
+        recombination: "test",
+      },
+    ];
+
+    for (const invalid of invalidCases) {
+      const card = parseGrammarCard(invalid, "Sample.");
+      expect(card.kind).toBe("fallback");
+    }
+  });
 });

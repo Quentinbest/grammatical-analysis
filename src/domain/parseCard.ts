@@ -1,4 +1,5 @@
 import {
+  type BasicSentencePattern,
   type BookRef,
   type ClauseGroup,
   type ClauseItem,
@@ -11,6 +12,7 @@ import {
   type PunctuationPart,
   type SentencePart,
   type SubToken,
+  isBasicSentencePattern,
   isClauseId,
   isGapIndex,
   isSyntacticRole,
@@ -93,6 +95,23 @@ function parseOptionalGapIndex(value: unknown, field: string): ParseResult<GapIn
     return fail(`${field} must be 1, 2, or 3`);
   }
   return ok(value);
+}
+
+function parseOptionalSentencePattern(
+  value: unknown,
+  field: string,
+): ParseResult<BasicSentencePattern | undefined> {
+  if (value === undefined || value === null) {
+    return ok(undefined);
+  }
+  if (typeof value !== "string") {
+    return fail(`${field} must be one of S+V, S+V+O, S+V+O+O, S+V+C, S+V+O+C`);
+  }
+  const normalized = value.trim().replace(/\s*\+\s*/g, "+").toUpperCase();
+  if (!isBasicSentencePattern(normalized)) {
+    return fail(`${field} must be one of S+V, S+V+O, S+V+O+O, S+V+C, S+V+O+C`);
+  }
+  return ok(normalized);
 }
 
 function parseTokenFields(
@@ -225,6 +244,10 @@ function parseClauseGroup(
   if (!isNonEmptyString(obj.badge)) {
     return fail(`${path}.badge must be a non-empty string`);
   }
+  const pattern = parseOptionalSentencePattern(obj.pattern, `${path}.pattern`);
+  if (!pattern.ok) {
+    return pattern;
+  }
   const connector = parseOptionalString(obj.connector, `${path}.connector`);
   if (!connector.ok) {
     return connector;
@@ -255,6 +278,7 @@ function parseClauseGroup(
     id: obj.id,
     badge: obj.badge,
     items,
+    ...(pattern.value !== undefined ? { pattern: pattern.value } : {}),
     ...(connector.value !== undefined ? { connector: connector.value } : {}),
     ...(omittedHint.value !== undefined ? { omittedHint: omittedHint.value } : {}),
     ...(star.value !== undefined ? { star: star.value } : {}),
@@ -456,6 +480,11 @@ export function parseGrammarCard(raw: unknown, sourceText: string): GrammarCard 
     parsedParts.push(parsedPart.value);
   }
 
+  const sentencePattern = parseOptionalSentencePattern(candidate.sentencePattern, "sentencePattern");
+  if (!sentencePattern.ok) {
+    return makeFallback(sourceText, rawText, sentencePattern.error, meaningText);
+  }
+
   const caveatNote = parseCaveatNote(candidate.caveatNote);
   if (!caveatNote.ok) {
     return makeFallback(sourceText, rawText, caveatNote.error, meaningText);
@@ -477,6 +506,7 @@ export function parseGrammarCard(raw: unknown, sourceText: string): GrammarCard 
     kind: "structured",
     sourceText: resolvedSource,
     meaning: candidate.meaning,
+    ...(sentencePattern.value !== undefined ? { sentencePattern: sentencePattern.value } : {}),
     parts: stripOrphanGaps(parsedParts),
     recombination: candidate.recombination,
     caveatNote: caveatNote.value,

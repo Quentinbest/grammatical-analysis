@@ -132,7 +132,6 @@ describe("UnifiedCard", () => {
       root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "dark-ink" }));
     });
 
-    // Select gap slot, then hide gap layer
     const gapEl = container.querySelector<HTMLElement>('[data-tok-id="g1"]');
     act(() => {
       gapEl?.click();
@@ -145,13 +144,11 @@ describe("UnifiedCard", () => {
     });
     expect(container.querySelector(".inspector-head")?.textContent).toContain("结构要点");
 
-    // Toggling gap layer back on must not resurrect stale selection
     act(() => {
       toggleGapBtn?.click();
     });
     expect(container.querySelector(".inspector-head")?.textContent).toContain("结构要点");
 
-    // Select sub-token inside c1, then fold c1 individually
     const subToken = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
     act(() => {
       subToken?.click();
@@ -164,7 +161,6 @@ describe("UnifiedCard", () => {
     });
     expect(container.querySelector(".inspector-head")?.textContent).toContain("结构要点");
 
-    // Unfold c1, select sub-token again, then click fold-all
     act(() => {
       container.querySelector<HTMLButtonElement>('[data-fold-clause="c1"]')?.click();
     });
@@ -178,7 +174,6 @@ describe("UnifiedCard", () => {
     });
     expect(container.querySelector(".inspector-head")?.textContent).toContain("结构要点");
 
-    // Main-clause token remains selected when folding clauses
     act(() => {
       container.querySelector<HTMLElement>('[data-tok-id="t1"]')?.click();
     });
@@ -207,7 +202,6 @@ describe("UnifiedCard", () => {
       root.render(createElement(Harness, { card: SINGLE_GAP_CARD }));
     });
 
-    // Fold c1 and select t1 on the first card
     act(() => {
       container.querySelector<HTMLButtonElement>('[data-action="fold-all"]')?.click();
       container.querySelector<HTMLElement>('[data-tok-id="t1"]')?.click();
@@ -217,7 +211,6 @@ describe("UnifiedCard", () => {
 
     commitSnapshots.length = 0;
 
-    // Switch to a different card; the very first layout commit must already be clean
     act(() => {
       root.render(createElement(Harness, { card: COMPLEX_34_WORD_CARD }));
     });
@@ -355,21 +348,16 @@ describe("UnifiedCard", () => {
       root.render(createElement(UnifiedCard, { card: nestedCompCard, theme: "dark-ink" }));
     });
 
-    // Legend includes 补语 and token renders .u-comp
     expect(container.querySelector(".legend")?.textContent).toContain("补语");
     expect(container.querySelector('[data-tok-id="t5"]')?.classList.contains("u-comp")).toBe(true);
     expect(container.querySelector('[data-tok-id="st3"]')?.classList.contains("u-comp")).toBe(true);
 
-    // Nested clause renders .nested-clause
     const nestedClauseEl = container.querySelector('[data-clause-id="c2"]');
     expect(nestedClauseEl?.classList.contains("nested-clause")).toBe(true);
 
-    // Calm usage-note-strip is used instead of red caveat-strip on StructuredCardView
     expect(container.querySelector(".usage-note-strip")?.textContent).toContain("否定转移");
     expect(container.querySelector(".caveat-strip")).toBeNull();
 
-    // Selecting nested token then folding outer clause clears inspector selection,
-    // updates fold-all to "展开全部从句", and clears .has-trace when no gaps remain visible
     act(() => {
       container.querySelector<HTMLElement>('[data-tok-id="st4"]')?.click();
     });
@@ -389,7 +377,6 @@ describe("UnifiedCard", () => {
     expect(foldAllBtn?.textContent).toBe("折叠修饰看主干");
     expect(container.querySelector(".sent-wrap")?.classList.contains("has-trace")).toBe(true);
 
-    // [断句] toggle adds data-linebreak="true" and renders .sent-linebreak <br> elements
     const lineBreakBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-linebreak"]');
     expect(lineBreakBtn?.textContent).toBe("断句");
     expect(container.querySelectorAll(".sent-linebreak").length).toBe(0);
@@ -437,5 +424,179 @@ describe("UnifiedCard", () => {
       lineBreakBtn?.click();
     });
     expect(container.querySelectorAll(".sent-linebreak").length).toBe(1);
+  });
+
+  it("renders S/V/O/C keycap legend in both dark-ink and warm-paper themes", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+    });
+
+    const darkKeys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
+      (el) => el.textContent,
+    );
+    expect(darkKeys).toEqual(["S", "V", "O", "C"]);
+    expect(container.querySelector(".legend .leg-key.k-s")).not.toBeNull();
+    expect(container.querySelector(".legend .leg-key.k-v")).not.toBeNull();
+    expect(container.querySelector(".legend .leg-key.k-o")).not.toBeNull();
+    expect(container.querySelector(".legend .leg-key.k-c")).not.toBeNull();
+    expect(container.querySelector(".legend .leg-dark-subj")?.textContent).toBe("主语");
+    expect(container.querySelector(".legend .leg-dark-pred")?.textContent).toBe("谓语");
+    expect(container.querySelector(".legend .leg-dark-obj")?.textContent).toBe("宾语");
+    expect(container.querySelector(".legend .leg-dark-comp")?.textContent).toBe("补语");
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "warm-paper" }));
+    });
+
+    const warmKeys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
+      (el) => el.textContent,
+    );
+    expect(warmKeys).toEqual(["S", "V", "O", "C"]);
+    expect(container.querySelector(".legend .leg-dark-subj")).toBeNull();
+    expect(container.querySelector(".legend")?.textContent).toContain("主语");
+    expect(container.querySelector(".legend")?.textContent).toContain("补语");
+  });
+
+  it("renders simple sentence pattern panel without clause rows or collapse toggle", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+    });
+
+    const panel = container.querySelector(".pattern-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector(".pattern-role-tag")?.textContent).toBe("基本句型");
+    expect(panel?.querySelector(".formula-tokens")?.getAttribute("aria-label")).toBe("S+V+O");
+    expect(panel?.querySelector(".pattern-skeleton")?.textContent).toBe(
+      "The students · finished · the assignment",
+    );
+    expect(panel?.querySelector('[data-action="toggle-pattern-clauses"]')).toBeNull();
+    expect(panel?.querySelectorAll(".pattern-clause-row").length).toBe(0);
+  });
+
+  it("renders complex sentence pattern hierarchy, toggles clause rows, and unfolds & highlights matching clause box", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+    });
+
+    const panel = container.querySelector(".pattern-panel");
+    expect(panel?.querySelector(".pattern-role-tag")?.textContent).toBe("主干框架");
+
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-action="toggle-pattern-clauses"]',
+    );
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn?.getAttribute("aria-expanded")).toBe("true");
+    expect(toggleBtn?.textContent).toBe("收起从句");
+    expect(container.querySelectorAll(".pattern-clause-row").length).toBe(3);
+
+    act(() => {
+      toggleBtn?.click();
+    });
+    expect(toggleBtn?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggleBtn?.textContent).toBe("展开 3 个从句");
+    expect(container.querySelectorAll(".pattern-clause-row").length).toBe(0);
+
+    act(() => {
+      toggleBtn?.click();
+    });
+    expect(toggleBtn?.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelectorAll(".pattern-clause-row").length).toBe(3);
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-action="fold-all"]')?.click();
+    });
+    const clauseRow = container.querySelector<HTMLButtonElement>('[data-pattern-clause="c2"]');
+    expect(clauseRow?.classList.contains("dimmed")).toBe(true);
+    expect(container.querySelector('[data-clause-id="c2"]')).toBeNull();
+
+    act(() => {
+      clauseRow?.click();
+    });
+
+    const unfoldedClauseBox = container.querySelector('[data-clause-id="c2"]');
+    expect(unfoldedClauseBox).not.toBeNull();
+    expect(unfoldedClauseBox?.classList.contains("highlighted")).toBe(true);
+    expect(clauseRow?.classList.contains("active")).toBe(true);
+    expect(clauseRow?.classList.contains("dimmed")).toBe(false);
+    expect(
+      container.querySelector('[data-pattern-clause="c1"]')?.classList.contains("dimmed"),
+    ).toBe(true);
+    expect(
+      container.querySelector('[data-pattern-clause="c3"]')?.classList.contains("dimmed"),
+    ).toBe(true);
+
+    act(() => {
+      clauseRow?.click();
+    });
+    expect(container.querySelector('[data-clause-id="c2"]')?.classList.contains("highlighted")).toBe(
+      false,
+    );
+  });
+
+  it("clears nested clause highlight when ancestor clause folds and re-highlights on pattern row click", () => {
+    const nestedCard = parseGrammarCard(
+      {
+        meaning: "我认为她是那个帮助我们的朋友。",
+        sentencePattern: "S+V+O",
+        parts: [
+          { kind: "token", id: "t1", text: "I", role: "subj", note: "s" },
+          { kind: "token", id: "t2", text: "think", role: "pred", note: "v" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "宾语从句",
+            pattern: "S+V+C",
+            items: [
+              { kind: "sub-token", id: "st1", text: "she", role: "subj", note: "s" },
+              { kind: "sub-token", id: "st2", text: "is", role: "pred", note: "v" },
+              { kind: "sub-token", id: "st3", text: "the friend", role: "comp", note: "c" },
+              {
+                kind: "clause",
+                id: "c2",
+                badge: "定语从句",
+                pattern: "S+V+O",
+                items: [
+                  { kind: "sub-token", id: "st4", text: "helped", role: "pred", note: "v" },
+                  { kind: "sub-token", id: "st5", text: "us", role: "obj", note: "o" },
+                ],
+              },
+            ],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "嵌套从句高亮回归测试。",
+      },
+      "I think she is the friend who helped us.",
+    );
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: nestedCard, theme: "dark-ink" }));
+    });
+
+    const childRow = () =>
+      container.querySelector<HTMLButtonElement>('[data-pattern-clause="c2"]');
+    act(() => {
+      childRow()?.click();
+    });
+    expect(childRow()?.classList.contains("active")).toBe(true);
+    expect(container.querySelector('[data-clause-id="c2"]')?.classList.contains("highlighted")).toBe(
+      true,
+    );
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-fold-clause="c1"]')?.click();
+    });
+    expect(container.querySelector('[data-clause-id="c2"]')).toBeNull();
+    expect(childRow()?.classList.contains("active")).toBe(false);
+    expect(childRow()?.classList.contains("dimmed")).toBe(true);
+
+    act(() => {
+      childRow()?.click();
+    });
+    expect(container.querySelector('[data-clause-id="c2"]')?.classList.contains("highlighted")).toBe(
+      true,
+    );
+    expect(childRow()?.classList.contains("active")).toBe(true);
+    expect(childRow()?.classList.contains("dimmed")).toBe(false);
   });
 });

@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type FormEvent, useEffect, useState } from "react";
 import {
-  type VendorId,
+  MODEL_PRESETS,
+  type ModelPreset,
+  VENDOR_META,
   getModelsForVendor,
   resolveVendorId,
 } from "../../domain/modelCatalog.ts";
@@ -125,79 +127,29 @@ function providerToDraft(provider: ProviderConfig): ProviderDraft {
   }
 }
 
-interface ProviderPreset {
-  readonly id: string;
-  readonly vendor: VendorId;
-  readonly kind: ProviderKind;
+const QUICK_PRESET_IDS = [
+  "prov-openai",
+  "prov-anthropic",
+  "provider-deepseek",
+  "provider-gemini",
+  "provider-openrouter",
+  "prov-ollama",
+] as const;
+
+interface QuickPreset extends ModelPreset {
   readonly label: string;
-  readonly name: string;
-  readonly baseUrl: string;
-  readonly model: string;
-  readonly apiKeyRef: string;
 }
 
-const PROVIDER_PRESETS: readonly ProviderPreset[] = [
-  {
-    id: "prov-openai",
-    vendor: "openai",
-    kind: "openai-compatible",
-    label: "OpenAI",
-    name: "OpenAI · GPT-6.2 Sol",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-6.2-sol",
-    apiKeyRef: "key:openai",
-  },
-  {
-    id: "prov-anthropic",
-    vendor: "anthropic",
-    kind: "anthropic",
-    label: "Anthropic",
-    name: "Anthropic · Claude Sonnet 5.5",
-    baseUrl: "https://api.anthropic.com",
-    model: "claude-sonnet-5-5",
-    apiKeyRef: "key:anthropic",
-  },
-  {
-    id: "provider-deepseek",
-    vendor: "deepseek",
-    kind: "openai-compatible",
-    label: "DeepSeek",
-    name: "DeepSeek · DeepSeek V4.1 Flash",
-    baseUrl: "https://api.deepseek.com/v1",
-    model: "deepseek-v4.1-flash-1017",
-    apiKeyRef: "deepseek",
-  },
-  {
-    id: "provider-gemini",
-    vendor: "gemini",
-    kind: "openai-compatible",
-    label: "Gemini",
-    name: "Google · Gemini 3.8 Flash",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    model: "gemini-3.8-flash",
-    apiKeyRef: "gemini",
-  },
-  {
-    id: "provider-openrouter",
-    vendor: "openrouter",
-    kind: "openai-compatible",
-    label: "OpenRouter",
-    name: "OpenRouter · Claude Sonnet 5.5",
-    baseUrl: "https://openrouter.ai/api/v1",
-    model: "anthropic/claude-sonnet-5.5",
-    apiKeyRef: "openrouter",
-  },
-  {
-    id: "prov-ollama",
-    vendor: "ollama",
-    kind: "ollama",
-    label: "Ollama",
-    name: "Ollama · Qwen 2.5 14B",
-    baseUrl: "http://localhost:11434",
-    model: "qwen2.5:14b",
-    apiKeyRef: "",
-  },
-];
+const QUICK_PRESETS: readonly QuickPreset[] = QUICK_PRESET_IDS.map((id) => {
+  const preset = MODEL_PRESETS.find((entry) => entry.id === id);
+  if (!preset) {
+    throw new Error(`Quick preset id "${id}" is missing from src/domain/default-providers.json.`);
+  }
+  return {
+    ...preset,
+    label: VENDOR_META[preset.vendor].label,
+  };
+});
 
 function carryDraftSecret(prevApiKeyRef: string, nextApiKeyRef: string, prevSecret: string): string {
   const prevRef = prevApiKeyRef.trim();
@@ -600,7 +552,7 @@ export function SettingsDrawer({
               <form className="drawer-form" onSubmit={(e) => void handleProviderSubmit(e)}>
                 <div className="drawer-presets">
                   <span className="drawer-presets-label">Quick Presets:</span>
-                  {PROVIDER_PRESETS.map((preset) => (
+                  {QUICK_PRESETS.map((preset) => (
                     <button
                       key={preset.label}
                       type="button"

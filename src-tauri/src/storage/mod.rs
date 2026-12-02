@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::types::{CustomAction, ProviderConfig, RenderMode};
 
 pub const INIT_MIGRATION_SQL: &str = include_str!("../../migrations/001_init.sql");
+pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/default-providers.json");
 
 static CARD_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -92,8 +93,9 @@ impl Storage {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let now = unix_timestamp_secs();
 
-        for provider in default_providers() {
-            let (id, kind, name, base_url, api_key_ref, model) = split_provider_fields(&provider);
+        let defaults = default_providers();
+        for provider in &defaults {
+            let (id, kind, name, base_url, api_key_ref, model) = split_provider_fields(provider);
             conn.execute(
                 "INSERT OR IGNORE INTO providers (id, kind, name, base_url, api_key_ref, model, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -101,11 +103,9 @@ impl Storage {
             )?;
         }
 
-        const LEGACY_PROVIDER_UPGRADES: &[(&str, &str, &str, &str, &str, &str, &str, &str)] = &[
+        const LEGACY_PROVIDER_UPGRADES: &[(&str, &str, &str, &str, &str, &str)] = &[
             (
                 "prov-openai",
-                "OpenAI · GPT-6.2 Sol",
-                "gpt-6.2-sol",
                 "openai-compatible",
                 "Cloud OpenAI",
                 "https://api.openai.com/v1",
@@ -114,8 +114,6 @@ impl Storage {
             ),
             (
                 "prov-anthropic",
-                "Anthropic · Claude Sonnet 5.5",
-                "claude-sonnet-5-5",
                 "anthropic",
                 "Cloud Anthropic",
                 "https://api.anthropic.com",
@@ -124,8 +122,6 @@ impl Storage {
             ),
             (
                 "provider-openrouter",
-                "OpenRouter · Claude Sonnet 5.5",
-                "anthropic/claude-sonnet-5.5",
                 "openai-compatible",
                 "Cloud · OpenRouter (Claude Sonnet 4)",
                 "https://openrouter.ai/api/v1",
@@ -134,8 +130,6 @@ impl Storage {
             ),
             (
                 "provider-deepseek",
-                "DeepSeek · DeepSeek V4.1 Flash",
-                "deepseek-v4.1-flash-1017",
                 "openai-compatible",
                 "Cloud · DeepSeek (deepseek-chat)",
                 "https://api.deepseek.com/v1",
@@ -144,8 +138,6 @@ impl Storage {
             ),
             (
                 "provider-gemini",
-                "Google · Gemini 3.8 Flash",
-                "gemini-3.8-flash",
                 "openai-compatible",
                 "Cloud · Gemini (gemini-2.5-flash)",
                 "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -156,8 +148,6 @@ impl Storage {
 
         for &(
             id,
-            new_name,
-            new_model,
             legacy_kind,
             legacy_name,
             legacy_base_url,
@@ -165,6 +155,13 @@ impl Storage {
             legacy_model,
         ) in LEGACY_PROVIDER_UPGRADES
         {
+            let Some(target) = defaults
+                .iter()
+                .find(|provider| split_provider_fields(provider).0 == id)
+            else {
+                continue;
+            };
+            let (_, _, new_name, _, _, new_model) = split_provider_fields(target);
             conn.execute(
                 "UPDATE providers
                  SET name = ?2, model = ?3, updated_at = ?9
@@ -506,105 +503,8 @@ impl Storage {
 }
 
 pub fn default_providers() -> Vec<ProviderConfig> {
-    vec![
-        ProviderConfig::Ollama {
-            id: "prov-ollama".into(),
-            name: "Ollama · Qwen 2.5 14B".into(),
-            base_url: "http://localhost:11434".into(),
-            model: "qwen2.5:14b".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "prov-lmstudio".into(),
-            name: "LM Studio · Qwen 2.5 14B".into(),
-            base_url: "http://localhost:1234/v1".into(),
-            api_key_ref: String::new(),
-            model: "qwen2.5-14b-instruct".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "prov-openai".into(),
-            name: "OpenAI · GPT-6.2 Sol".into(),
-            base_url: "https://api.openai.com/v1".into(),
-            api_key_ref: "key:openai".into(),
-            model: "gpt-6.2-sol".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "prov-openai-gpt6-luna".into(),
-            name: "OpenAI · GPT-6 Luna".into(),
-            base_url: "https://api.openai.com/v1".into(),
-            api_key_ref: "key:openai".into(),
-            model: "gpt-6-luna".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "prov-openai-gpt62-astra".into(),
-            name: "OpenAI · GPT-6.2 Astra".into(),
-            base_url: "https://api.openai.com/v1".into(),
-            api_key_ref: "key:openai".into(),
-            model: "gpt-6.2-astra".into(),
-        },
-        ProviderConfig::Anthropic {
-            id: "prov-anthropic".into(),
-            name: "Anthropic · Claude Sonnet 5.5".into(),
-            base_url: "https://api.anthropic.com".into(),
-            api_key_ref: "key:anthropic".into(),
-            model: "claude-sonnet-5-5".into(),
-        },
-        ProviderConfig::Anthropic {
-            id: "prov-anthropic-haiku-55".into(),
-            name: "Anthropic · Claude Haiku 5.5".into(),
-            base_url: "https://api.anthropic.com".into(),
-            api_key_ref: "key:anthropic".into(),
-            model: "claude-haiku-5-5".into(),
-        },
-        ProviderConfig::Anthropic {
-            id: "prov-anthropic-opus-55".into(),
-            name: "Anthropic · Claude Opus 5.5".into(),
-            base_url: "https://api.anthropic.com".into(),
-            api_key_ref: "key:anthropic".into(),
-            model: "claude-opus-5-5".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "provider-deepseek".into(),
-            name: "DeepSeek · DeepSeek V4.1 Flash".into(),
-            base_url: "https://api.deepseek.com/v1".into(),
-            api_key_ref: "deepseek".into(),
-            model: "deepseek-v4.1-flash-1017".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "prov-deepseek-v4-pro".into(),
-            name: "DeepSeek · DeepSeek V4 Pro".into(),
-            base_url: "https://api.deepseek.com/v1".into(),
-            api_key_ref: "deepseek".into(),
-            model: "deepseek-v4-pro".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "provider-gemini".into(),
-            name: "Google · Gemini 3.8 Flash".into(),
-            base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
-            api_key_ref: "gemini".into(),
-            model: "gemini-3.8-flash".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "prov-gemini-4-hydrogen".into(),
-            name: "Google · Gemini 4 Hydrogen".into(),
-            base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
-            api_key_ref: "gemini".into(),
-            model: "gemini-4-hydrogen".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "prov-gemini-4-carbon".into(),
-            name: "Google · Gemini 4 Carbon".into(),
-            base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
-            api_key_ref: "gemini".into(),
-            model: "gemini-4-carbon".into(),
-        },
-        ProviderConfig::OpenaiCompatible {
-            id: "provider-openrouter".into(),
-            name: "OpenRouter · Claude Sonnet 5.5".into(),
-            base_url: "https://openrouter.ai/api/v1".into(),
-            api_key_ref: "openrouter".into(),
-            model: "anthropic/claude-sonnet-5.5".into(),
-        },
-    ]
+    serde_json::from_str(DEFAULT_PROVIDERS_JSON)
+        .expect("src/domain/default-providers.json must deserialize into Vec<ProviderConfig>")
 }
 
 pub fn default_actions() -> Vec<CustomAction> {
