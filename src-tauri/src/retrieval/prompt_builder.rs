@@ -11,13 +11,14 @@ Return ONLY a single JSON object matching `StructuredGrammarCard` (no markdown f
   "kind": "structured",
   "sourceText": "<exact original input>",
   "meaning": "<natural Simplified Chinese whole-sentence meaning>",
+  "sentencePattern": "S+V|S+V+O|S+V+O+O|S+V+C|S+V+O+C",
   "parts": [
     { "kind": "token", "id": "t1", "text": "...", "role": "subj|pred|obj|comp|mod", "subLabel": "...", "star": false, "antecedentIndex": 1, "note": "..." },
     { "kind": "connector", "id": "cn1", "text": "and", "badge": "并列连词", "note": "..." },
-    { "kind": "clause", "id": "c1", "badge": "宾语从句", "connector": "...", "omittedHint": "(that)", "star": false, "items": [
+    { "kind": "clause", "id": "c1", "badge": "宾语从句", "pattern": "S+V|S+V+O|S+V+O+O|S+V+C|S+V+O+C", "connector": "...", "omittedHint": "(that)", "star": false, "items": [
       { "kind": "sub-token", "id": "st1", "text": "...", "role": "subj|pred|obj|comp|mod", "antecedentIndex": 1, "note": "..." },
       { "kind": "gap", "id": "g1", "index": 1, "note": "..." },
-      { "kind": "clause", "id": "c2", "badge": "定语从句", "connector": "who", "items": [
+      { "kind": "clause", "id": "c2", "badge": "定语从句", "pattern": "S+V|S+V+O|S+V+O+O|S+V+C|S+V+O+C", "connector": "who", "items": [
         { "kind": "sub-token", "id": "st2", "text": "...", "role": "pred", "note": "..." }
       ]}
     ]},
@@ -31,7 +32,8 @@ Rules:
 1. Never wrap a main clause (`主句` like `I don't think`) in `"clause"`; keep main `subj`/`pred`/`obj`/`comp`/`mod` (`comp` = complement like `is [the only lab]`) as top-level `"token"`, coordinate `and`/`but` as top-level `"connector"`, and wrap ONLY subordinate clauses (`宾语从句`/`定语从句`/`状语从句`, up to 2 nested levels) in `"clause"`.
 2. Segment every clause into internal `subj`, `pred`, `obj`, `comp`, `mod`, `gap`, and nested `clause` items; never leave a multi-word clause as one token.
 3. Mark negation/tense/transferred-negation with `subLabel` (`"否定"`/`"否定转移"`) and `omittedHint` (`"(that)"` when subordinating `that` is omitted, distinct from demonstrative subject `that` in `that'd be`).
-4. Keep JSON compact for fast streaming: keep every "note" concise (1 short phrase <= 16 Chinese chars; never omit "note"), omit optional fields when false or null ("star", "subLabel", "antecedentIndex", "omittedHint", "caveatNote"), and keep "recombination" to 2-3 concise sentences."#;
+4. Keep JSON compact for fast streaming: keep every "note" concise (1 short phrase <= 16 Chinese chars; never omit "note"), omit optional fields when false or null ("star", "subLabel", "antecedentIndex", "omittedHint", "caveatNote"), and keep "recombination" to 2-3 concise sentences.
+5. Set `"sentencePattern"` (main clause) and each clause's `"pattern"` to `S+V`, `S+V+O`, `S+V+O+O`, `S+V+C`, or `S+V+O+C`. Keep reduced clauses (`减化子句`, omitted subject/be) as `"clause"` (never flatten to `"mod"`), classifying `"pattern"` from the restored finite clause."#;
 
 #[derive(Debug)]
 pub enum PromptError {
@@ -553,5 +555,22 @@ mod tests {
         assert!(assembled
             .system_prompt
             .contains("keep \"recombination\" to 2-3 concise sentences"));
+    }
+
+    #[test]
+    fn output_schema_covers_five_patterns_and_reduced_clauses() {
+        let builder = PromptBuilder::from_dir(&workspace_prompts_dir(), PromptConfig::default())
+            .expect("load prompts");
+        let assembled = builder.build("The book Maya recommended won a prize.", &sample_hits());
+
+        assert!(assembled
+            .system_prompt
+            .contains("\"sentencePattern\": \"S+V|S+V+O|S+V+O+O|S+V+C|S+V+O+C\""));
+        assert!(assembled
+            .system_prompt
+            .contains("Keep reduced clauses"));
+        assert!(assembled
+            .system_prompt
+            .contains("classifying `\"pattern\"` from the restored finite clause"));
     }
 }
