@@ -313,4 +313,102 @@ describe("cardViewModel", () => {
       ],
     });
   });
+
+  it("handles coordinate connectors, ditransitive gap clauses, and object/noun clauses in fallback derivation", () => {
+    const makeCard = (parts: ReadonlyArray<Record<string, unknown>>) => {
+      const parsed = parseGrammarCard(
+        {
+          meaning: "回退推导回归测试。",
+          parts,
+          recombination: "测试。",
+        },
+        "Test.",
+      );
+      if (parsed.kind !== "structured") {
+        throw new Error(`Expected structured card, got fallback: ${parsed.parseError}`);
+      }
+      return parsed;
+    };
+
+    const compoundSvo = makeCard([
+      { kind: "token", id: "t1", text: "I", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "read", role: "pred", note: "v" },
+      { kind: "token", id: "t3", text: "the book", role: "obj", note: "o" },
+      { kind: "connector", id: "cn1", text: "and", badge: "并列连词", note: "c" },
+      { kind: "token", id: "t4", text: "she", role: "subj", note: "s" },
+      { kind: "token", id: "t5", text: "wrote", role: "pred", note: "v" },
+      { kind: "token", id: "t6", text: "a review", role: "obj", note: "o" },
+    ]);
+    expect(deriveSentencePatternSummary(compoundSvo).mainPattern).toBe("S+V+O");
+
+    const compoundSvoSvc = makeCard([
+      { kind: "token", id: "t1", text: "He", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "bought", role: "pred", note: "v" },
+      { kind: "token", id: "t3", text: "a book", role: "obj", note: "o" },
+      { kind: "connector", id: "cn1", text: "and", badge: "并列连词", note: "c" },
+      { kind: "token", id: "t4", text: "became", role: "pred", note: "v" },
+      { kind: "token", id: "t5", text: "famous", role: "comp", note: "c" },
+    ]);
+    expect(deriveSentencePatternSummary(compoundSvoSvc).mainPattern).toBe("S+V+O");
+
+    const ditransitiveGap = makeCard([
+      { kind: "token", id: "t1", text: "The book", role: "subj", antecedentIndex: 1, note: "s" },
+      {
+        kind: "clause",
+        id: "c1",
+        badge: "关系子句",
+        items: [
+          { kind: "sub-token", id: "st1", text: "Maya", role: "subj", note: "s" },
+          { kind: "sub-token", id: "st2", text: "gave", role: "pred", note: "v" },
+          { kind: "sub-token", id: "st3", text: "him", role: "obj", note: "o1" },
+          { kind: "gap", id: "g1", index: 1, note: "o2" },
+        ],
+      },
+      { kind: "token", id: "t2", text: "vanished", role: "pred", note: "v" },
+    ]);
+    expect(deriveSentencePatternSummary(ditransitiveGap).clauses[0]?.pattern).toBe("S+V+O+O");
+
+    const nounObjectClause = makeCard([
+      { kind: "token", id: "t1", text: "The committee", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "announced", role: "pred", note: "v" },
+      {
+        kind: "clause",
+        id: "c1",
+        badge: "名词子句",
+        items: [
+          { kind: "sub-token", id: "st1", text: "he", role: "subj", note: "s" },
+          { kind: "sub-token", id: "st2", text: "knew", role: "pred", note: "v" },
+          {
+            kind: "clause",
+            id: "c2",
+            badge: "宾语从句",
+            items: [
+              { kind: "sub-token", id: "st3", text: "she", role: "subj", note: "s" },
+              { kind: "sub-token", id: "st4", text: "left", role: "pred", note: "v" },
+            ],
+          },
+        ],
+      },
+    ]);
+    const nounSummary = deriveSentencePatternSummary(nounObjectClause);
+    expect(nounSummary.mainPattern).toBe("S+V+O");
+    expect(nounSummary.clauses[0]?.pattern).toBe("S+V+O");
+
+    const ditransitiveObjectClause = makeCard([
+      { kind: "token", id: "t1", text: "She", role: "subj", note: "s" },
+      { kind: "token", id: "t2", text: "told", role: "pred", note: "v" },
+      { kind: "token", id: "t3", text: "me", role: "obj", note: "o1" },
+      {
+        kind: "clause",
+        id: "c1",
+        badge: "宾语从句",
+        items: [
+          { kind: "sub-token", id: "st1", text: "she", role: "subj", note: "s" },
+          { kind: "sub-token", id: "st2", text: "was", role: "pred", note: "v" },
+          { kind: "sub-token", id: "st3", text: "tired", role: "comp", note: "c" },
+        ],
+      },
+    ]);
+    expect(deriveSentencePatternSummary(ditransitiveObjectClause).mainPattern).toBe("S+V+O+O");
+  });
 });

@@ -10,6 +10,7 @@ import {
   hasLineBreakTargets,
   hasOmittedHints,
   hasVisibleGapSlots,
+  isClauseFolded,
   isTokenVisible,
   setAllClausesFolded,
   shouldBreakBeforePart,
@@ -318,7 +319,7 @@ function StructuredCardView({
   const handleToggleClause = (clauseId: ClauseId) => {
     const nextFolded = toggleClauseFold(foldedClauses, clauseId);
     setFoldedClauses(nextFolded);
-    if (highlightedClauseId !== null && nextFolded.has(highlightedClauseId)) {
+    if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
       setHighlightedClauseId(null);
     }
     if (selectedId !== null && !isTokenVisible(card, selectedId, nextFolded, showGapLayer)) {
@@ -329,7 +330,7 @@ function StructuredCardView({
   const handleToggleFoldAll = () => {
     const nextFolded = setAllClausesFolded(card, !foldedNow);
     setFoldedClauses(nextFolded);
-    if (highlightedClauseId !== null && nextFolded.has(highlightedClauseId)) {
+    if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
       setHighlightedClauseId(null);
     }
     if (selectedId !== null && !isTokenVisible(card, selectedId, nextFolded, showGapLayer)) {
@@ -686,11 +687,12 @@ function StructuredCardView({
             {patternSummary.clauses.map((clause, idx) => {
               const isLast = idx === patternSummary.clauses.length - 1;
               const isHighlighted = highlightedClauseId === clause.clauseId;
+              const isRowDimmed = isClauseFolded(card, clause.clauseId, foldedClauses);
               return (
                 <button
                   key={clause.clauseId}
                   type="button"
-                  className={`pattern-clause-row${foldedNow ? " dimmed" : ""}${isHighlighted ? " active" : ""}`}
+                  className={`pattern-clause-row${isRowDimmed ? " dimmed" : ""}${isHighlighted ? " active" : ""}`}
                   data-pattern-clause={clause.clauseId}
                   style={clause.depth > 1 ? { paddingLeft: `${(clause.depth - 1) * 14 + 6}px` } : undefined}
                   onClick={() => handleSelectPatternClause(clause.clauseId)}

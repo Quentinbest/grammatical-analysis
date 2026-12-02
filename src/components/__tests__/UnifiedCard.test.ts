@@ -517,6 +517,13 @@ describe("UnifiedCard", () => {
     expect(unfoldedClauseBox).not.toBeNull();
     expect(unfoldedClauseBox?.classList.contains("highlighted")).toBe(true);
     expect(clauseRow?.classList.contains("active")).toBe(true);
+    expect(clauseRow?.classList.contains("dimmed")).toBe(false);
+    expect(
+      container.querySelector('[data-pattern-clause="c1"]')?.classList.contains("dimmed"),
+    ).toBe(true);
+    expect(
+      container.querySelector('[data-pattern-clause="c3"]')?.classList.contains("dimmed"),
+    ).toBe(true);
 
     act(() => {
       clauseRow?.click();
@@ -524,5 +531,72 @@ describe("UnifiedCard", () => {
     expect(container.querySelector('[data-clause-id="c2"]')?.classList.contains("highlighted")).toBe(
       false,
     );
+  });
+
+  it("clears nested clause highlight when ancestor clause folds and re-highlights on pattern row click", () => {
+    const nestedCard = parseGrammarCard(
+      {
+        meaning: "我认为她是那个帮助我们的朋友。",
+        sentencePattern: "S+V+O",
+        parts: [
+          { kind: "token", id: "t1", text: "I", role: "subj", note: "s" },
+          { kind: "token", id: "t2", text: "think", role: "pred", note: "v" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "宾语从句",
+            pattern: "S+V+C",
+            items: [
+              { kind: "sub-token", id: "st1", text: "she", role: "subj", note: "s" },
+              { kind: "sub-token", id: "st2", text: "is", role: "pred", note: "v" },
+              { kind: "sub-token", id: "st3", text: "the friend", role: "comp", note: "c" },
+              {
+                kind: "clause",
+                id: "c2",
+                badge: "定语从句",
+                pattern: "S+V+O",
+                items: [
+                  { kind: "sub-token", id: "st4", text: "helped", role: "pred", note: "v" },
+                  { kind: "sub-token", id: "st5", text: "us", role: "obj", note: "o" },
+                ],
+              },
+            ],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "嵌套从句高亮回归测试。",
+      },
+      "I think she is the friend who helped us.",
+    );
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: nestedCard, theme: "dark-ink" }));
+    });
+
+    const childRow = () =>
+      container.querySelector<HTMLButtonElement>('[data-pattern-clause="c2"]');
+    act(() => {
+      childRow()?.click();
+    });
+    expect(childRow()?.classList.contains("active")).toBe(true);
+    expect(container.querySelector('[data-clause-id="c2"]')?.classList.contains("highlighted")).toBe(
+      true,
+    );
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-fold-clause="c1"]')?.click();
+    });
+    expect(container.querySelector('[data-clause-id="c2"]')).toBeNull();
+    expect(childRow()?.classList.contains("active")).toBe(false);
+    expect(childRow()?.classList.contains("dimmed")).toBe(true);
+
+    act(() => {
+      childRow()?.click();
+    });
+    expect(container.querySelector('[data-clause-id="c2"]')?.classList.contains("highlighted")).toBe(
+      true,
+    );
+    expect(childRow()?.classList.contains("active")).toBe(true);
+    expect(childRow()?.classList.contains("dimmed")).toBe(false);
   });
 });

@@ -159,6 +159,43 @@ export function areAllClausesFolded(
   return topLevelCount > 0;
 }
 
+function findClauseFoldedState(
+  clause: ClauseGroup,
+  targetId: ClauseId,
+  folded: FoldedClauses,
+  ancestorFolded: boolean,
+): boolean | null {
+  const selfFolded = ancestorFolded || folded.has(clause.id);
+  if (clause.id === targetId) {
+    return selfFolded;
+  }
+  for (const item of clause.items) {
+    if (item.kind === "clause") {
+      const found = findClauseFoldedState(item, targetId, folded, selfFolded);
+      if (found !== null) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+export function isClauseFolded(
+  card: StructuredGrammarCard,
+  clauseId: ClauseId,
+  folded: FoldedClauses,
+): boolean {
+  for (const part of card.parts) {
+    if (part.kind === "clause") {
+      const found = findClauseFoldedState(part, clauseId, folded, false);
+      if (found !== null) {
+        return found;
+      }
+    }
+  }
+  return false;
+}
+
 function clauseHasVisibleGapSlots(clause: ClauseGroup, folded: FoldedClauses): boolean {
   if (folded.has(clause.id)) {
     return false;
@@ -387,6 +424,16 @@ function derivePatternFromRoleCounts(objCount: number, compCount: number): Basic
   return "S+V";
 }
 
+function isObjectClauseBadge(badge: string): boolean {
+  return (
+    badge.includes("宾语从句") ||
+    badge.includes("宾语子句") ||
+    badge.includes("名词子句") ||
+    badge.includes("名词从句") ||
+    badge.includes("受词子句")
+  );
+}
+
 function collectClausePatterns(
   clause: ClauseGroup,
   depth: number,
@@ -397,35 +444,44 @@ function collectClausePatterns(
   let objCount = 0;
   let compCount = 0;
   let postPredGapCount = 0;
+  let stopPatternCount = false;
   const skeletonParts: string[] = [];
   const nestedClauses: ClauseGroup[] = [];
 
   for (const item of clause.items) {
     switch (item.kind) {
       case "sub-token":
-        if (item.role === "subj") {
-          hasSubj = true;
-        } else if (item.role === "pred") {
-          seenPred = true;
-        } else if (item.role === "obj") {
-          objCount += 1;
-        } else if (item.role === "comp") {
-          compCount += 1;
+        if (!stopPatternCount) {
+          if (item.role === "subj") {
+            hasSubj = true;
+          } else if (item.role === "pred") {
+            seenPred = true;
+          } else if (item.role === "obj") {
+            objCount += 1;
+          } else if (item.role === "comp") {
+            compCount += 1;
+          }
         }
         if (item.role !== "mod") {
           skeletonParts.push(item.text);
         }
         break;
       case "gap":
-        if (seenPred) {
+        if (!stopPatternCount && seenPred) {
           postPredGapCount += 1;
         }
         skeletonParts.push(`□${item.index}`);
         break;
       case "clause":
+        if (!stopPatternCount && seenPred && isObjectClauseBadge(item.badge)) {
+          objCount += 1;
+        }
         nestedClauses.push(item);
         break;
       case "connector":
+        if (seenPred) {
+          stopPatternCount = true;
+        }
         break;
       default: {
         const _exhaustive: never = item;
@@ -434,7 +490,7 @@ function collectClausePatterns(
     }
   }
 
-  const effectiveObjCount = hasSubj && objCount === 0 && postPredGapCount > 0 ? 1 : objCount;
+  const effectiveObjCount = hasSubj ? objCount + postPredGapCount : objCount;
 
   target.push({
     clauseId: clause.id,
@@ -452,6 +508,8 @@ function collectClausePatterns(
 export function deriveSentencePatternSummary(
   card: StructuredGrammarCard,
 ): SentencePatternSummary {
+  let seenMainPred = false;
+  let stopMainPatternCount = false;
   let mainObjCount = 0;
   let mainCompCount = 0;
   const mainSkeletonParts: string[] = [];
@@ -460,19 +518,30 @@ export function deriveSentencePatternSummary(
   for (const part of card.parts) {
     switch (part.kind) {
       case "token":
-        if (part.role === "obj") {
-          mainObjCount += 1;
-        } else if (part.role === "comp") {
-          mainCompCount += 1;
+        if (!stopMainPatternCount) {
+          if (part.role === "pred") {
+            seenMainPred = true;
+          } else if (part.role === "obj") {
+            mainObjCount += 1;
+          } else if (part.role === "comp") {
+            mainCompCount += 1;
+          }
         }
         if (part.role !== "mod") {
           mainSkeletonParts.push(part.text);
         }
         break;
       case "clause":
+        if (!stopMainPatternCount && seenMainPred && isObjectClauseBadge(part.badge)) {
+          mainObjCount += 1;
+        }
         collectClausePatterns(part, 1, clauses);
         break;
       case "connector":
+        if (seenMainPred) {
+          stopMainPatternCount = true;
+        }
+        break;
       case "punct":
         break;
       default: {
