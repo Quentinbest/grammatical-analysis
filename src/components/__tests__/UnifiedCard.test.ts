@@ -426,35 +426,57 @@ describe("UnifiedCard", () => {
     expect(container.querySelectorAll(".sent-linebreak").length).toBe(1);
   });
 
-  it("renders S/V/O/C keycap legend in both oxford-navy and warm-paper themes", () => {
+  it("renders unified SVOC keycap and underline legend across all 4 themes and role-aware micro-sub labels", () => {
+    const themes = ["oxford-navy", "warm-paper", "sage-study", "editorial-slate"] as const;
+
+    for (const theme of themes) {
+      act(() => {
+        root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme }));
+      });
+
+      expect(container.querySelector(".unified-card")?.getAttribute("data-card-theme")).toBe(theme);
+
+      const keys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
+        (el) => el.textContent,
+      );
+      expect(keys).toEqual(["S", "V", "O", "C"]);
+      expect(container.querySelector(".legend .leg-key.k-s")).not.toBeNull();
+      expect(container.querySelector(".legend .leg-key.k-v")).not.toBeNull();
+      expect(container.querySelector(".legend .leg-key.k-o")).not.toBeNull();
+      expect(container.querySelector(".legend .leg-key.k-c")).not.toBeNull();
+
+      expect(container.querySelector(".legend .leg-label.leg-subj")?.textContent).toBe("主语");
+      expect(container.querySelector(".legend .leg-label.leg-pred")?.textContent).toBe("谓语");
+      expect(container.querySelector(".legend .leg-label.leg-obj")?.textContent).toBe("宾语");
+      expect(container.querySelector(".legend .leg-label.leg-comp")?.textContent).toBe("补语");
+      expect(container.querySelector(".legend .leg-dark-subj")).toBeNull();
+    }
+
+    const subLabelCard = parseGrammarCard(
+      {
+        meaning: "测试微标颜色。",
+        parts: [
+          { kind: "token", id: "t1", text: "She", role: "subj", subLabel: "主语", note: "s" },
+          { kind: "token", id: "t2", text: "made", role: "pred", subLabel: "使役", note: "v" },
+          { kind: "token", id: "t3", text: "him", role: "obj", subLabel: "宾语", note: "o" },
+          { kind: "token", id: "t4", text: "happy", role: "comp", subLabel: "宾补", note: "c" },
+          { kind: "token", id: "t5", text: "today", role: "mod", subLabel: "状语", note: "m" },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "测试微标。",
+      },
+      "She made him happy today.",
+    );
+
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
+      root.render(createElement(UnifiedCard, { card: subLabelCard, theme: "sage-study" }));
     });
 
-    const darkKeys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
-      (el) => el.textContent,
-    );
-    expect(darkKeys).toEqual(["S", "V", "O", "C"]);
-    expect(container.querySelector(".legend .leg-key.k-s")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-key.k-v")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-key.k-o")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-key.k-c")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-dark-subj")?.textContent).toBe("主语");
-    expect(container.querySelector(".legend .leg-dark-pred")?.textContent).toBe("谓语");
-    expect(container.querySelector(".legend .leg-dark-obj")?.textContent).toBe("宾语");
-    expect(container.querySelector(".legend .leg-dark-comp")?.textContent).toBe("补语");
-
-    act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "warm-paper" }));
-    });
-
-    const warmKeys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
-      (el) => el.textContent,
-    );
-    expect(warmKeys).toEqual(["S", "V", "O", "C"]);
-    expect(container.querySelector(".legend .leg-dark-subj")).toBeNull();
-    expect(container.querySelector(".legend")?.textContent).toContain("主语");
-    expect(container.querySelector(".legend")?.textContent).toContain("补语");
+    expect(container.querySelector('[data-tok-id="t1"] .micro-sub.subj')?.textContent).toBe("主语");
+    expect(container.querySelector('[data-tok-id="t2"] .micro-sub.pred')?.textContent).toBe("使役");
+    expect(container.querySelector('[data-tok-id="t3"] .micro-sub.obj')?.textContent).toBe("宾语");
+    expect(container.querySelector('[data-tok-id="t4"] .micro-sub.comp')?.textContent).toBe("宾补");
+    expect(container.querySelector('[data-tok-id="t5"] .micro-sub.muted')?.textContent).toBe("状语");
   });
 
   it("renders simple sentence pattern panel without clause rows or collapse toggle", () => {

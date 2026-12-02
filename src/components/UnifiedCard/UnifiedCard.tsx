@@ -32,6 +32,7 @@ import {
   type MainToken,
   type StructuredGrammarCard,
   type SubToken,
+  type SyntacticRole,
   type TokenId,
 } from "../../domain/types.ts";
 import "../../styles/tokens.css";
@@ -122,12 +123,28 @@ function AudioIcon() {
   );
 }
 
-function CardLegend({ theme }: { readonly theme: CardTheme }) {
+function microSubClassForRole(role: SyntacticRole): string {
+  switch (role) {
+    case "subj":
+    case "pred":
+    case "obj":
+    case "comp":
+      return role;
+    case "mod":
+      return "muted";
+    default: {
+      const _exhaustive: never = role;
+      return _exhaustive;
+    }
+  }
+}
+
+function CardLegend() {
   const items = [
-    { key: "S", keyClass: "k-s", label: "主语", darkClass: "leg-dark-subj" },
-    { key: "V", keyClass: "k-v", label: "谓语", darkClass: "leg-dark-pred" },
-    { key: "O", keyClass: "k-o", label: "宾语", darkClass: "leg-dark-obj" },
-    { key: "C", keyClass: "k-c", label: "补语", darkClass: "leg-dark-comp" },
+    { key: "S", keyClass: "k-s", label: "主语", roleClass: "leg-subj" },
+    { key: "V", keyClass: "k-v", label: "谓语", roleClass: "leg-pred" },
+    { key: "O", keyClass: "k-o", label: "宾语", roleClass: "leg-obj" },
+    { key: "C", keyClass: "k-c", label: "补语", roleClass: "leg-comp" },
   ] as const;
 
   return (
@@ -135,7 +152,7 @@ function CardLegend({ theme }: { readonly theme: CardTheme }) {
       {items.map((item) => (
         <span key={item.key} className="leg-item">
           <kbd className={`leg-key ${item.keyClass}`}>{item.key}</kbd>
-          <span className={theme === "oxford-navy" ? item.darkClass : undefined}>{item.label}</span>
+          <span className={`leg-label ${item.roleClass}`}>{item.label}</span>
         </span>
       ))}
     </div>
@@ -358,7 +375,7 @@ function StructuredCardView({
   const renderWordToken = (token: MainToken | SubToken) => {
     const isMain = token.kind === "token";
     const isSelected = selectedId === token.id;
-    const subTypeClass = token.role === "pred" ? "pred" : "muted";
+    const subTypeClass = microSubClassForRole(token.role);
     const antIdx = token.antecedentIndex;
 
     return (
@@ -655,7 +672,7 @@ function StructuredCardView({
             </button>
           ) : null}
         </div>
-        <CardLegend theme={theme} />
+        <CardLegend />
       </div>
 
       <section className="pattern-panel" aria-label="句型结构分解">
