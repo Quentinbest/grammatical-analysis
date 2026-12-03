@@ -77,7 +77,7 @@ export function toggleLockConstituent(
   }
   return {
     lockedId: id,
-    hoveredId: state.hoveredId,
+    hoveredId: state.hoveredId === id ? id : null,
     suppressedHoverId: null,
   };
 }

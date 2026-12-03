@@ -479,5 +479,14 @@ describe("cardViewModel", () => {
 
     const prunedAll = pruneConstituentFocus(previewT2WhileLockedT1, () => false);
     expect(prunedAll).toEqual(IDLE_CONSTITUENT_FOCUS);
+
+    const switchedLockWithoutLeave = toggleLockConstituent(hoveredT1, t2);
+    expect(switchedLockWithoutLeave).toEqual({
+      lockedId: t2,
+      hoveredId: null,
+      suppressedHoverId: null,
+    });
+    expect(resolveActiveConstituentId(switchedLockWithoutLeave)).toBe(t2);
+    expect(isConstituentLocked(switchedLockWithoutLeave)).toBe(true);
   });
 });

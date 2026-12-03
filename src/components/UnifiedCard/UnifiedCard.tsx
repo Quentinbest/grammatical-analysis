@@ -414,6 +414,7 @@ function StructuredCardView({
     foldedClauses,
     showOmitted,
     lineBreakMode,
+    isLocked,
   ]);
 
   useEffect(() => {
@@ -426,10 +427,14 @@ function StructuredCardView({
       recomputePopoverPosition();
     });
     observer.observe(wrap);
+    const pop = popoverRef.current;
+    if (pop) {
+      observer.observe(pop);
+    }
     return () => {
       observer.disconnect();
     };
-  }, [recomputeTraces, recomputePopoverPosition]);
+  }, [recomputeTraces, recomputePopoverPosition, activeId, hasActiveNote, isLocked]);
 
   useEffect(() => {
     if (focusState.lockedId === null) {
@@ -522,19 +527,25 @@ function StructuredCardView({
     const isMain = token.kind === "token";
     const subTypeClass = microSubClassForRole(token.role);
     const antIdx = token.antecedentIndex;
+    const hasNote = token.note.trim().length > 0;
 
     return (
       <span
         key={token.id}
-        className={`tok ${isMain ? "main-tok" : "sub-tok"} u-${token.role}${focusClassesFor(token.id)}`}
+        className={`tok ${isMain ? "main-tok" : "sub-tok"} u-${token.role}${hasNote ? "" : " no-note"}${focusClassesFor(token.id)}`}
         data-tok-id={token.id}
+        data-has-note={hasNote ? "true" : undefined}
         data-antecedent-idx={antIdx !== undefined && showGapLayer ? String(antIdx) : undefined}
-        onMouseEnter={() => handleHoverToken(token.id)}
-        onMouseLeave={() => handleLeaveToken(token.id)}
-        onClick={(event) => {
-          event.stopPropagation();
-          handleClickToken(token.id);
-        }}
+        onMouseEnter={hasNote ? () => handleHoverToken(token.id) : undefined}
+        onMouseLeave={hasNote ? () => handleLeaveToken(token.id) : undefined}
+        onClick={
+          hasNote
+            ? (event) => {
+                event.stopPropagation();
+                handleClickToken(token.id);
+              }
+            : undefined
+        }
       >
         {token.text}
         {antIdx !== undefined && showGapLayer ? (
@@ -549,6 +560,7 @@ function StructuredCardView({
   };
 
   const renderInlineConnector = (connector: InlineConnector) => {
+    const hasNote = connector.note.trim().length > 0;
     return (
       <Fragment key={connector.id}>
         <span className="clause-badge conn-badge-static">
@@ -556,14 +568,19 @@ function StructuredCardView({
           {connector.star ? <span className="star-sup">★</span> : null}
         </span>
         <span
-          className={`conn-oval conn-interactive${focusClassesFor(connector.id)}`}
+          className={`conn-oval${hasNote ? " conn-interactive" : ""}${focusClassesFor(connector.id)}`}
           data-tok-id={connector.id}
-          onMouseEnter={() => handleHoverToken(connector.id)}
-          onMouseLeave={() => handleLeaveToken(connector.id)}
-          onClick={(event) => {
-            event.stopPropagation();
-            handleClickToken(connector.id);
-          }}
+          data-has-note={hasNote ? "true" : undefined}
+          onMouseEnter={hasNote ? () => handleHoverToken(connector.id) : undefined}
+          onMouseLeave={hasNote ? () => handleLeaveToken(connector.id) : undefined}
+          onClick={
+            hasNote
+              ? (event) => {
+                  event.stopPropagation();
+                  handleClickToken(connector.id);
+                }
+              : undefined
+          }
         >
           {connector.text}
           <ConnectorOvalSvg />
@@ -582,18 +599,24 @@ function StructuredCardView({
           return null;
         }
         const idxCls = gapIndexClass(item.index);
+        const hasNote = item.note.trim().length > 0;
         return (
           <span
             key={item.id}
-            className={`gap-slot${idxCls ? ` ${idxCls}` : ""}${focusClassesFor(item.id)}`}
+            className={`gap-slot${idxCls ? ` ${idxCls}` : ""}${hasNote ? "" : " no-note"}${focusClassesFor(item.id)}`}
             data-tok-id={item.id}
+            data-has-note={hasNote ? "true" : undefined}
             data-gap-idx={String(item.index)}
-            onMouseEnter={() => handleHoverToken(item.id)}
-            onMouseLeave={() => handleLeaveToken(item.id)}
-            onClick={(event) => {
-              event.stopPropagation();
-              handleClickToken(item.id);
-            }}
+            onMouseEnter={hasNote ? () => handleHoverToken(item.id) : undefined}
+            onMouseLeave={hasNote ? () => handleLeaveToken(item.id) : undefined}
+            onClick={
+              hasNote
+                ? (event) => {
+                    event.stopPropagation();
+                    handleClickToken(item.id);
+                  }
+                : undefined
+            }
           >
             □<span className={`idx-dot ${idxCls}`}>{item.index}</span>
           </span>

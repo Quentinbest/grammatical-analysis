@@ -389,7 +389,7 @@ html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
 
 .sent-wrap {
   position: relative;
-  z-index: 10;
+  z-index: 5;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -456,6 +456,10 @@ html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
   border-radius: 5px 5px 0 0;
   cursor: pointer;
   transition: opacity 0.16s ease, filter 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.tok.no-note {
+  cursor: default;
 }
 
 .tok.main-tok {
@@ -762,6 +766,10 @@ html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
   cursor: pointer;
   vertical-align: baseline;
   transition: opacity 0.16s ease, filter 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gap-slot.no-note {
+  cursor: default;
 }
 
 .gap-slot.idx-2 {

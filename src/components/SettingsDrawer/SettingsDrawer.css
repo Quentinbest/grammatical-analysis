@@ -609,6 +609,11 @@
 .drawer-item.active {
   border-color: var(--btn-active-bd);
   background: var(--btn-active-bg);
+  color: var(--btn-active-fg);
+}
+
+.drawer-item.active .drawer-item-meta {
+  color: color-mix(in srgb, var(--btn-active-fg) 78%, transparent);
 }
 
 .drawer-item-title {

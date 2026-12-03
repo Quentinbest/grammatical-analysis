@@ -801,4 +801,178 @@ describe("UnifiedCard", () => {
     expect(abovePop?.style.top).toBe("44px");
     expect(abovePop?.style.left).toBe("90px");
   });
+
+  it("recomputes Smart Flip placement when click-locking increases popover height", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "sage-study" }));
+    });
+
+    const sentWrap = container.querySelector<HTMLElement>(".sent-wrap");
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(sentWrap).not.toBeNull();
+    expect(t2).not.toBeNull();
+    if (!sentWrap || !t2) {
+      return;
+    }
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) satisfies DOMRect;
+
+    sentWrap.getBoundingClientRect = () => makeRect(0, 0, 520, 220);
+    t2.getBoundingClientRect = () => makeRect(200, 100, 60, 26);
+
+    act(() => {
+      t2.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+
+    const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(popover).not.toBeNull();
+    if (!popover) {
+      return;
+    }
+    expect(popover.getAttribute("data-locked")).toBe("false");
+    expect(popover.getAttribute("data-placement")).toBe("above");
+    expect(popover.style.top).toBe("4px");
+
+    Object.defineProperty(popover, "offsetHeight", {
+      configurable: true,
+      get: () => (popover.dataset.locked === "true" ? 130 : 86),
+    });
+
+    act(() => {
+      t2.click();
+    });
+
+    expect(popover.getAttribute("data-locked")).toBe("true");
+    expect(popover.getAttribute("data-placement")).toBe("below");
+    expect(popover.style.top).toBe("136px");
+  });
+
+  it("locks a clicked token immediately even when another token is still hovered without mouseout", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "oxford-navy" }));
+    });
+
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+    if (!t1 || !t2) {
+      return;
+    }
+
+    act(() => {
+      t1.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(t1.classList.contains("is-focused")).toBe(true);
+
+    act(() => {
+      t2.click();
+    });
+
+    const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(popover?.getAttribute("data-locked")).toBe("true");
+    expect(popover?.textContent).toContain("Maya");
+    expect(t2.classList.contains("is-focused")).toBe(true);
+    expect(t2.classList.contains("is-locked")).toBe(true);
+    expect(t1.classList.contains("is-focused")).toBe(false);
+  });
+
+  it("keeps empty-note constituents non-focusable and preserves an already-locked popover", () => {
+    const emptyNoteCard = parseGrammarCard(
+      {
+        meaning: "她读了那本书。",
+        parts: [
+          {
+            kind: "token",
+            id: "t1",
+            text: "She",
+            role: "subj",
+            antecedentIndex: 1,
+            note: "主语说明。",
+          },
+          { kind: "token", id: "t2", text: "read", role: "pred", note: "" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "定语从句",
+            items: [
+              { kind: "connector", id: "cn1", text: "that", badge: "关系代词", note: "   " },
+              { kind: "gap", id: "g1", index: 1, note: "" },
+            ],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "空说明成分回归测试。",
+      },
+      "She read that.",
+    );
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: emptyNoteCard, theme: "oxford-navy" }));
+    });
+
+    const sentBody = container.querySelector<HTMLElement>(".sent-body");
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    const cn1 = container.querySelector<HTMLElement>('[data-tok-id="cn1"]');
+    const g1 = container.querySelector<HTMLElement>('[data-tok-id="g1"]');
+    expect(sentBody).not.toBeNull();
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+    expect(cn1).not.toBeNull();
+    expect(g1).not.toBeNull();
+    if (!sentBody || !t1 || !t2 || !cn1 || !g1) {
+      return;
+    }
+
+    expect(t1.getAttribute("data-has-note")).toBe("true");
+    expect(t2.getAttribute("data-has-note")).toBeNull();
+    expect(t2.classList.contains("no-note")).toBe(true);
+    expect(cn1.classList.contains("conn-interactive")).toBe(false);
+    expect(g1.classList.contains("no-note")).toBe(true);
+
+    for (const emptyEl of [t2, cn1, g1]) {
+      act(() => {
+        emptyEl.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      expect(sentBody.classList.contains("has-focus")).toBe(false);
+      expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+      act(() => {
+        emptyEl.click();
+      });
+      expect(sentBody.classList.contains("has-focus")).toBe(false);
+      expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+    }
+
+    act(() => {
+      t1.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "true",
+    );
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("She");
+
+    for (const emptyEl of [t2, cn1, g1]) {
+      act(() => {
+        emptyEl.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        emptyEl.click();
+      });
+      const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+      expect(popover?.getAttribute("data-locked")).toBe("true");
+      expect(popover?.textContent).toContain("She");
+      expect(t1.classList.contains("is-focused")).toBe(true);
+    }
+  });
 });
