@@ -975,4 +975,73 @@ describe("UnifiedCard", () => {
       expect(t1.classList.contains("is-focused")).toBe(true);
     }
   });
+
+  it("renders └─ for every nested clause (depth > 1) in the pattern tree even when followed by another top-level clause", () => {
+    const nestedTreeCard = parseGrammarCard(
+      {
+        meaning: "测试多层从句树形符号。",
+        parts: [
+          { kind: "token", id: "t1", text: "We", role: "subj", note: "主语。" },
+          { kind: "token", id: "t2", text: "saw", role: "pred", note: "谓语。" },
+          { kind: "token", id: "t3", text: "issues", role: "obj", note: "宾语。" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "宾语补足语",
+            items: [
+              { kind: "sub-token", id: "t4", text: "surfacing", role: "pred", note: "补语。" },
+              {
+                kind: "clause",
+                id: "c2",
+                badge: "比较状语从句",
+                items: [
+                  { kind: "sub-token", id: "t5", text: "teams", role: "subj", note: "子句主语。" },
+                  { kind: "sub-token", id: "t6", text: "patch", role: "pred", note: "子句谓语。" },
+                  { kind: "sub-token", id: "t7", text: "them", role: "obj", note: "子句宾语。" },
+                ],
+              },
+            ],
+          },
+          {
+            kind: "clause",
+            id: "c3",
+            badge: "独立主格",
+            items: [
+              { kind: "sub-token", id: "t8", text: "much", role: "subj", note: "主语。" },
+              {
+                kind: "clause",
+                id: "c4",
+                badge: "定语从句",
+                items: [
+                  { kind: "sub-token", id: "t9", text: "systems", role: "subj", note: "子句主语。" },
+                  { kind: "sub-token", id: "t10", text: "rely on", role: "pred", note: "子句谓语。" },
+                ],
+              },
+            ],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "We saw issues.",
+        caveatNote: null,
+        bookRef: null,
+      },
+      "We saw issues surfacing teams patch them much systems rely on.",
+    );
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: nestedTreeCard, theme: "oxford-navy" }));
+    });
+
+    const branches = Array.from(container.querySelectorAll(".pattern-clause-row")).map((row) => ({
+      id: row.getAttribute("data-pattern-clause"),
+      branch: row.querySelector(".pattern-tree-branch")?.textContent,
+    }));
+
+    expect(branches).toEqual([
+      { id: "c1", branch: "├─" },
+      { id: "c2", branch: "└─" },
+      { id: "c3", branch: "├─" },
+      { id: "c4", branch: "└─" },
+    ]);
+  });
 });

@@ -14,6 +14,9 @@
   --clause-bd: rgba(148, 184, 240, 0.12);
   --clause-nested-bg: rgba(148, 184, 240, 0.035);
   --clause-nested-bd: rgba(148, 184, 240, 0.18);
+  --clause-hl-bg: rgba(94, 200, 255, 0.14);
+  --clause-hl-bd: rgba(94, 200, 255, 0.72);
+  --clause-hl-ring: rgba(94, 200, 255, 0.28);
   --subj-fg: #5ec8ff;
   --pred-fg: #ff8274;
   --obj-fg: #cba0ff;
@@ -89,6 +92,9 @@
   --clause-bd: rgba(120, 99, 70, 0.14);
   --clause-nested-bg: rgba(120, 99, 70, 0.035);
   --clause-nested-bd: rgba(120, 99, 70, 0.18);
+  --clause-hl-bg: rgba(166, 102, 24, 0.14);
+  --clause-hl-bd: rgba(154, 92, 18, 0.72);
+  --clause-hl-ring: rgba(166, 102, 24, 0.22);
   --subj-fg: #1d5a8a;
   --pred-fg: #b5381d;
   --obj-fg: #6e3c9e;
@@ -162,6 +168,9 @@
   --clause-bd: rgba(38, 92, 62, 0.14);
   --clause-nested-bg: rgba(38, 92, 62, 0.032);
   --clause-nested-bd: rgba(38, 92, 62, 0.19);
+  --clause-hl-bg: rgba(24, 118, 86, 0.13);
+  --clause-hl-bd: rgba(24, 118, 86, 0.70);
+  --clause-hl-ring: rgba(24, 118, 86, 0.22);
   --subj-fg: #195e8c;
   --pred-fg: #be3f28;
   --obj-fg: #6c3f9e;
@@ -235,6 +244,9 @@
   --clause-bd: rgba(30, 58, 95, 0.11);
   --clause-nested-bg: rgba(30, 58, 95, 0.025);
   --clause-nested-bd: rgba(30, 58, 95, 0.16);
+  --clause-hl-bg: rgba(37, 99, 235, 0.11);
+  --clause-hl-bd: rgba(37, 99, 235, 0.66);
+  --clause-hl-ring: rgba(37, 99, 235, 0.20);
   --subj-fg: #1361a8;
   --pred-fg: #c93b26;
   --obj-fg: #753aad;
@@ -608,9 +620,10 @@ html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
 }
 
 .clause-box.highlighted {
-  background: var(--conn-bg);
-  border-color: var(--conn-bd);
-  box-shadow: 0 0 0 2px var(--conn-bd);
+  background: var(--clause-hl-bg);
+  border-style: solid;
+  border-color: var(--clause-hl-bd);
+  box-shadow: 0 0 0 2px var(--clause-hl-ring), 0 2px 10px var(--clause-hl-ring);
 }
 
 .clause-badge {
@@ -1190,8 +1203,8 @@ html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
 }
 
 .pattern-clause-row.active {
-  background: var(--conn-bg);
-  border-color: var(--conn-bd);
+  background: var(--clause-hl-bg);
+  border-color: var(--clause-hl-bd);
 }
 
 .pattern-clause-row.dimmed {

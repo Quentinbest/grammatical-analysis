@@ -950,7 +950,7 @@ function StructuredCardView({
                   onClick={() => handleSelectPatternClause(clause.clauseId)}
                 >
                   <span className="pattern-tree-branch" aria-hidden="true">
-                    {isLast ? "└─" : "├─"}
+                    {clause.depth > 1 || isLast ? "└─" : "├─"}
                   </span>
                   <span className="pattern-clause-badge">{clause.badge}</span>
                   <PatternFormula pattern={clause.pattern} />
