@@ -7,6 +7,9 @@ Run `pnpm check` and `cargo test --offline --manifest-path src-tauri/Cargo.toml`
 | Rule | Enforced by |
 | --- | --- |
 | Keep `version` identical across `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock` | `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
+| Keep `index.html`, `src-tauri/tauri.conf.json`, and `src/styles/tokens.css` synced with `DEFAULT_THEME` and `CARD_THEMES` in `src/domain/themes.ts` | `checkThemeAndTokenParity` in `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
+| Keep `.sent-wrap` `z-index` strictly below sticky `.app-topbar` and preserve chrome stacking order | `checkZIndexLayering` in `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
+| Pair every CSS rule using `var(--btn-active-bg)` with `color: var(--btn-active-fg)` | `checkActiveButtonContrastPairing` in `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
 | Run TypeScript typechecking, Vite build, and Vitest together on every change | `pnpm check` and `.github/workflows/ci.yml` |
 | Omit `max_tokens` and `num_predict` by default on OpenAI-compatible and Ollama requests; use `8192` on Anthropic | `default_request_omits_token_cap_for_openai_and_ollama_and_uses_8192_for_anthropic` in `src-tauri/src/llm/mod.rs` |
 | Treat JSON `null` as omitted on optional `StructuredGrammarCard` fields while rejecting non-null invalid types | `src/domain/__tests__/parseCard.test.ts` (`pnpm check` and `.github/workflows/ci.yml`) |
