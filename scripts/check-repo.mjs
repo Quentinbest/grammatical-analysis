@@ -37,7 +37,91 @@ function checkVersionParity() {
   }
 }
 
+function checkThemeAndTokenParity() {
+  const themesSrc = readText("src/domain/themes.ts");
+  const defaultThemeMatch = /export const DEFAULT_THEME\s*:\s*CardTheme\s*=\s*"([^"]+)"/.exec(themesSrc);
+  const defaultTheme = defaultThemeMatch?.[1];
+  if (!defaultTheme) {
+    errors.push("Could not parse DEFAULT_THEME from src/domain/themes.ts.");
+    return;
+  }
+
+  const themeEntries = [];
+  const entryRegex = /\{\s*id:\s*"([^"]+)"[\s\S]*?windowBackground:\s*"([^"]+)"[\s\S]*?\}/g;
+  for (const match of themesSrc.matchAll(entryRegex)) {
+    themeEntries.push({ id: match[1], windowBackground: match[2] });
+  }
+  if (themeEntries.length === 0) {
+    errors.push("Could not parse CARD_THEMES entries from src/domain/themes.ts.");
+    return;
+  }
+
+  const defaultDef = themeEntries.find((entry) => entry.id === defaultTheme);
+  if (!defaultDef) {
+    errors.push(`DEFAULT_THEME "${defaultTheme}" is not listed in CARD_THEMES in src/domain/themes.ts.`);
+    return;
+  }
+
+  const indexHtml = readText("index.html");
+  const htmlThemeMatch = /<html[^>]*data-card-theme="([^"]+)"/.exec(indexHtml);
+  if (htmlThemeMatch?.[1] !== defaultTheme) {
+    errors.push(
+      `index.html data-card-theme="${htmlThemeMatch?.[1] ?? "<missing>"}" does not match DEFAULT_THEME="${defaultTheme}" in src/domain/themes.ts.`,
+    );
+  }
+
+  const tauriConf = JSON.parse(readText("src-tauri/tauri.conf.json"));
+  const mainWindow = tauriConf.app?.windows?.find((win) => win.label === "main");
+  if (mainWindow?.backgroundColor !== defaultDef.windowBackground) {
+    errors.push(
+      `src-tauri/tauri.conf.json main window backgroundColor="${mainWindow?.backgroundColor ?? "<missing>"}" does not match DEFAULT_THEME windowBackground="${defaultDef.windowBackground}" in src/domain/themes.ts.`,
+    );
+  }
+
+  const tokensCss = readText("src/styles/tokens.css");
+  const drawerCss = readText("src/components/SettingsDrawer/SettingsDrawer.css");
+  const cardTsx = readText("src/components/UnifiedCard/UnifiedCard.tsx");
+  const usedVars = new Set(
+    [...(tokensCss + "\n" + drawerCss + "\n" + cardTsx).matchAll(/var\((--[a-z0-9-]+)\)/g)].map(
+      (m) => m[1],
+    ),
+  );
+
+  const rootMatch = /:root\s*,[\s\S]*?\{([\s\S]*?)\n\}/.exec(tokensCss);
+  const rootDefs = new Set(
+    [...(rootMatch?.[1] ?? "").matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]),
+  );
+
+  for (const theme of themeEntries) {
+    const marker = `[data-card-theme="${theme.id}"]`;
+    const start = tokensCss.indexOf(marker);
+    if (start === -1) {
+      errors.push(`Theme "${theme.id}" from src/domain/themes.ts has no ${marker} block in src/styles/tokens.css.`);
+      continue;
+    }
+    const openBrace = tokensCss.indexOf("{", start);
+    const closeBrace = tokensCss.indexOf("}", openBrace);
+    const block = tokensCss.slice(openBrace + 1, closeBrace);
+    const frameBgMatch = /--frame-bg\s*:\s*([^;]+);/.exec(block);
+    const frameBg = frameBgMatch?.[1]?.trim();
+    if (frameBg !== theme.windowBackground) {
+      errors.push(
+        `Theme "${theme.id}" --frame-bg="${frameBg ?? "<missing>"}" in src/styles/tokens.css does not match windowBackground="${theme.windowBackground}" in src/domain/themes.ts.`,
+      );
+    }
+
+    const defs = new Set([...block.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    const missing = [...usedVars].filter((v) => !defs.has(v) && !rootDefs.has(v));
+    if (missing.length > 0) {
+      errors.push(
+        `Theme "${theme.id}" in src/styles/tokens.css is missing referenced CSS variables: ${missing.join(", ")}.`,
+      );
+    }
+  }
+}
+
 checkVersionParity();
+checkThemeAndTokenParity();
 
 if (errors.length > 0) {
   for (const err of errors) {
