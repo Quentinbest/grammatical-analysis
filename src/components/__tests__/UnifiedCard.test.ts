@@ -967,12 +967,28 @@ describe("UnifiedCard", () => {
     for (const emptyEl of [t2, cn1, g1]) {
       act(() => {
         emptyEl.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-        emptyEl.click();
       });
       const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
       expect(popover?.getAttribute("data-locked")).toBe("true");
       expect(popover?.textContent).toContain("She");
       expect(t1.classList.contains("is-focused")).toBe(true);
+    }
+
+    for (const emptyEl of [t2, cn1, g1]) {
+      if (!container.querySelector("[data-constituent-popover]")) {
+        act(() => {
+          t1.click();
+        });
+      }
+      expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+        "true",
+      );
+
+      act(() => {
+        emptyEl.click();
+      });
+      expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+      expect(sentBody.classList.contains("has-focus")).toBe(false);
     }
   });
 

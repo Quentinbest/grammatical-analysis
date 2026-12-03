@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CARD_THEMES, type CardTheme, getThemeDefinition } from "../../domain/themes.ts";
 
 export interface ThemePickerProps {
@@ -8,8 +8,32 @@ export interface ThemePickerProps {
 
 export function ThemePicker({ theme, onSelectTheme }: ThemePickerProps) {
   const [open, setOpen] = useState(false);
+  const [align, setAlign] = useState<"right" | "left">("right");
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const activeDef = getThemeDefinition(theme);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+    const updateAlign = () => {
+      const root = rootRef.current;
+      const pop = popoverRef.current;
+      if (!root || !pop) {
+        return;
+      }
+      const rootRect = root.getBoundingClientRect();
+      const popWidth = pop.offsetWidth || 168;
+      const nextAlign = rootRect.right - popWidth < 8 ? "left" : "right";
+      setAlign((prev) => (prev === nextAlign ? prev : nextAlign));
+    };
+    updateAlign();
+    window.addEventListener("resize", updateAlign);
+    return () => {
+      window.removeEventListener("resize", updateAlign);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -70,7 +94,13 @@ export function ThemePicker({ theme, onSelectTheme }: ThemePickerProps) {
       </button>
 
       {open ? (
-        <div className="theme-picker-popover" role="listbox" aria-label="Theme">
+        <div
+          ref={popoverRef}
+          className="theme-picker-popover"
+          role="listbox"
+          aria-label="Theme"
+          data-align={align}
+        >
           {CARD_THEMES.map((def) => {
             const selected = def.id === theme;
             return (

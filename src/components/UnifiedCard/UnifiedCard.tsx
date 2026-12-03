@@ -388,7 +388,11 @@ function StructuredCardView({
 
     const topAbove = elRect.top - wrapRect.top - popH - 10;
     const topBelow = elRect.bottom - wrapRect.top + (hasMicroSub ? 20 : 10);
-    const useAbove = topAbove >= -8;
+    const topbar = document.querySelector<HTMLElement>(".app-topbar");
+    const topbarBottom = topbar ? topbar.getBoundingClientRect().bottom : 0;
+    const viewportPopTop = elRect.top - popH - 10;
+    const clearsTopbar = topbarBottom > 0 ? viewportPopTop >= topbarBottom + 4 : true;
+    const useAbove = topAbove >= -8 && clearsTopbar;
     const rawTop = useAbove ? topAbove : topBelow;
 
     const left = Number.isFinite(rawLeft) ? Math.round(rawLeft) : 0;
@@ -437,6 +441,19 @@ function StructuredCardView({
   }, [recomputeTraces, recomputePopoverPosition, activeId, hasActiveNote, isLocked]);
 
   useEffect(() => {
+    if (activeId === null || !hasActiveNote) {
+      return undefined;
+    }
+    const onScroll = () => {
+      recomputePopoverPosition();
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [activeId, hasActiveNote, recomputePopoverPosition]);
+
+  useEffect(() => {
     if (focusState.lockedId === null) {
       return undefined;
     }
@@ -445,7 +462,7 @@ function StructuredCardView({
         return;
       }
       if (
-        event.target.closest("[data-tok-id]") ||
+        event.target.closest('[data-tok-id][data-has-note="true"]') ||
         event.target.closest(".constituent-popover") ||
         event.target.closest(".ctrl-btn") ||
         event.target.closest("[data-fold-clause]")

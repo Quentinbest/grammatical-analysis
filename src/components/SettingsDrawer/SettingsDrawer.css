@@ -296,6 +296,11 @@
   gap: 2px;
 }
 
+.theme-picker-popover[data-align="left"] {
+  left: 0;
+  right: auto;
+}
+
 .theme-picker-option {
   width: 100%;
   display: flex;
