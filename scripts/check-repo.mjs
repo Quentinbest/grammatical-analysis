@@ -194,9 +194,34 @@ function checkZIndexLayering() {
   }
 }
 
+function checkActiveButtonContrastPairing() {
+  const cssFiles = [
+    "src/styles/tokens.css",
+    "src/components/SettingsDrawer/SettingsDrawer.css",
+  ];
+  const ruleBlockRegex = /([^{}]+)\{([^{}]+)\}/g;
+
+  for (const relPath of cssFiles) {
+    const css = readText(relPath);
+    for (const match of css.matchAll(ruleBlockRegex)) {
+      const selector = match[1].trim();
+      const body = match[2];
+      if (!/background(?:-color)?\s*:\s*var\(--btn-active-bg\)/.test(body)) {
+        continue;
+      }
+      if (!/(?:^|[;\s])color\s*:\s*var\(--btn-active-fg\)/.test(body)) {
+        errors.push(
+          `Active background contrast bug: "${selector}" in ${relPath} sets var(--btn-active-bg) without setting color: var(--btn-active-fg), which makes text invisible on light themes.`,
+        );
+      }
+    }
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
+checkActiveButtonContrastPairing();
 
 if (errors.length > 0) {
   for (const err of errors) {
@@ -205,4 +230,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log("check-repo ok: release manifests are in sync.");
+console.log("check-repo ok: release manifests, theme parity, z-index layering, and active contrast are in sync.");
