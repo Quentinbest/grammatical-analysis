@@ -126,7 +126,7 @@ describe("CustomTemplateSandbox", () => {
         createElement(CustomTemplateSandbox, {
           html: `<div style="position:fixed">Contained</div>`,
           css: `:host { position: fixed; } .inner { position: fixed; padding: 4px; }`,
-          theme: "dark-ink",
+          theme: "oxford-navy",
         }),
       );
     });

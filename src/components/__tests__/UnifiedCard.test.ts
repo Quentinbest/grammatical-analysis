@@ -27,13 +27,13 @@ describe("UnifiedCard", () => {
 
   it("hides fold and gap controls on a simple sentence", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
     });
 
     expect(container.querySelector('[data-action="fold-all"]')).toBeNull();
     expect(container.querySelector('[data-action="toggle-gap"]')).toBeNull();
     expect(container.querySelector('[data-action="toggle-omitted"]')).toBeNull();
-    expect(container.querySelector(".unified-card")?.getAttribute("data-card-theme")).toBe("dark-ink");
+    expect(container.querySelector(".unified-card")?.getAttribute("data-card-theme")).toBe("oxford-navy");
   });
 
   it("supports interactive clause folding, token note inspection, and warm-paper theme", () => {
@@ -74,7 +74,7 @@ describe("UnifiedCard", () => {
     const fallbackCard = parseGrammarCard("{bad json", "The book fell.");
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: fallbackCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: fallbackCard, theme: "oxford-navy" }));
     });
 
     const cardEl = container.querySelector('[data-card-kind="fallback"]');
@@ -111,7 +111,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: duplicatedCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: duplicatedCard, theme: "oxford-navy" }));
     });
 
     const ovals = container.querySelectorAll(".conn-oval");
@@ -119,7 +119,7 @@ describe("UnifiedCard", () => {
     expect(container.querySelector(".sent-body")?.textContent).not.toContain("Although Although");
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const complexOvals = container.querySelectorAll(".conn-oval");
@@ -129,7 +129,7 @@ describe("UnifiedCard", () => {
 
   it("clears inspector selection when hiding a selected gap or folding a clause containing the selected token", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "oxford-navy" }));
     });
 
     const gapEl = container.querySelector<HTMLElement>('[data-tok-id="g1"]');
@@ -195,7 +195,7 @@ describe("UnifiedCard", () => {
         });
       }, [card]);
 
-      return createElement(UnifiedCard, { card, theme: "dark-ink" });
+      return createElement(UnifiedCard, { card, theme: "oxford-navy" });
     }
 
     act(() => {
@@ -223,7 +223,7 @@ describe("UnifiedCard", () => {
 
   it("does not insert a stray space before punctuation tokens", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
     });
 
     expect(container.querySelector(".sent-body")?.textContent).toBe(
@@ -231,7 +231,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const complexText = container.querySelector(".sent-body")?.textContent ?? "";
@@ -242,7 +242,7 @@ describe("UnifiedCard", () => {
 
   it("applies .selected and .conn-interactive to inline connectors, and keeps clause.connector non-interactive", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const inlineConn = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
@@ -284,7 +284,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: staticConnectorCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: staticConnectorCard, theme: "oxford-navy" }));
     });
 
     const staticOval = container.querySelector<HTMLElement>(".conn-oval");
@@ -345,7 +345,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: nestedCompCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: nestedCompCard, theme: "oxford-navy" }));
     });
 
     expect(container.querySelector(".legend")?.textContent).toContain("补语");
@@ -413,7 +413,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: leadingClauseCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: leadingClauseCard, theme: "oxford-navy" }));
     });
 
     const lineBreakBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-linebreak"]');
@@ -426,40 +426,62 @@ describe("UnifiedCard", () => {
     expect(container.querySelectorAll(".sent-linebreak").length).toBe(1);
   });
 
-  it("renders S/V/O/C keycap legend in both dark-ink and warm-paper themes", () => {
+  it("renders unified SVOC keycap and underline legend across all 4 themes and role-aware micro-sub labels", () => {
+    const themes = ["oxford-navy", "warm-paper", "sage-study", "editorial-slate"] as const;
+
+    for (const theme of themes) {
+      act(() => {
+        root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme }));
+      });
+
+      expect(container.querySelector(".unified-card")?.getAttribute("data-card-theme")).toBe(theme);
+
+      const keys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
+        (el) => el.textContent,
+      );
+      expect(keys).toEqual(["S", "V", "O", "C"]);
+      expect(container.querySelector(".legend .leg-key.k-s")).not.toBeNull();
+      expect(container.querySelector(".legend .leg-key.k-v")).not.toBeNull();
+      expect(container.querySelector(".legend .leg-key.k-o")).not.toBeNull();
+      expect(container.querySelector(".legend .leg-key.k-c")).not.toBeNull();
+
+      expect(container.querySelector(".legend .leg-label.leg-subj")?.textContent).toBe("主语");
+      expect(container.querySelector(".legend .leg-label.leg-pred")?.textContent).toBe("谓语");
+      expect(container.querySelector(".legend .leg-label.leg-obj")?.textContent).toBe("宾语");
+      expect(container.querySelector(".legend .leg-label.leg-comp")?.textContent).toBe("补语");
+      expect(container.querySelector(".legend .leg-dark-subj")).toBeNull();
+    }
+
+    const subLabelCard = parseGrammarCard(
+      {
+        meaning: "测试微标颜色。",
+        parts: [
+          { kind: "token", id: "t1", text: "She", role: "subj", subLabel: "主语", note: "s" },
+          { kind: "token", id: "t2", text: "made", role: "pred", subLabel: "使役", note: "v" },
+          { kind: "token", id: "t3", text: "him", role: "obj", subLabel: "宾语", note: "o" },
+          { kind: "token", id: "t4", text: "happy", role: "comp", subLabel: "宾补", note: "c" },
+          { kind: "token", id: "t5", text: "today", role: "mod", subLabel: "状语", note: "m" },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "测试微标。",
+      },
+      "She made him happy today.",
+    );
+
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: subLabelCard, theme: "sage-study" }));
     });
 
-    const darkKeys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
-      (el) => el.textContent,
-    );
-    expect(darkKeys).toEqual(["S", "V", "O", "C"]);
-    expect(container.querySelector(".legend .leg-key.k-s")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-key.k-v")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-key.k-o")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-key.k-c")).not.toBeNull();
-    expect(container.querySelector(".legend .leg-dark-subj")?.textContent).toBe("主语");
-    expect(container.querySelector(".legend .leg-dark-pred")?.textContent).toBe("谓语");
-    expect(container.querySelector(".legend .leg-dark-obj")?.textContent).toBe("宾语");
-    expect(container.querySelector(".legend .leg-dark-comp")?.textContent).toBe("补语");
-
-    act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "warm-paper" }));
-    });
-
-    const warmKeys = Array.from(container.querySelectorAll(".legend .leg-key")).map(
-      (el) => el.textContent,
-    );
-    expect(warmKeys).toEqual(["S", "V", "O", "C"]);
-    expect(container.querySelector(".legend .leg-dark-subj")).toBeNull();
-    expect(container.querySelector(".legend")?.textContent).toContain("主语");
-    expect(container.querySelector(".legend")?.textContent).toContain("补语");
+    expect(container.querySelector('[data-tok-id="t1"] .micro-sub.subj')?.textContent).toBe("主语");
+    expect(container.querySelector('[data-tok-id="t2"] .micro-sub.pred')?.textContent).toBe("使役");
+    expect(container.querySelector('[data-tok-id="t3"] .micro-sub.obj')?.textContent).toBe("宾语");
+    expect(container.querySelector('[data-tok-id="t4"] .micro-sub.comp')?.textContent).toBe("宾补");
+    expect(container.querySelector('[data-tok-id="t5"] .micro-sub.muted')?.textContent).toBe("状语");
   });
 
   it("renders simple sentence pattern panel without clause rows or collapse toggle", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: SIMPLE_CARD, theme: "oxford-navy" }));
     });
 
     const panel = container.querySelector(".pattern-panel");
@@ -475,7 +497,7 @@ describe("UnifiedCard", () => {
 
   it("renders complex sentence pattern hierarchy, toggles clause rows, and unfolds & highlights matching clause box", () => {
     act(() => {
-      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: COMPLEX_34_WORD_CARD, theme: "oxford-navy" }));
     });
 
     const panel = container.querySelector(".pattern-panel");
@@ -570,7 +592,7 @@ describe("UnifiedCard", () => {
     );
 
     act(() => {
-      root.render(createElement(UnifiedCard, { card: nestedCard, theme: "dark-ink" }));
+      root.render(createElement(UnifiedCard, { card: nestedCard, theme: "oxford-navy" }));
     });
 
     const childRow = () =>
@@ -598,5 +620,444 @@ describe("UnifiedCard", () => {
     );
     expect(childRow()?.classList.contains("active")).toBe(true);
     expect(childRow()?.classList.contains("dimmed")).toBe(false);
+  });
+
+  it("previews constituent on hover, locks on click, returns to locked after hovering another token, and dismisses via re-click, Escape, close button, or outside click", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "oxford-navy" }));
+    });
+
+    const sentBody = container.querySelector<HTMLElement>(".sent-body");
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(sentBody).not.toBeNull();
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+    expect(container.querySelectorAll(".sent-punct").length).toBeGreaterThan(0);
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+
+    expect(sentBody?.classList.contains("has-focus")).toBe(true);
+    expect(sentBody?.getAttribute("data-has-focus")).toBe("true");
+    expect(t1?.classList.contains("is-focused")).toBe(true);
+    expect(t1?.classList.contains("is-locked")).toBe(false);
+
+    const previewPopover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(previewPopover).not.toBeNull();
+    expect(previewPopover?.getAttribute("data-locked")).toBe("false");
+    expect(previewPopover?.getAttribute("role")).toBe("tooltip");
+    expect(previewPopover?.textContent).toContain("成分说明 · The book");
+    expect(previewPopover?.textContent).toContain("悬停预览");
+    expect(previewPopover?.querySelector('button[aria-label="关闭成分说明"]')).toBeNull();
+    expect(container.querySelector(".inspector-head")?.textContent).toContain("成分说明 · The book");
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+
+    expect(sentBody?.classList.contains("has-focus")).toBe(false);
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+    expect(container.querySelector(".inspector-head")?.textContent).toContain("结构要点");
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    act(() => {
+      t1?.click();
+    });
+
+    const lockedPopover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(lockedPopover?.getAttribute("data-locked")).toBe("true");
+    expect(lockedPopover?.getAttribute("role")).toBe("dialog");
+    expect(lockedPopover?.textContent).toContain("已锁定");
+    expect(lockedPopover?.querySelector('button[aria-label="关闭成分说明"]')).not.toBeNull();
+    expect(t1?.classList.contains("is-focused")).toBe(true);
+    expect(t1?.classList.contains("is-locked")).toBe(true);
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("The book");
+
+    act(() => {
+      t2?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(t2?.classList.contains("is-focused")).toBe(true);
+    expect(t1?.classList.contains("is-focused")).toBe(false);
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "false",
+    );
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("Maya");
+    expect(container.querySelector(".inspector-head")?.textContent).toContain("Maya");
+
+    act(() => {
+      t2?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    expect(t1?.classList.contains("is-focused")).toBe(true);
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "true",
+    );
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("The book");
+
+    act(() => {
+      t1?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+    expect(sentBody?.classList.contains("has-focus")).toBe(false);
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    act(() => {
+      t1?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("The book");
+
+    act(() => {
+      t1?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "true",
+    );
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+    act(() => {
+      t1?.click();
+    });
+    const closeBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="关闭成分说明"]',
+    );
+    expect(closeBtn).not.toBeNull();
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+    act(() => {
+      t1?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).not.toBeNull();
+    act(() => {
+      container.querySelector<HTMLElement>(".translation-box")?.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+  });
+
+  it("positions popover with Smart Flip above lower-line tokens and below top-line tokens", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "sage-study" }));
+    });
+
+    const sentWrap = container.querySelector<HTMLElement>(".sent-wrap");
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(sentWrap).not.toBeNull();
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+
+    if (!sentWrap || !t1 || !t2) {
+      return;
+    }
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) satisfies DOMRect;
+
+    sentWrap.getBoundingClientRect = () => makeRect(0, 0, 520, 220);
+    t1.getBoundingClientRect = () => makeRect(40, 10, 80, 26);
+    t2.getBoundingClientRect = () => makeRect(200, 140, 60, 26);
+
+    act(() => {
+      t1.click();
+    });
+    const belowPop = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(belowPop?.getAttribute("data-placement")).toBe("below");
+    expect(belowPop?.style.top).toBe("46px");
+
+    act(() => {
+      t2.click();
+    });
+    const abovePop = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(abovePop?.getAttribute("data-placement")).toBe("above");
+    expect(abovePop?.style.top).toBe("44px");
+    expect(abovePop?.style.left).toBe("90px");
+  });
+
+  it("recomputes Smart Flip placement when click-locking increases popover height", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "sage-study" }));
+    });
+
+    const sentWrap = container.querySelector<HTMLElement>(".sent-wrap");
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(sentWrap).not.toBeNull();
+    expect(t2).not.toBeNull();
+    if (!sentWrap || !t2) {
+      return;
+    }
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) satisfies DOMRect;
+
+    sentWrap.getBoundingClientRect = () => makeRect(0, 0, 520, 220);
+    t2.getBoundingClientRect = () => makeRect(200, 100, 60, 26);
+
+    act(() => {
+      t2.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+
+    const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(popover).not.toBeNull();
+    if (!popover) {
+      return;
+    }
+    expect(popover.getAttribute("data-locked")).toBe("false");
+    expect(popover.getAttribute("data-placement")).toBe("above");
+    expect(popover.style.top).toBe("4px");
+
+    Object.defineProperty(popover, "offsetHeight", {
+      configurable: true,
+      get: () => (popover.dataset.locked === "true" ? 130 : 86),
+    });
+
+    act(() => {
+      t2.click();
+    });
+
+    expect(popover.getAttribute("data-locked")).toBe("true");
+    expect(popover.getAttribute("data-placement")).toBe("below");
+    expect(popover.style.top).toBe("136px");
+  });
+
+  it("locks a clicked token immediately even when another token is still hovered without mouseout", () => {
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "oxford-navy" }));
+    });
+
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+    if (!t1 || !t2) {
+      return;
+    }
+
+    act(() => {
+      t1.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(t1.classList.contains("is-focused")).toBe(true);
+
+    act(() => {
+      t2.click();
+    });
+
+    const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(popover?.getAttribute("data-locked")).toBe("true");
+    expect(popover?.textContent).toContain("Maya");
+    expect(t2.classList.contains("is-focused")).toBe(true);
+    expect(t2.classList.contains("is-locked")).toBe(true);
+    expect(t1.classList.contains("is-focused")).toBe(false);
+  });
+
+  it("keeps empty-note constituents non-focusable and preserves an already-locked popover", () => {
+    const emptyNoteCard = parseGrammarCard(
+      {
+        meaning: "她读了那本书。",
+        parts: [
+          {
+            kind: "token",
+            id: "t1",
+            text: "She",
+            role: "subj",
+            antecedentIndex: 1,
+            note: "主语说明。",
+          },
+          { kind: "token", id: "t2", text: "read", role: "pred", note: "" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "定语从句",
+            items: [
+              { kind: "connector", id: "cn1", text: "that", badge: "关系代词", note: "   " },
+              { kind: "gap", id: "g1", index: 1, note: "" },
+            ],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "空说明成分回归测试。",
+      },
+      "She read that.",
+    );
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: emptyNoteCard, theme: "oxford-navy" }));
+    });
+
+    const sentBody = container.querySelector<HTMLElement>(".sent-body");
+    const t1 = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    const cn1 = container.querySelector<HTMLElement>('[data-tok-id="cn1"]');
+    const g1 = container.querySelector<HTMLElement>('[data-tok-id="g1"]');
+    expect(sentBody).not.toBeNull();
+    expect(t1).not.toBeNull();
+    expect(t2).not.toBeNull();
+    expect(cn1).not.toBeNull();
+    expect(g1).not.toBeNull();
+    if (!sentBody || !t1 || !t2 || !cn1 || !g1) {
+      return;
+    }
+
+    expect(t1.getAttribute("data-has-note")).toBe("true");
+    expect(t2.getAttribute("data-has-note")).toBeNull();
+    expect(t2.classList.contains("no-note")).toBe(true);
+    expect(cn1.classList.contains("conn-interactive")).toBe(false);
+    expect(g1.classList.contains("no-note")).toBe(true);
+
+    for (const emptyEl of [t2, cn1, g1]) {
+      act(() => {
+        emptyEl.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      expect(sentBody.classList.contains("has-focus")).toBe(false);
+      expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+
+      act(() => {
+        emptyEl.click();
+      });
+      expect(sentBody.classList.contains("has-focus")).toBe(false);
+      expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+    }
+
+    act(() => {
+      t1.click();
+    });
+    expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+      "true",
+    );
+    expect(container.querySelector("[data-constituent-popover]")?.textContent).toContain("She");
+
+    for (const emptyEl of [t2, cn1, g1]) {
+      act(() => {
+        emptyEl.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+      expect(popover?.getAttribute("data-locked")).toBe("true");
+      expect(popover?.textContent).toContain("She");
+      expect(t1.classList.contains("is-focused")).toBe(true);
+    }
+
+    for (const emptyEl of [t2, cn1, g1]) {
+      if (!container.querySelector("[data-constituent-popover]")) {
+        act(() => {
+          t1.click();
+        });
+      }
+      expect(container.querySelector("[data-constituent-popover]")?.getAttribute("data-locked")).toBe(
+        "true",
+      );
+
+      act(() => {
+        emptyEl.click();
+      });
+      expect(container.querySelector("[data-constituent-popover]")).toBeNull();
+      expect(sentBody.classList.contains("has-focus")).toBe(false);
+    }
+  });
+
+  it("renders └─ for every nested clause (depth > 1) in the pattern tree even when followed by another top-level clause", () => {
+    const nestedTreeCard = parseGrammarCard(
+      {
+        meaning: "测试多层从句树形符号。",
+        parts: [
+          { kind: "token", id: "t1", text: "We", role: "subj", note: "主语。" },
+          { kind: "token", id: "t2", text: "saw", role: "pred", note: "谓语。" },
+          { kind: "token", id: "t3", text: "issues", role: "obj", note: "宾语。" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "宾语补足语",
+            items: [
+              { kind: "sub-token", id: "t4", text: "surfacing", role: "pred", note: "补语。" },
+              {
+                kind: "clause",
+                id: "c2",
+                badge: "比较状语从句",
+                items: [
+                  { kind: "sub-token", id: "t5", text: "teams", role: "subj", note: "子句主语。" },
+                  { kind: "sub-token", id: "t6", text: "patch", role: "pred", note: "子句谓语。" },
+                  { kind: "sub-token", id: "t7", text: "them", role: "obj", note: "子句宾语。" },
+                ],
+              },
+            ],
+          },
+          {
+            kind: "clause",
+            id: "c3",
+            badge: "独立主格",
+            items: [
+              { kind: "sub-token", id: "t8", text: "much", role: "subj", note: "主语。" },
+              {
+                kind: "clause",
+                id: "c4",
+                badge: "定语从句",
+                items: [
+                  { kind: "sub-token", id: "t9", text: "systems", role: "subj", note: "子句主语。" },
+                  { kind: "sub-token", id: "t10", text: "rely on", role: "pred", note: "子句谓语。" },
+                ],
+              },
+            ],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "We saw issues.",
+        caveatNote: null,
+        bookRef: null,
+      },
+      "We saw issues surfacing teams patch them much systems rely on.",
+    );
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: nestedTreeCard, theme: "oxford-navy" }));
+    });
+
+    const branches = Array.from(container.querySelectorAll(".pattern-clause-row")).map((row) => ({
+      id: row.getAttribute("data-pattern-clause"),
+      branch: row.querySelector(".pattern-tree-branch")?.textContent,
+    }));
+
+    expect(branches).toEqual([
+      { id: "c1", branch: "├─" },
+      { id: "c2", branch: "└─" },
+      { id: "c3", branch: "├─" },
+      { id: "c4", branch: "└─" },
+    ]);
   });
 });

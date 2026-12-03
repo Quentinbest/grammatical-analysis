@@ -1,3 +1,12 @@
+export {
+  CARD_THEMES,
+  DEFAULT_THEME,
+  getThemeDefinition,
+  isCardTheme,
+  type CardTheme,
+  type CardThemeDefinition,
+} from "./themes.ts";
+
 export type ProviderId = string & { readonly __brand: "ProviderId" };
 export type ActionId = string & { readonly __brand: "ActionId" };
 export type CardId = string & { readonly __brand: "CardId" };
@@ -7,7 +16,6 @@ export type GapIndex = 1 | 2 | 3;
 
 export type SyntacticRole = "subj" | "pred" | "obj" | "comp" | "mod";
 export type BasicSentencePattern = "S+V" | "S+V+O" | "S+V+O+O" | "S+V+C" | "S+V+O+C";
-export type CardTheme = "dark-ink" | "warm-paper";
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -45,10 +53,6 @@ export function isSyntacticRole(value: unknown): value is SyntacticRole {
     value === "comp" ||
     value === "mod"
   );
-}
-
-export function isCardTheme(value: unknown): value is CardTheme {
-  return value === "dark-ink" || value === "warm-paper";
 }
 
 export function isBasicSentencePattern(value: unknown): value is BasicSentencePattern {

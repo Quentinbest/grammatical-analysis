@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  IDLE_CONSTITUENT_FOCUS,
   areAllClausesFolded,
   createEmptyFoldState,
   deriveSentencePatternSummary,
@@ -8,10 +9,16 @@ import {
   hasGapSlots,
   hasLineBreakTargets,
   hasOmittedHints,
+  hoverConstituent,
+  isConstituentLocked,
   isTokenVisible,
+  leaveConstituent,
+  pruneConstituentFocus,
+  resolveActiveConstituentId,
   setAllClausesFolded,
   shouldDrawGapArc,
   toggleClauseFold,
+  toggleLockConstituent,
 } from "../../domain/cardViewModel.ts";
 import { parseGrammarCard } from "../../domain/parseCard.ts";
 import {
@@ -76,18 +83,22 @@ describe("cardViewModel", () => {
     expect(findTokenNote(COMPLEX_34_WORD_CARD, toTokenId("t5"))).toEqual({
       title: "the novel",
       note: "全句主语，先行词 1。",
+      role: "subj",
     });
     expect(findTokenNote(COMPLEX_34_WORD_CARD, toTokenId("t6"))).toEqual({
       title: "Elena",
       note: "子句主语。",
+      role: "subj",
     });
     expect(findTokenNote(COMPLEX_34_WORD_CARD, toTokenId("g1"))).toEqual({
       title: "空位 □1",
       note: "省略关系代词指代 the novel。",
+      role: "gap",
     });
     expect(findTokenNote(COMPLEX_34_WORD_CARD, toTokenId("t1"))).toEqual({
       title: "Although",
       note: "引出省略主语和 be 动词的让步分句。",
+      role: "conn",
     });
     expect(findTokenNote(COMPLEX_34_WORD_CARD, toTokenId("missing"))).toBeNull();
   });
@@ -176,14 +187,17 @@ describe("cardViewModel", () => {
     expect(findTokenNote(parsed, toTokenId("st-inner"))).toEqual({
       title: "we",
       note: "内层主语说明。",
+      role: "subj",
     });
     expect(findTokenNote(parsed, toTokenId("g-inner"))).toEqual({
       title: "空位 □1",
       note: "内层空位说明。",
+      role: "gap",
     });
     expect(findTokenNote(parsed, toTokenId("cn-top"))).toEqual({
       title: "and",
       note: "并列连接说明。",
+      role: "conn",
     });
   });
 
@@ -410,5 +424,69 @@ describe("cardViewModel", () => {
       },
     ]);
     expect(deriveSentencePatternSummary(ditransitiveObjectClause).mainPattern).toBe("S+V+O+O");
+  });
+
+  it("transitions ConstituentFocusState cleanly across hover preview, click lock, hover suppression, and visibility pruning", () => {
+    const t1 = toTokenId("t1");
+    const t2 = toTokenId("t2");
+
+    expect(resolveActiveConstituentId(IDLE_CONSTITUENT_FOCUS)).toBeNull();
+    expect(isConstituentLocked(IDLE_CONSTITUENT_FOCUS)).toBe(false);
+
+    const hoveredT1 = hoverConstituent(IDLE_CONSTITUENT_FOCUS, t1);
+    expect(resolveActiveConstituentId(hoveredT1)).toBe(t1);
+    expect(isConstituentLocked(hoveredT1)).toBe(false);
+
+    const leftT1 = leaveConstituent(hoveredT1, t1);
+    expect(resolveActiveConstituentId(leftT1)).toBeNull();
+
+    const lockedT1 = toggleLockConstituent(hoveredT1, t1);
+    expect(resolveActiveConstituentId(lockedT1)).toBe(t1);
+    expect(isConstituentLocked(lockedT1)).toBe(true);
+
+    const lockedAfterLeave = leaveConstituent(lockedT1, t1);
+    expect(resolveActiveConstituentId(lockedAfterLeave)).toBe(t1);
+    expect(isConstituentLocked(lockedAfterLeave)).toBe(true);
+
+    const previewT2WhileLockedT1 = hoverConstituent(lockedAfterLeave, t2);
+    expect(resolveActiveConstituentId(previewT2WhileLockedT1)).toBe(t2);
+    expect(isConstituentLocked(previewT2WhileLockedT1)).toBe(false);
+
+    const returnToLockedT1 = leaveConstituent(previewT2WhileLockedT1, t2);
+    expect(resolveActiveConstituentId(returnToLockedT1)).toBe(t1);
+    expect(isConstituentLocked(returnToLockedT1)).toBe(true);
+
+    const unlockedT1 = toggleLockConstituent(lockedT1, t1);
+    expect(resolveActiveConstituentId(unlockedT1)).toBeNull();
+    expect(isConstituentLocked(unlockedT1)).toBe(false);
+    expect(unlockedT1.suppressedHoverId).toBe(t1);
+
+    const suppressedHover = hoverConstituent(unlockedT1, t1);
+    expect(resolveActiveConstituentId(suppressedHover)).toBeNull();
+
+    const hoverOtherClearsSuppression = hoverConstituent(unlockedT1, t2);
+    expect(resolveActiveConstituentId(hoverOtherClearsSuppression)).toBe(t2);
+    expect(hoverOtherClearsSuppression.suppressedHoverId).toBeNull();
+
+    const clearedAfterLeave = leaveConstituent(unlockedT1, t1);
+    expect(clearedAfterLeave.suppressedHoverId).toBeNull();
+    expect(resolveActiveConstituentId(hoverConstituent(clearedAfterLeave, t1))).toBe(t1);
+
+    const prunedHidden = pruneConstituentFocus(previewT2WhileLockedT1, (id) => id === t1);
+    expect(prunedHidden.lockedId).toBe(t1);
+    expect(prunedHidden.hoveredId).toBeNull();
+    expect(resolveActiveConstituentId(prunedHidden)).toBe(t1);
+
+    const prunedAll = pruneConstituentFocus(previewT2WhileLockedT1, () => false);
+    expect(prunedAll).toEqual(IDLE_CONSTITUENT_FOCUS);
+
+    const switchedLockWithoutLeave = toggleLockConstituent(hoveredT1, t2);
+    expect(switchedLockWithoutLeave).toEqual({
+      lockedId: t2,
+      hoveredId: null,
+      suppressedHoverId: null,
+    });
+    expect(resolveActiveConstituentId(switchedLockWithoutLeave)).toBe(t2);
+    expect(isConstituentLocked(switchedLockWithoutLeave)).toBe(true);
   });
 });

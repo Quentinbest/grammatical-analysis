@@ -232,6 +232,108 @@
   background: var(--btn-bd);
 }
 
+.theme-picker {
+  position: relative;
+  display: inline-flex;
+}
+
+.theme-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--btn-bd);
+  background: var(--btn-bg);
+  color: var(--text-main);
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.theme-picker-trigger:hover {
+  border-color: var(--text-sub);
+}
+
+.theme-picker-label {
+  white-space: nowrap;
+}
+
+.theme-picker-chevron {
+  color: var(--text-sub);
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+.theme-picker-chevron.open {
+  transform: rotate(180deg);
+}
+
+.theme-swatch-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--text-sub);
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.theme-picker-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: 168px;
+  background: var(--frame-bg);
+  border: 1px solid var(--card-bd);
+  border-radius: 10px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.34);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.theme-picker-popover[data-align="left"] {
+  left: 0;
+  right: auto;
+}
+
+.theme-picker-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-main);
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme-picker-option:hover {
+  background: var(--card-bg);
+}
+
+.theme-picker-option.selected {
+  background: var(--btn-active-bg);
+  border-color: var(--btn-active-bd);
+  color: var(--btn-active-fg);
+  font-weight: 600;
+}
+
+.theme-picker-opt-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
 .app-stage {
   flex: 1;
   padding: 12px 16px 18px;
@@ -512,6 +614,11 @@
 .drawer-item.active {
   border-color: var(--btn-active-bd);
   background: var(--btn-active-bg);
+  color: var(--btn-active-fg);
+}
+
+.drawer-item.active .drawer-item-meta {
+  color: color-mix(in srgb, var(--btn-active-fg) 78%, transparent);
 }
 
 .drawer-item-title {

@@ -20,7 +20,7 @@
         "minHeight": 340,
         "theme": "Dark",
         "titleBarStyle": "Transparent",
-        "backgroundColor": "#141519"
+        "backgroundColor": "#10192a"
       },
       {
         "label": "selection-pill",

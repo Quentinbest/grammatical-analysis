@@ -5,15 +5,19 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CustomTemplateSandbox } from "./components/CustomTemplateSandbox/index.ts";
 import { ModelPicker } from "./components/ModelPicker/index.ts";
 import { type HistoryEntry, SettingsDrawer } from "./components/SettingsDrawer/index.ts";
+import { ThemePicker } from "./components/ThemePicker/index.ts";
 import { UnifiedCard } from "./components/UnifiedCard/index.ts";
 import { buildDefaultProviders } from "./domain/modelCatalog.ts";
 import {
   type ActionId,
   type CardTheme,
   type CustomAction,
+  DEFAULT_THEME,
   type ProviderConfig,
   type ProviderId,
+  getThemeDefinition,
   isActionId,
+  isCardTheme,
 } from "./domain/types.ts";
 import { type CompletedAnalysisPayload, useAnalysisStream } from "./hooks/useAnalysisStream.ts";
 import "./styles/tokens.css";
@@ -92,8 +96,19 @@ function renderCustomHtmlTemplate(
   );
 }
 
+const THEME_STORAGE_KEY = "ga.cardTheme";
+
+function readStoredTheme(): CardTheme {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return isCardTheme(stored) ? stored : DEFAULT_THEME;
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
 export function App() {
-  const [theme, setTheme] = useState<CardTheme>("dark-ink");
+  const [theme, setTheme] = useState<CardTheme>(readStoredTheme);
   const [sentence, setSentence] = useState("");
   const [providers, setProviders] = useState<readonly ProviderConfig[]>(buildDefaultProviders);
   const [configuredKeyRefs, setConfiguredKeyRefs] = useState<readonly string[]>([]);
@@ -148,14 +163,16 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.cardTheme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {}
     const appWindow = currentTauriWindow();
     if (!appWindow) {
       return;
     }
-    const nativeTheme = theme === "dark-ink" ? "dark" : "light";
-    const backgroundColor = theme === "dark-ink" ? "#141519" : "#f3eee5";
-    void appWindow.setTheme(nativeTheme).catch(() => {});
-    void appWindow.setBackgroundColor(backgroundColor).catch(() => {});
+    const themeDef = getThemeDefinition(theme);
+    void appWindow.setTheme(themeDef.nativeTheme).catch(() => {});
+    void appWindow.setBackgroundColor(themeDef.windowBackground).catch(() => {});
   }, [theme]);
 
   useEffect(() => {
@@ -546,13 +563,7 @@ export function App() {
 
         <span className="footer-spacer" />
 
-        <button
-          type="button"
-          className="app-btn"
-          onClick={() => setTheme((prev) => (prev === "dark-ink" ? "warm-paper" : "dark-ink"))}
-        >
-          {theme === "dark-ink" ? "Warm Paper" : "Dark Ink"}
-        </button>
+        <ThemePicker theme={theme} onSelectTheme={setTheme} />
 
         <button type="button" className="app-btn" onClick={() => setDrawerOpen(true)}>
           Settings
