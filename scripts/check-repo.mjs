@@ -87,10 +87,7 @@ function checkThemeAndTokenParity() {
     ),
   );
 
-  const rootMatch = /:root\s*,[\s\S]*?\{([\s\S]*?)\n\}/.exec(tokensCss);
-  const rootDefs = new Set(
-    [...(rootMatch?.[1] ?? "").matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]),
-  );
+  const sharedVars = new Set(["--font-ui", "--font-sent", "--font-mono"]);
 
   for (const theme of themeEntries) {
     const marker = `[data-card-theme="${theme.id}"]`;
@@ -111,7 +108,9 @@ function checkThemeAndTokenParity() {
     }
 
     const defs = new Set([...block.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
-    const missing = [...usedVars].filter((v) => !defs.has(v) && !rootDefs.has(v));
+    const missing = [...usedVars].filter(
+      (v) => !defs.has(v) && !(theme.id !== defaultTheme && sharedVars.has(v)),
+    );
     if (missing.length > 0) {
       errors.push(
         `Theme "${theme.id}" in src/styles/tokens.css is missing referenced CSS variables: ${missing.join(", ")}.`,
