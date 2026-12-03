@@ -120,8 +120,83 @@ function checkThemeAndTokenParity() {
   }
 }
 
+function readSelectorZIndex(css, selector, fileLabel) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const ruleRegex = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`, "m");
+  const match = ruleRegex.exec(css);
+  if (!match) {
+    errors.push(`Missing CSS rule "${selector}" in ${fileLabel} for z-index layering check.`);
+    return null;
+  }
+  const zMatch = /z-index\s*:\s*(\d+)\s*;/.exec(match[1]);
+  if (!zMatch) {
+    errors.push(`Missing integer z-index on "${selector}" in ${fileLabel}.`);
+    return null;
+  }
+  return Number(zMatch[1]);
+}
+
+function checkZIndexLayering() {
+  const tokensCss = readText("src/styles/tokens.css");
+  const drawerCss = readText("src/components/SettingsDrawer/SettingsDrawer.css");
+
+  const sentWrapZ = readSelectorZIndex(tokensCss, ".sent-wrap", "src/styles/tokens.css");
+  const topbarZ = readSelectorZIndex(
+    drawerCss,
+    ".app-topbar",
+    "src/components/SettingsDrawer/SettingsDrawer.css",
+  );
+  const footerZ = readSelectorZIndex(
+    drawerCss,
+    ".app-footer-bar",
+    "src/components/SettingsDrawer/SettingsDrawer.css",
+  );
+  const drawerZ = readSelectorZIndex(
+    drawerCss,
+    ".drawer-backdrop",
+    "src/components/SettingsDrawer/SettingsDrawer.css",
+  );
+  const modelPopZ = readSelectorZIndex(
+    drawerCss,
+    ".model-picker-popover",
+    "src/components/SettingsDrawer/SettingsDrawer.css",
+  );
+  const themePopZ = readSelectorZIndex(
+    drawerCss,
+    ".theme-picker-popover",
+    "src/components/SettingsDrawer/SettingsDrawer.css",
+  );
+
+  if (sentWrapZ !== null && topbarZ !== null && !(sentWrapZ > 0 && sentWrapZ < topbarZ)) {
+    errors.push(
+      `z-index collision: .sent-wrap (${sentWrapZ} in src/styles/tokens.css) must be > 0 and strictly < .app-topbar (${topbarZ} in src/components/SettingsDrawer/SettingsDrawer.css) so scrolled sentences never paint over the sticky input bar.`,
+    );
+  }
+  if (topbarZ !== null && footerZ !== null && !(topbarZ < footerZ)) {
+    errors.push(
+      `z-index order: .app-topbar (${topbarZ}) must be strictly < .app-footer-bar (${footerZ}) in src/components/SettingsDrawer/SettingsDrawer.css.`,
+    );
+  }
+  if (footerZ !== null && drawerZ !== null && !(footerZ < drawerZ)) {
+    errors.push(
+      `z-index order: .app-footer-bar (${footerZ}) must be strictly < .drawer-backdrop (${drawerZ}) in src/components/SettingsDrawer/SettingsDrawer.css.`,
+    );
+  }
+  if (footerZ !== null && modelPopZ !== null && !(footerZ < modelPopZ)) {
+    errors.push(
+      `z-index order: .app-footer-bar (${footerZ}) must be strictly < .model-picker-popover (${modelPopZ}) in src/components/SettingsDrawer/SettingsDrawer.css.`,
+    );
+  }
+  if (footerZ !== null && themePopZ !== null && !(footerZ < themePopZ)) {
+    errors.push(
+      `z-index order: .app-footer-bar (${footerZ}) must be strictly < .theme-picker-popover (${themePopZ}) in src/components/SettingsDrawer/SettingsDrawer.css.`,
+    );
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
+checkZIndexLayering();
 
 if (errors.length > 0) {
   for (const err of errors) {
