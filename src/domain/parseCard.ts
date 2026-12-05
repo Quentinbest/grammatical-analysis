@@ -19,7 +19,7 @@ import {
   isTokenId,
 } from "./types.ts";
 
-export const MAX_CLAUSE_DEPTH = 3;
+export const MAX_CLAUSE_DEPTH = 6;
 
 type ParseResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
 
