@@ -1,6 +1,6 @@
 [package]
 name = "grammatical-analysis"
-version = "0.2.3"
+version = "0.2.4"
 description = "Local-first English grammar analysis desktop app"
 authors = ["quentin"]
 edition = "2021"
