@@ -29,7 +29,7 @@ Return ONLY a single JSON object matching `StructuredGrammarCard` (no markdown f
   "bookRef": { "chapter": "chXX", "section": "...", "passageId": "chXX-bYYYY" }
 }
 Rules:
-1. Never wrap a main clause (`主句` like `I don't think`) in `"clause"`; keep main `subj`/`pred`/`obj`/`comp`/`mod` (`comp` = complement like `is [the only lab]`) as top-level `"token"`, coordinate `and`/`but` as top-level `"connector"`, and wrap ONLY subordinate clauses (`宾语从句`/`定语从句`/`状语从句`, up to 2 nested levels) in `"clause"`.
+1. Never wrap a main clause (`主句` like `I don't think`) in `"clause"`; keep main `subj`/`pred`/`obj`/`comp`/`mod` (`comp` = complement like `is [the only lab]`) as top-level `"token"`, coordinate `and`/`but` as top-level `"connector"`, and wrap ONLY subordinate and reduced clauses (`宾语从句`/`定语从句`/`状语从句`/`减化子句`, nesting naturally up to 6 total levels) in `"clause"`.
 2. Segment every clause into internal `subj`, `pred`, `obj`, `comp`, `mod`, `gap`, and nested `clause` items; never leave a multi-word clause as one token.
 3. Mark negation/tense/transferred-negation with `subLabel` (`"否定"`/`"否定转移"`) and `omittedHint` (`"(that)"` when subordinating `that` is omitted, distinct from demonstrative subject `that` in `that'd be`).
 4. Keep JSON compact for fast streaming: keep every "note" concise (1 short phrase <= 16 Chinese chars; never omit "note"), omit optional fields when false or null ("star", "subLabel", "antecedentIndex", "omittedHint", "caveatNote"), and keep "recombination" to 2-3 concise sentences.
@@ -569,6 +569,12 @@ mod tests {
         assert!(assembled
             .system_prompt
             .contains("Keep reduced clauses"));
+        assert!(assembled
+            .system_prompt
+            .contains("nesting naturally up to 6 total levels"));
+        assert!(!assembled
+            .system_prompt
+            .contains("up to 2 nested levels"));
         assert!(assembled
             .system_prompt
             .contains("classifying `\"pattern\"` from the restored finite clause"));

@@ -963,7 +963,11 @@ function StructuredCardView({
                   type="button"
                   className={`pattern-clause-row${isRowDimmed ? " dimmed" : ""}${isHighlighted ? " active" : ""}`}
                   data-pattern-clause={clause.clauseId}
-                  style={clause.depth > 1 ? { paddingLeft: `${(clause.depth - 1) * 14 + 6}px` } : undefined}
+                  style={
+                    clause.depth > 1
+                      ? { paddingLeft: `${Math.min(clause.depth - 1, 4) * 14 + 6}px` }
+                      : undefined
+                  }
                   onClick={() => handleSelectPatternClause(clause.clauseId)}
                 >
                   <span className="pattern-tree-branch" aria-hidden="true">

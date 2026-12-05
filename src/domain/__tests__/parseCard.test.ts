@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseGrammarCard } from "../parseCard.ts";
+import { MAX_CLAUSE_DEPTH, parseGrammarCard } from "../parseCard.ts";
 
 export const GOLDEN_SENTENCES = {
   relativeClauseSingleGap: {
@@ -471,30 +471,48 @@ describe("parseGrammarCard", () => {
     expect(lastComp?.kind === "token" && lastComp.role).toBe("comp");
   });
 
-  it("rejects clause nesting deeper than MAX_CLAUSE_DEPTH (depth 4) cleanly to FallbackGrammarCard", () => {
-    const tooDeep = {
-      meaning: "嵌套过深测试。",
+  it("parses 4-level reduced-clause nesting as StructuredGrammarCard", () => {
+    const source =
+      "If you can spend 4 years getting a degree to do something you don't care about you can spend 1 year reeducating yourself to build your own thing.";
+    const nestedReduced = {
+      meaning: "如果你能花4年去拿一个自己根本不在乎的学位来做某件事，那你完全可以花1年重新自我教育，去打造属于你自己的事业。",
+      sentencePattern: "S+V+O",
       parts: [
         {
           kind: "clause",
           id: "c1",
-          badge: "L1",
+          badge: "条件状语从句",
+          pattern: "S+V+O",
+          connector: "If",
           items: [
+            { kind: "sub-token", id: "st1", text: "you", role: "subj", note: "从句主语" },
+            { kind: "sub-token", id: "st2", text: "can spend", role: "pred", note: "情态动词+动词原形" },
+            { kind: "sub-token", id: "st3", text: "4 years", role: "obj", note: "时间宾语" },
             {
               kind: "clause",
               id: "c2",
-              badge: "L2",
+              badge: "分词减化子句",
+              pattern: "S+V+O",
               items: [
+                { kind: "sub-token", id: "st4", text: "getting", role: "pred", note: "分词谓语" },
+                { kind: "sub-token", id: "st5", text: "a degree", role: "obj", note: "宾语" },
                 {
                   kind: "clause",
                   id: "c3",
-                  badge: "L3",
+                  badge: "不定式减化子句",
+                  pattern: "S+V+O",
                   items: [
+                    { kind: "sub-token", id: "st6", text: "to do", role: "pred", note: "目的不定式" },
+                    { kind: "sub-token", id: "st7", text: "something", role: "obj", note: "先行词" },
                     {
                       kind: "clause",
                       id: "c4",
-                      badge: "L4",
-                      items: [{ kind: "sub-token", id: "st1", text: "x", role: "subj", note: "n" }],
+                      badge: "定语从句",
+                      pattern: "S+V+O",
+                      items: [
+                        { kind: "sub-token", id: "st8", text: "you", role: "subj", note: "从句主语" },
+                        { kind: "sub-token", id: "st9", text: "don't care about", role: "pred", note: "否定谓语" },
+                      ],
                     },
                   ],
                 },
@@ -502,14 +520,76 @@ describe("parseGrammarCard", () => {
             },
           ],
         },
+        { kind: "token", id: "t1", text: "you", role: "subj", note: "主句主语" },
+        { kind: "token", id: "t2", text: "can spend", role: "pred", note: "主句谓语" },
+        { kind: "token", id: "t3", text: "1 year", role: "obj", note: "主句宾语" },
+        { kind: "punct", text: "." },
       ],
-      recombination: "不应通过。",
+      recombination: "If 条件状语从句内嵌分词、不定式减化子句及定语从句。",
     };
 
-    const card = parseGrammarCard(tooDeep, "Too deep.");
-    expect(card.kind).toBe("fallback");
-    if (card.kind === "fallback") {
-      expect(card.parseError).toContain("exceeds maximum clause depth");
+    const card = parseGrammarCard(nestedReduced, source);
+    expect(card.kind).toBe("structured");
+    if (card.kind !== "structured") {
+      return;
+    }
+
+    const c1 = card.parts[0];
+    expect(c1?.kind).toBe("clause");
+    if (c1?.kind === "clause") {
+      const c2 = c1.items[3];
+      expect(c2?.kind).toBe("clause");
+      if (c2?.kind === "clause") {
+        const c3 = c2.items[2];
+        expect(c3?.kind).toBe("clause");
+        if (c3?.kind === "clause") {
+          const c4 = c3.items[2];
+          expect(c4?.kind === "clause" && c4.id).toBe("c4");
+        }
+      }
+    }
+  });
+
+  it("accepts clause nesting up to MAX_CLAUSE_DEPTH and rejects MAX_CLAUSE_DEPTH + 1 to FallbackGrammarCard", () => {
+    const buildNestedClause = (depth: number): Record<string, unknown> => {
+      let current: Record<string, unknown> = {
+        kind: "clause",
+        id: `c${depth}`,
+        badge: `L${depth}`,
+        items: [{ kind: "sub-token", id: "st1", text: "x", role: "subj", note: "n" }],
+      };
+      for (let level = depth - 1; level >= 1; level -= 1) {
+        current = {
+          kind: "clause",
+          id: `c${level}`,
+          badge: `L${level}`,
+          items: [current],
+        };
+      }
+      return current;
+    };
+
+    const atLimit = parseGrammarCard(
+      {
+        meaning: "最大深度边界测试。",
+        parts: [buildNestedClause(MAX_CLAUSE_DEPTH)],
+        recombination: "允许通过。",
+      },
+      "At limit.",
+    );
+    expect(atLimit.kind).toBe("structured");
+
+    const tooDeep = parseGrammarCard(
+      {
+        meaning: "嵌套过深测试。",
+        parts: [buildNestedClause(MAX_CLAUSE_DEPTH + 1)],
+        recombination: "不应通过。",
+      },
+      "Too deep.",
+    );
+    expect(tooDeep.kind).toBe("fallback");
+    if (tooDeep.kind === "fallback") {
+      expect(tooDeep.parseError).toContain(`exceeds maximum clause depth of ${MAX_CLAUSE_DEPTH}`);
     }
   });
 

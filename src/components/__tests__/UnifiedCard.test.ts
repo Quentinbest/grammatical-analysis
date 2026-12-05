@@ -1060,4 +1060,49 @@ describe("UnifiedCard", () => {
       { id: "c4", branch: "└─" },
     ]);
   });
+
+  it("caps pattern-tree indentation at depth 5 and 6 so deep nested clauses stay legible", () => {
+    let deepClause: Record<string, unknown> = {
+      kind: "clause",
+      id: "c6",
+      badge: "L6",
+      items: [{ kind: "sub-token", id: "t6", text: "regret", role: "pred", note: "n" }],
+    };
+    for (let level = 5; level >= 1; level -= 1) {
+      deepClause = {
+        kind: "clause",
+        id: `c${level}`,
+        badge: `L${level}`,
+        items: [deepClause],
+      };
+    }
+
+    const card = parseGrammarCard(
+      {
+        meaning: "六层嵌套缩进封顶测试。",
+        parts: [deepClause, { kind: "punct", text: "." }],
+        recombination: "六层嵌套。",
+      },
+      "Deep nested test.",
+    );
+    expect(card.kind).toBe("structured");
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card, theme: "editorial-slate" }));
+    });
+
+    const paddings = Array.from(container.querySelectorAll(".pattern-clause-row")).map((row) => ({
+      id: row.getAttribute("data-pattern-clause"),
+      paddingLeft: (row as HTMLElement).style.paddingLeft,
+    }));
+
+    expect(paddings).toEqual([
+      { id: "c1", paddingLeft: "" },
+      { id: "c2", paddingLeft: "20px" },
+      { id: "c3", paddingLeft: "34px" },
+      { id: "c4", paddingLeft: "48px" },
+      { id: "c5", paddingLeft: "62px" },
+      { id: "c6", paddingLeft: "62px" },
+    ]);
+  });
 });
