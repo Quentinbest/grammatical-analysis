@@ -1508,11 +1508,13 @@ dependencies = [
 name = "grammatical-analysis"
 version = "0.2.4"
 dependencies = [
+ "flate2",
  "futures-util",
  "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
