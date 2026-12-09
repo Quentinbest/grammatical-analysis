@@ -80,11 +80,14 @@ function checkThemeAndTokenParity() {
 
   const tokensCss = readText("src/styles/tokens.css");
   const drawerCss = readText("src/components/SettingsDrawer/SettingsDrawer.css");
+  const wordCardCss = readText("src/components/WordLookupCard/WordLookupCard.css");
   const cardTsx = readText("src/components/UnifiedCard/UnifiedCard.tsx");
   const usedVars = new Set(
-    [...(tokensCss + "\n" + drawerCss + "\n" + cardTsx).matchAll(/var\((--[a-z0-9-]+)\)/g)].map(
-      (m) => m[1],
-    ),
+    [
+      ...(tokensCss + "\n" + drawerCss + "\n" + wordCardCss + "\n" + cardTsx).matchAll(
+        /var\((--[a-z0-9-]+)\)/g,
+      ),
+    ].map((m) => m[1]),
   );
 
   const sharedVars = new Set(["--font-ui", "--font-sent", "--font-mono"]);
@@ -197,6 +200,7 @@ function checkActiveButtonContrastPairing() {
   const cssFiles = [
     "src/styles/tokens.css",
     "src/components/SettingsDrawer/SettingsDrawer.css",
+    "src/components/WordLookupCard/WordLookupCard.css",
   ];
   const ruleBlockRegex = /([^{}]+)\{([^{}]+)\}/g;
 
