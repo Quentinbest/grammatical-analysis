@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { type Window, getCurrentWindow } from "@tauri-apps/api/window";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CustomTemplateSandbox } from "./components/CustomTemplateSandbox/index.ts";
 import { ModelPicker } from "./components/ModelPicker/index.ts";
 import { type HistoryEntry, SettingsDrawer } from "./components/SettingsDrawer/index.ts";
+import type { MdxImportProgress } from "./components/SettingsDrawer/WordSettingsTab.tsx";
 import { ThemePicker } from "./components/ThemePicker/index.ts";
 import { UnifiedCard } from "./components/UnifiedCard/index.ts";
 import { WordLookupCard } from "./components/WordLookupCard/index.ts";
@@ -26,6 +28,7 @@ import type {
   WordLookupTriggerEvent,
 } from "./domain/wordLookup.ts";
 import { type CompletedAnalysisPayload, useAnalysisStream } from "./hooks/useAnalysisStream.ts";
+import { useExtraDictTabs } from "./hooks/useExtraDictTabs.tsx";
 import { useWordLookup } from "./hooks/useWordLookup.ts";
 import "./styles/tokens.css";
 
@@ -132,6 +135,133 @@ export function App() {
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [captureError, setCaptureError] = useState<SelectionErrorEvent | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [globalImportProgress, setGlobalImportProgress] = useState<MdxImportProgress | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    let active = true;
+    let unlistenDrop: (() => void) | null = null;
+    let unlistenProgress: (() => void) | null = null;
+    let hideTimer: number | null = null;
+
+    try {
+      void getCurrentWebview()
+        .onDragDropEvent((event) => {
+          if (!active) {
+            return;
+          }
+          const payload = event.payload;
+          if (payload.type === "enter" || payload.type === "over") {
+            setIsDragOver(true);
+          } else if (payload.type === "leave") {
+            setIsDragOver(false);
+          } else if (payload.type === "drop") {
+            setIsDragOver(false);
+            const mdxRelated = payload.paths.filter((p) => /\.(mdx|mdd)$/i.test(p));
+            if (mdxRelated.length === 0) {
+              return;
+            }
+            setGlobalImportProgress({
+              stage: "parsing-mdx",
+              message: "正在准备安装拖入的 MDict 词典…",
+              percent: 2,
+              current: 0,
+              total: 0,
+            });
+            void invoke("import_mdx_paths", { paths: mdxRelated }).catch((err) => {
+              if (!active) {
+                return;
+              }
+              setGlobalImportProgress({
+                stage: "error",
+                message: err instanceof Error ? err.message : String(err),
+                percent: 0,
+                current: 0,
+                total: 0,
+              });
+            });
+          }
+        })
+        .then((fn) => {
+          if (active) {
+            unlistenDrop = fn;
+          } else {
+            fn();
+          }
+        })
+        .catch(() => {});
+    } catch {}
+
+    void listen<MdxImportProgress>("dict://mdx-import-progress", (event) => {
+      if (!active || !event.payload) {
+        return;
+      }
+      setGlobalImportProgress(event.payload);
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      if (event.payload.stage === "done" || event.payload.stage === "error") {
+        hideTimer = window.setTimeout(() => {
+          if (active) {
+            setGlobalImportProgress(null);
+          }
+        }, 3500);
+      }
+    }).then((fn) => {
+      if (active) {
+        unlistenProgress = fn;
+      } else {
+        fn();
+      }
+    });
+
+    const extraUnlisteners: Array<() => void> = [];
+    void listen("settings://data-updated", () => {
+      if (!active) {
+        return;
+      }
+      void Promise.all([
+        invoke<ProviderConfig[]>("list_providers"),
+        invoke<string[]>("list_api_key_refs"),
+        invoke<CustomAction[]>("list_actions"),
+        invoke<HistoryEntry[]>("list_history", { limit: 100, offset: 0 }),
+        invoke<WordLookupEntry[]>("list_word_lookups", { limit: 0, offset: 0 }),
+      ])
+        .then(([provs, keyRefs, acts, hist, lookups]) => {
+          if (!active) {
+            return;
+          }
+          setProviders(provs);
+          setConfiguredKeyRefs(keyRefs);
+          setActions(acts);
+          setHistory(hist);
+          setWordLookups(lookups);
+        })
+        .catch(() => {});
+    }).then((fn) => {
+      if (active) {
+        extraUnlisteners.push(fn);
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      unlistenDrop?.();
+      unlistenProgress?.();
+      for (const fn of extraUnlisteners) {
+        fn();
+      }
+      if (hideTimer !== null) {
+        window.clearTimeout(hideTimer);
+      }
+    };
+  }, []);
 
   const selectedProviderRef = useRef(selectedProviderId);
   selectedProviderRef.current = selectedProviderId;
@@ -192,6 +322,20 @@ export function App() {
   const wordLookup = useWordLookup({
     onLookupRecorded: () => {
       void refreshWordLookups();
+    },
+  });
+  const activeWord = wordLookup.state.kind === "active" ? wordLookup.state.word : null;
+  const extraDicts = useExtraDictTabs({
+    word: activeWord,
+    theme,
+    onNavigateWord: (nextWord) => {
+      setWordQuery(nextWord);
+      void wordLookup.start({
+        word: nextWord,
+        contextSentence: null,
+        sourceApp: null,
+        providerId: selectedProviderId,
+      });
     },
   });
 
@@ -612,6 +756,7 @@ export function App() {
                     contextSentence: wordLookup.state.contextSentence,
                     sourceApp: wordLookup.state.sourceApp,
                     providerId: selectedProviderId,
+                    forceRefresh: true,
                   });
                 }
               }}
@@ -627,6 +772,10 @@ export function App() {
                   });
                 }
               }}
+              extraDictTabs={extraDicts.extraDictTabs}
+              activeDictTabId={extraDicts.activeTabId}
+              onSelectDictTab={extraDicts.handleSelectTab}
+              renderExtraDictTab={extraDicts.renderExtraDictTab}
             />
           )
         ) : (
@@ -770,10 +919,52 @@ export function App() {
 
         <ThemePicker theme={theme} onSelectTheme={setTheme} />
 
-        <button type="button" className="app-btn" onClick={() => setDrawerOpen(true)}>
+        <button
+          type="button"
+          className="app-btn"
+          onClick={() => {
+            if (currentTauriWindow() !== null) {
+              void invoke("open_settings_window").catch(() => setDrawerOpen(true));
+            } else {
+              setDrawerOpen(true);
+            }
+          }}
+        >
           Settings
         </button>
       </footer>
+
+      {isDragOver && !drawerOpen ? (
+        <div className="app-drop-overlay" aria-live="polite">
+          <div className="app-drop-overlay-card">松手即可安装 MDict 词典 (.mdx / .mdd)</div>
+        </div>
+      ) : null}
+
+      {globalImportProgress && !drawerOpen ? (
+        <div
+          className="mdx-import-progress app-import-toast"
+          role="progressbar"
+          aria-label="MDict import progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={globalImportProgress.percent}
+        >
+          <div className="mdx-progress-header">
+            <span>{globalImportProgress.message}</span>
+            <span className="mdx-progress-meta">
+              {globalImportProgress.stage === "error" ? "失败" : `${globalImportProgress.percent}%`}
+            </span>
+          </div>
+          {globalImportProgress.stage !== "error" ? (
+            <div className="mdx-progress-track">
+              <div
+                className="mdx-progress-fill"
+                style={{ width: `${Math.min(100, Math.max(0, globalImportProgress.percent))}%` }}
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <SettingsDrawer
         isOpen={drawerOpen}
@@ -783,6 +974,7 @@ export function App() {
         actions={actions}
         history={history}
         wordLookups={wordLookups}
+        isDragOver={isDragOver}
         onClose={() => setDrawerOpen(false)}
         onSaveProvider={handleSaveProvider}
         onSaveAction={handleSaveAction}

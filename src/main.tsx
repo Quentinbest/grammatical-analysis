@@ -2,18 +2,34 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { SelectionPill } from "./components/SelectionPill/index.ts";
+import { SettingsWindow } from "./components/SettingsWindow/index.ts";
+import { WordPopover } from "./components/WordPopover/index.ts";
 
-const isSelectionPillView =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get("view") === "selection-pill";
+const windowView =
+  typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("view") : null;
 
-if (isSelectionPillView && typeof document !== "undefined") {
-  document.documentElement.dataset.windowView = "selection-pill";
+if (
+  (windowView === "selection-pill" ||
+    windowView === "word-popover" ||
+    windowView === "settings") &&
+  typeof document !== "undefined"
+) {
+  document.documentElement.dataset.windowView = windowView;
 }
 
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
-    <StrictMode>{isSelectionPillView ? <SelectionPill /> : <App />}</StrictMode>,
+    <StrictMode>
+      {windowView === "selection-pill" ? (
+        <SelectionPill />
+      ) : windowView === "word-popover" ? (
+        <WordPopover />
+      ) : windowView === "settings" ? (
+        <SettingsWindow />
+      ) : (
+        <App />
+      )}
+    </StrictMode>,
   );
 }

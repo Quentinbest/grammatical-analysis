@@ -7,6 +7,13 @@ use serde::Deserialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::dict::kaikki::{
+    KaikkiDictEntry, KaikkiManager, DEFAULT_KAIKKI_FILENAME, KAIKKI_DOWNLOAD_PROGRESS_EVENT,
+};
+use crate::dict::mdict::{
+    group_dropped_mdx_files, MdictEntryPayload, MdictRegistry, MdxImportProgress,
+    MDX_IMPORT_PROGRESS_EVENT,
+};
 use crate::dict::{DictManager, DictStatus, OfflineLookupOutcome, DEFAULT_DICT_FILENAME};
 use crate::domain::types::{
     AnalysisStreamEvent, CustomAction, ProviderConfig, RenderMode, RetrievalHit,
@@ -20,12 +27,16 @@ use crate::os::clipboard::{
     DEFAULT_POLL_TIMEOUT_MS,
 };
 use crate::os::floating_window::{
-    show_floating_window_near_cursor, DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
+    show_floating_window_near_cursor, Point, DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
 };
 use crate::os::hotkey::{
     build_selection_error_payload, emit_selection_captured, emit_selection_error, HotkeyError,
     SelectionCapturedPayload,
 };
+use crate::os::lookup_popover::{
+    hide_word_popover, show_word_popover_near_cursor, WORD_POPOVER_WINDOW_LABEL,
+};
+use crate::os::tray::show_and_focus_main;
 pub use crate::os::selection_monitor::SelectionAssistantStatus;
 use crate::os::selection_monitor::{
     apply_popup_enabled, extract_context_sentence, hide_pill_window, PendingSelection,
@@ -34,10 +45,13 @@ use crate::os::selection_monitor::{
 use crate::retrieval::{
     load_default_retriever, retrieve_book_context, Bm25BookRetriever, PromptBuilder, PromptConfig,
 };
-use crate::storage::{HistoryEntry, HistoryEntryInput, Storage, WordLookupEntry, WordLookupInput};
+use crate::storage::{
+    HistoryEntry, HistoryEntryInput, ImportedDictRecord, Storage, WordLookupContextEntry,
+    WordLookupEntry, WordLookupInput, PREF_PRIVACY_BLACKLIST_APPS,
+};
 use crate::word_lookup::{
-    build_word_lookup_prompt, extract_note_and_lemma_from_json, RunWordLookupInput,
-    WordLookupStreamEvent, DICT_DOWNLOAD_PROGRESS_EVENT,
+    build_word_lookup_prompt, extract_note_and_lemma_from_json, resolve_word_lookup_provider_id,
+    RunWordLookupInput, WordLookupStreamEvent, DICT_DOWNLOAD_PROGRESS_EVENT,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -126,6 +140,8 @@ impl Drop for InFlightGuard<'_> {
 pub struct AppState {
     pub storage: Arc<Storage>,
     pub dict: Arc<DictManager>,
+    pub kaikki: Arc<KaikkiManager>,
+    pub mdict: Arc<MdictRegistry>,
     resource_dir: Option<PathBuf>,
     retriever: OnceLock<Option<Bm25BookRetriever>>,
     prompt_builder: OnceLock<Option<PromptBuilder>>,
@@ -152,9 +168,16 @@ impl AppState {
         resource_dir: Option<PathBuf>,
         dict_path: PathBuf,
     ) -> Self {
+        let dict_dir = dict_path.parent().unwrap_or_else(|| Path::new("."));
+        let kaikki_path = dict_dir.join(DEFAULT_KAIKKI_FILENAME);
+        let mdict_index_dir = dict_dir.join("mdx");
+        let mdict = Arc::new(MdictRegistry::new(mdict_index_dir));
+        let _ = mdict.load_from_storage(&storage);
         Self {
             storage,
             dict: Arc::new(DictManager::new(dict_path)),
+            kaikki: Arc::new(KaikkiManager::new(kaikki_path)),
+            mdict,
             resource_dir,
             retriever: OnceLock::new(),
             prompt_builder: OnceLock::new(),
@@ -435,6 +458,7 @@ pub async fn run_word_lookup(
     request: RunWordLookupInput,
     channel: Channel<WordLookupStreamEvent>,
     state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
 ) -> Result<(), String> {
     let word = request.word.trim();
     if word.is_empty() {
@@ -444,6 +468,15 @@ pub async fn run_word_lookup(
             message: msg.clone(),
         });
         return Err(msg);
+    }
+
+    if assistant.is_app_blacklisted(request.source_app.as_deref(), None) {
+        let msg = "lookup skipped for privacy-blacklisted application".to_string();
+        let _ = channel.send(WordLookupStreamEvent::Failed {
+            code: "privacy-blocked".into(),
+            message: msg.clone(),
+        });
+        return Ok(());
     }
 
     let cancel = CancellationToken::new();
@@ -460,6 +493,8 @@ pub async fn run_word_lookup(
         });
         return Ok(());
     }
+
+    let previous_lookup = state.storage.get_previous_word_lookup(word).ok().flatten();
 
     let (outcome, dict_status) = match state.dict.lookup(word) {
         Ok(outcome) => (outcome, state.dict.status()),
@@ -498,18 +533,65 @@ pub async fn run_word_lookup(
         outcome,
         dict_status,
         lookup_count: saved_count,
+        previous_lookup,
     });
 
-    let Some(provider_id) = request
+    let dedicated_word_provider = state
+        .storage
+        .get_word_lookup_provider_id()
+        .ok()
+        .flatten();
+    let default_fallback = if request.provider_id.is_none() && dedicated_word_provider.is_none() {
+        state
+            .storage
+            .list_providers()
+            .ok()
+            .and_then(|list| list.into_iter().next())
+            .map(|p| match p {
+                ProviderConfig::Ollama { id, .. }
+                | ProviderConfig::OpenaiCompatible { id, .. }
+                | ProviderConfig::Anthropic { id, .. } => id,
+            })
+    } else {
+        None
+    };
+    let effective_fallback = request
         .provider_id
         .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
+        .or(default_fallback.as_deref());
+    let Some(provider_id) = resolve_word_lookup_provider_id(
+        dedicated_word_provider.as_deref(),
+        effective_fallback,
+    ) else {
         return Ok(());
     };
 
-    let provider = match state.storage.get_provider(provider_id) {
+    if !request.force_refresh {
+        if let Ok(Some(cached_entry)) = state
+            .storage
+            .get_word_lookup_cache(word, request.context_sentence.as_deref())
+        {
+            if cached_entry.provider_id == provider_id {
+                if let Some((lemma, note)) = extract_note_and_lemma_from_json(&cached_entry.raw_json) {
+                    let _ = state.storage.update_word_lookup_context(
+                        word,
+                        &lemma,
+                        &note,
+                        request.context_sentence.as_deref(),
+                    );
+                }
+                let _ = channel.send(WordLookupStreamEvent::Completed {
+                    raw_json: cached_entry.raw_json,
+                    latency_ms: 0,
+                    cached: true,
+                    model_label: cached_entry.model,
+                });
+                return Ok(());
+            }
+        }
+    }
+
+    let provider = match state.storage.get_provider(&provider_id) {
         Ok(Some(p)) => p,
         Ok(None) => {
             let msg = format!("provider not found: {provider_id}");
@@ -528,6 +610,7 @@ pub async fn run_word_lookup(
             return Err(msg);
         }
     };
+    let model_label = provider_model_name(&provider).to_string();
     let api_key = resolve_api_key(&state.storage, &provider).map_err(|msg| {
         let _ = channel.send(WordLookupStreamEvent::Failed {
             code: "api-key".into(),
@@ -562,6 +645,8 @@ pub async fn run_word_lookup(
     let cancel_for_cb = cancel.clone();
     let word_for_cb = word.to_string();
     let sentence_for_cb = request.context_sentence.clone();
+    let provider_id_for_cb = provider_id.clone();
+    let model_for_cb = model_label.clone();
     client
         .stream_analysis(prompt_req, |event| match event {
             AnalysisStreamEvent::RetrievalReady { .. } => {}
@@ -580,11 +665,20 @@ pub async fn run_word_lookup(
                             &note,
                             sentence_for_cb.as_deref(),
                         );
+                        let _ = storage_for_cb.put_word_lookup_cache(
+                            &word_for_cb,
+                            sentence_for_cb.as_deref(),
+                            &provider_id_for_cb,
+                            &model_for_cb,
+                            &raw_json,
+                        );
                     }
                 }
                 let _ = channel.send(WordLookupStreamEvent::Completed {
                     raw_json,
                     latency_ms,
+                    cached: false,
+                    model_label: model_for_cb.clone(),
                 });
             }
             AnalysisStreamEvent::Failed { code, message } => {
@@ -593,6 +687,307 @@ pub async fn run_word_lookup(
         })
         .await
         .map_err(|err| err.to_string())
+}
+
+fn provider_model_name(provider: &ProviderConfig) -> &str {
+    match provider {
+        ProviderConfig::Ollama { model, .. }
+        | ProviderConfig::OpenaiCompatible { model, .. }
+        | ProviderConfig::Anthropic { model, .. } => model.as_str(),
+    }
+}
+
+#[tauri::command]
+pub fn list_word_lookup_contexts(
+    word: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<WordLookupContextEntry>, String> {
+    state
+        .storage
+        .list_word_lookup_contexts(&word)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_app_preferences(
+    state: State<'_, AppState>,
+) -> Result<HashMap<String, String>, String> {
+    state.storage.list_preferences().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_app_preference(
+    key: String,
+    value: String,
+    state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<(), String> {
+    state
+        .storage
+        .set_preference(&key, &value)
+        .map_err(|e| e.to_string())?;
+    if key.trim() == PREF_PRIVACY_BLACKLIST_APPS {
+        if let Ok(apps) = serde_json::from_str::<Vec<String>>(&value) {
+            assistant.set_privacy_blacklist(&apps);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_privacy_blacklist(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state
+        .storage
+        .get_privacy_blacklist()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_privacy_blacklist(
+    apps: Vec<String>,
+    state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<Vec<String>, String> {
+    let saved = state
+        .storage
+        .set_privacy_blacklist(&apps)
+        .map_err(|e| e.to_string())?;
+    assistant.set_privacy_blacklist(&saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn list_imported_dictionaries(
+    state: State<'_, AppState>,
+) -> Result<Vec<ImportedDictRecord>, String> {
+    state
+        .storage
+        .list_imported_dictionaries()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn pick_mdx_files() -> Result<Vec<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(|| {
+            let script = r#"
+                set chosen to choose file of type {"mdx", "mdd"} with prompt "选择 MDict 词典文件 (.mdx / .mdd)" with multiple selections allowed
+                set outLines to ""
+                repeat with f in chosen
+                    set outLines to outLines & (POSIX path of f) & linefeed
+                end repeat
+                return outLines
+            "#;
+            let output = std::process::Command::new("osascript")
+                .args(["-e", script])
+                .output()
+                .map_err(|e| format!("failed to open Finder: {e}"))?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if stderr.contains("-128") || stderr.to_ascii_lowercase().contains("cancel") {
+                    return Ok(Vec::new());
+                }
+                return Err(stderr.trim().to_string());
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            Ok(stdout
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("native Finder file picker is only supported on macOS".into())
+    }
+}
+
+#[tauri::command]
+pub async fn import_mdx_paths(
+    paths: Vec<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<ImportedDictRecord>, String> {
+    let grouped = group_dropped_mdx_files(&paths);
+    if grouped.mdx_pairs.is_empty() && grouped.standalone_mdds.is_empty() {
+        let msg = "未检测到 .mdx 或 .mdd 词典文件".to_string();
+        let _ = app.emit(
+            MDX_IMPORT_PROGRESS_EVENT,
+            &MdxImportProgress {
+                stage: "error".into(),
+                message: msg.clone(),
+                percent: 0,
+                current: 0,
+                total: 0,
+            },
+        );
+        return Err(msg);
+    }
+    let mdict = Arc::clone(&state.mdict);
+    let storage = Arc::clone(&state.storage);
+    let app_for_task = app.clone();
+    let results = tokio::task::spawn_blocking(move || -> Result<Vec<ImportedDictRecord>, String> {
+        let mut imported =
+            Vec::with_capacity(grouped.mdx_pairs.len() + grouped.standalone_mdds.len());
+        for (mdx, mdd) in grouped.mdx_pairs {
+            let app_emit = app_for_task.clone();
+            match mdict.import_mdx_with_progress(&storage, &mdx, mdd.as_deref(), move |progress| {
+                let _ = app_emit.emit(MDX_IMPORT_PROGRESS_EVENT, &progress);
+            }) {
+                Ok(rec) => imported.push(rec),
+                Err(err) => {
+                    let _ = app_for_task.emit(
+                        MDX_IMPORT_PROGRESS_EVENT,
+                        &MdxImportProgress {
+                            stage: "error".into(),
+                            message: err.to_string(),
+                            percent: 0,
+                            current: 0,
+                            total: 0,
+                        },
+                    );
+                    return Err(err.to_string());
+                }
+            }
+        }
+        for mdd in grouped.standalone_mdds {
+            let app_emit = app_for_task.clone();
+            match mdict.attach_mdd_with_progress(&storage, &mdd, move |progress| {
+                let _ = app_emit.emit(MDX_IMPORT_PROGRESS_EVENT, &progress);
+            }) {
+                Ok(rec) => imported.push(rec),
+                Err(err) => {
+                    let _ = app_for_task.emit(
+                        MDX_IMPORT_PROGRESS_EVENT,
+                        &MdxImportProgress {
+                            stage: "error".into(),
+                            message: err.to_string(),
+                            percent: 0,
+                            current: 0,
+                            total: 0,
+                        },
+                    );
+                    return Err(err.to_string());
+                }
+            }
+        }
+        Ok(imported)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = app.emit("dict://catalog-updated", ());
+    Ok(results)
+}
+
+#[tauri::command]
+pub async fn import_mdx_dictionary(
+    mdx_path: String,
+    mdd_path: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ImportedDictRecord, String> {
+    let mdx = PathBuf::from(mdx_path.trim());
+    let mdd = mdd_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let mdict = Arc::clone(&state.mdict);
+    let storage = Arc::clone(&state.storage);
+    let app_for_task = app.clone();
+    let imported = tokio::task::spawn_blocking(move || {
+        let app_emit = app_for_task.clone();
+        mdict.import_mdx_with_progress(&storage, &mdx, mdd.as_deref(), move |progress| {
+            let _ = app_emit.emit(MDX_IMPORT_PROGRESS_EVENT, &progress);
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let _ = app.emit("dict://catalog-updated", ());
+    Ok(imported)
+}
+
+#[tauri::command]
+pub fn remove_imported_dictionary(
+    dict_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let removed = state
+        .mdict
+        .remove(&state.storage, &dict_id)
+        .map_err(|e| e.to_string())?;
+    if removed {
+        let _ = app.emit("dict://catalog-updated", ());
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+pub fn set_imported_dictionary_enabled(
+    dict_id: String,
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let updated = state
+        .storage
+        .set_imported_dictionary_enabled(&dict_id, enabled)
+        .map_err(|e| e.to_string())?;
+    let _ = state.mdict.load_from_storage(&state.storage);
+    if updated {
+        let _ = app.emit("dict://catalog-updated", ());
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn lookup_mdx_entry(
+    dict_id: String,
+    word: String,
+    state: State<'_, AppState>,
+) -> Result<Option<MdictEntryPayload>, String> {
+    state
+        .mdict
+        .lookup_entry(&dict_id, &word)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_kaikki_status(state: State<'_, AppState>) -> Result<DictStatus, String> {
+    Ok(state.kaikki.status())
+}
+
+#[tauri::command]
+pub fn lookup_kaikki_word(
+    word: String,
+    state: State<'_, AppState>,
+) -> Result<Option<KaikkiDictEntry>, String> {
+    state.kaikki.lookup(&word).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn download_kaikki_dictionary(
+    url: String,
+    expected_sha256: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DictStatus, String> {
+    let http_client = state.http_client().map_err(|e| e.to_string())?;
+    let app_handle = app.clone();
+    state
+        .kaikki
+        .download_from_url(&http_client, &url, &expected_sha256, move |status| {
+            let _ = app_handle.emit(KAIKKI_DOWNLOAD_PROGRESS_EVENT, &status);
+        })
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -721,6 +1116,53 @@ pub fn dismiss_selection_pill(
 }
 
 #[tauri::command]
+pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_settings_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_main_window(app: AppHandle) -> Result<(), String> {
+    show_and_focus_main(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn dismiss_word_popover(app: AppHandle) -> Result<(), String> {
+    hide_word_popover(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn handoff_sentence_to_main(sentence: String, app: AppHandle) -> Result<(), String> {
+    hide_word_popover(&app);
+    let cleaned = sentence.trim().to_string();
+    if !cleaned.is_empty() {
+        let payload = SelectionCapturedPayload {
+            text: cleaned,
+            cursor: Point { x: 240, y: 180 },
+            hotkey: "WordPopover".into(),
+            latency_ms: 0,
+        };
+        let _ = emit_selection_captured(&app, &payload);
+    }
+    show_and_focus_main(&app);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn confirm_selection_pill(
     mode: Option<SelectionMode>,
     app: AppHandle,
@@ -801,7 +1243,17 @@ pub fn confirm_selection_pill(
                         cursor,
                         latency_ms,
                     };
-                    if let Err(err) = app_handle.emit(WORD_LOOKUP_TRIGGER_EVENT, &payload) {
+                    let target_label = if app_handle
+                        .get_webview_window(WORD_POPOVER_WINDOW_LABEL)
+                        .is_some()
+                    {
+                        WORD_POPOVER_WINDOW_LABEL
+                    } else {
+                        "main"
+                    };
+                    if let Err(err) =
+                        app_handle.emit_to(target_label, WORD_LOOKUP_TRIGGER_EVENT, &payload)
+                    {
                         eprintln!("failed to emit selection://word-lookup: {err}");
                     }
                 }
@@ -809,19 +1261,37 @@ pub fn confirm_selection_pill(
         }
 
         let main_app = app_handle.clone();
-        if let Err(err) = app_handle.run_on_main_thread(move || {
-            if let Some(win) = main_app.get_webview_window("main") {
-                if let Err(place_err) = show_floating_window_near_cursor(
-                    &win,
-                    cursor,
-                    DEFAULT_WINDOW_MARGIN,
-                    trigger_started,
-                ) {
-                    eprintln!("main window placement after pill confirm failed: {place_err}");
+        if let Err(err) = app_handle.run_on_main_thread(move || match selected_mode {
+            SelectionMode::Word => {
+                if let Some(popover) = main_app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {
+                    if let Err(place_err) =
+                        show_word_popover_near_cursor(&popover, cursor, DEFAULT_WINDOW_MARGIN)
+                    {
+                        eprintln!("word popover placement failed: {place_err}");
+                    }
+                } else if let Some(win) = main_app.get_webview_window("main") {
+                    let _ = show_floating_window_near_cursor(
+                        &win,
+                        cursor,
+                        DEFAULT_WINDOW_MARGIN,
+                        trigger_started,
+                    );
+                }
+            }
+            SelectionMode::Grammar => {
+                if let Some(win) = main_app.get_webview_window("main") {
+                    if let Err(place_err) = show_floating_window_near_cursor(
+                        &win,
+                        cursor,
+                        DEFAULT_WINDOW_MARGIN,
+                        trigger_started,
+                    ) {
+                        eprintln!("main window placement after pill confirm failed: {place_err}");
+                    }
                 }
             }
         }) {
-            eprintln!("failed to dispatch main window show to main thread: {err}");
+            eprintln!("failed to dispatch window show to main thread: {err}");
         }
     });
 

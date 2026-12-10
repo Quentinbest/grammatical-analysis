@@ -1,9 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import {
   formatWordLookupsAsAnkiTsv,
   formatWordLookupsAsMarkdown,
 } from "../../domain/exportWordLookups.ts";
-import type { WordLookupEntry } from "../../domain/wordLookup.ts";
+import type { WordLookupContextEntry, WordLookupEntry } from "../../domain/wordLookup.ts";
 
 export interface VocabTabProps {
   readonly wordLookups: readonly WordLookupEntry[];
@@ -23,6 +24,32 @@ export function VocabTab({
   const [vocabFilter, setVocabFilter] = useState("");
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [expandedWord, setExpandedWord] = useState<string | null>(null);
+  const [contextsByWord, setContextsByWord] = useState<
+    Readonly<Record<string, readonly WordLookupContextEntry[]>>
+  >({});
+
+  const toggleContexts = async (wordLower: string) => {
+    if (expandedWord === wordLower) {
+      setExpandedWord(null);
+      return;
+    }
+    setExpandedWord(wordLower);
+    if (contextsByWord[wordLower]) {
+      return;
+    }
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return;
+    }
+    try {
+      const rows = await invoke<WordLookupContextEntry[]>("list_word_lookup_contexts", {
+        word: wordLower,
+      });
+      setContextsByWord((prev) => ({ ...prev, [wordLower]: rows }));
+    } catch {
+      setContextsByWord((prev) => ({ ...prev, [wordLower]: [] }));
+    }
+  };
 
   const needle = vocabFilter.trim().toLowerCase();
   const filtered = needle
@@ -125,46 +152,83 @@ export function VocabTab({
         {filtered.length === 0 ? (
           <div className="empty-state">暂无查词记录。</div>
         ) : (
-          filtered.map((entry) => (
-            <div key={entry.id} className="vocab-item-row">
-              <button
-                type="button"
-                className="drawer-item vocab-item-main"
-                onClick={() => {
-                  onSelectWordLookup?.(entry);
-                  onClose();
-                }}
-              >
-                <span className="drawer-item-title">
-                  <span>
-                    {entry.word}
-                    {entry.lemma && entry.lemma.toLowerCase() !== entry.wordLower
-                      ? ` → ${entry.lemma}`
-                      : ""}
-                  </span>
-                  <span className="vocab-count-pill">×{entry.lookupCount}</span>
-                </span>
-                {entry.contextNote ? (
-                  <span className="vocab-item-note">{entry.contextNote}</span>
+          filtered.map((entry) => {
+            const isExpanded = expandedWord === entry.wordLower;
+            const contexts = contextsByWord[entry.wordLower];
+            return (
+              <div key={entry.id} className="vocab-item-block">
+                <div className="vocab-item-row">
+                  <button
+                    type="button"
+                    className="drawer-item vocab-item-main"
+                    onClick={() => {
+                      onSelectWordLookup?.(entry);
+                      onClose();
+                    }}
+                  >
+                    <span className="drawer-item-title">
+                      <span>
+                        {entry.word}
+                        {entry.lemma && entry.lemma.toLowerCase() !== entry.wordLower
+                          ? ` → ${entry.lemma}`
+                          : ""}
+                      </span>
+                      <span className="vocab-count-pill">×{entry.lookupCount}</span>
+                    </span>
+                    {entry.contextNote ? (
+                      <span className="vocab-item-note">{entry.contextNote}</span>
+                    ) : null}
+                    <span className="drawer-item-meta">
+                      {entry.sourceApp ? `${entry.sourceApp} · ` : ""}
+                      {formatTimestamp(entry.lastLookedUpAt)}
+                    </span>
+                  </button>
+                  {entry.lookupCount > 1 ? (
+                    <button
+                      type="button"
+                      className="vocab-delete-btn"
+                      aria-label={`Contexts for ${entry.word}`}
+                      title="查看多语境原句"
+                      onClick={() => void toggleContexts(entry.wordLower)}
+                    >
+                      {isExpanded ? "▾" : "▸"}
+                    </button>
+                  ) : null}
+                  {onDeleteWordLookup ? (
+                    <button
+                      type="button"
+                      className="vocab-delete-btn"
+                      aria-label={`Delete ${entry.word}`}
+                      title="删除记录"
+                      onClick={() => void onDeleteWordLookup(entry.id)}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </div>
+                {isExpanded ? (
+                  <div className="vocab-contexts-list">
+                    {!contexts ? (
+                      <div className="drawer-item-meta">加载语境历史…</div>
+                    ) : contexts.length === 0 ? (
+                      <div className="drawer-item-meta">暂无历史原句</div>
+                    ) : (
+                      contexts.map((ctx) => (
+                        <div key={ctx.id} className="vocab-context-item">
+                          <div className="vocab-context-sent">{ctx.sourceSentence}</div>
+                          <div className="drawer-item-meta">
+                            {ctx.contextNote ? `${ctx.contextNote} · ` : ""}
+                            {ctx.sourceApp ? `${ctx.sourceApp} · ` : ""}
+                            {formatTimestamp(ctx.lastSeenAt)}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 ) : null}
-                <span className="drawer-item-meta">
-                  {entry.sourceApp ? `${entry.sourceApp} · ` : ""}
-                  {formatTimestamp(entry.lastLookedUpAt)}
-                </span>
-              </button>
-              {onDeleteWordLookup ? (
-                <button
-                  type="button"
-                  className="vocab-delete-btn"
-                  aria-label={`Delete ${entry.word}`}
-                  title="删除记录"
-                  onClick={() => void onDeleteWordLookup(entry.id)}
-                >
-                  ×
-                </button>
-              ) : null}
-            </div>
-          ))
+              </div>
+            );
+          })
         )}
       </div>
     </div>

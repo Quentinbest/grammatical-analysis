@@ -24,11 +24,43 @@ use crate::os::hotkey::{
     build_selection_error_payload, emit_selection_error, trigger_hotkey_capture, HotkeySpec,
     DEFAULT_HOTKEY, SECONDARY_HOTKEY,
 };
-use crate::os::selection_monitor::{hide_pill_window, start_selection_monitor, SelectionAssistantState};
+use crate::os::lookup_popover::WORD_POPOVER_WINDOW_LABEL;
+use crate::os::selection_monitor::{
+    frontmost_app_identity, hide_pill_window, start_selection_monitor, SelectionAssistantState,
+};
 use crate::os::tray::{setup_tray, show_and_focus_main};
-use crate::storage::{Storage, INIT_MIGRATION_SQL, WORD_LOOKUP_MIGRATION_SQL};
+use crate::storage::{
+    Storage, INIT_MIGRATION_SQL, PHASE2_WORD_LOOKUP_MIGRATION_SQL, WORD_LOOKUP_MIGRATION_SQL,
+};
 
 const MODIFIER_SETTLE_DELAY: Duration = Duration::from_millis(120);
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -45,6 +77,12 @@ pub fn run() {
             sql: WORD_LOOKUP_MIGRATION_SQL,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 3,
+            description: "phase2_word_lookup_cache_contexts_prefs_dicts",
+            sql: PHASE2_WORD_LOOKUP_MIGRATION_SQL,
+            kind: MigrationKind::Up,
+        },
     ];
 
     let assistant = Arc::new(SelectionAssistantState::new());
@@ -54,6 +92,29 @@ pub fn run() {
     let assistant_for_run = Arc::clone(&assistant);
 
     tauri::Builder::default()
+        .register_uri_scheme_protocol("mdict", |ctx, request| {
+            let uri_path = request.uri().path().trim_start_matches('/');
+            let mut parts = uri_path.splitn(2, '/');
+            let dict_id = percent_decode(parts.next().unwrap_or(""));
+            let asset_path = percent_decode(parts.next().unwrap_or(""));
+            let response = tauri::http::Response::builder();
+            if dict_id.is_empty() || asset_path.is_empty() {
+                return response
+                    .status(400)
+                    .body(b"invalid mdict asset path".to_vec())
+                    .unwrap();
+            }
+            let state = ctx.app_handle().state::<AppState>();
+            match state.mdict.read_mdd_asset(&dict_id, &asset_path) {
+                Ok(Some((bytes, mime))) => response
+                    .status(200)
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", "public, max-age=3600")
+                    .body(bytes)
+                    .unwrap(),
+                _ => response.status(404).body(b"not found".to_vec()).unwrap(),
+            }
+        })
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:grammatical_analysis.db", migrations)
@@ -63,6 +124,12 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
                     if event.state() != ShortcutState::Released {
+                        return;
+                    }
+                    let (front_name, front_bundle) = frontmost_app_identity();
+                    if assistant_for_hotkey
+                        .is_app_blacklisted(front_name.as_deref(), front_bundle.as_deref())
+                    {
                         return;
                     }
                     if assistant_for_hotkey.clear_pending() {
@@ -128,7 +195,10 @@ pub fn run() {
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label();
-                if (label == "main" || label == SELECTION_PILL_WINDOW_LABEL)
+                if (label == "main"
+                    || label == SELECTION_PILL_WINDOW_LABEL
+                    || label == WORD_POPOVER_WINDOW_LABEL
+                    || label == "settings")
                     && !assistant_for_window.is_exiting()
                 {
                     api.prevent_close();
@@ -145,6 +215,9 @@ pub fn run() {
             let dict_path = app_data_dir.join("dict").join(DEFAULT_DICT_FILENAME);
             let storage = Storage::open(&db_path)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            if let Ok(blacklist) = storage.get_privacy_blacklist() {
+                assistant_for_setup.set_privacy_blacklist(&blacklist);
+            }
             let resource_dir = app.path().resource_dir().ok();
             app.manage(AppState::with_paths(
                 Arc::new(storage),
@@ -188,6 +261,26 @@ pub fn run() {
             commands::cancel_word_lookup,
             commands::list_word_lookups,
             commands::delete_word_lookup,
+            commands::list_word_lookup_contexts,
+            commands::get_app_preferences,
+            commands::set_app_preference,
+            commands::get_privacy_blacklist,
+            commands::set_privacy_blacklist,
+            commands::list_imported_dictionaries,
+            commands::pick_mdx_files,
+            commands::import_mdx_paths,
+            commands::import_mdx_dictionary,
+            commands::remove_imported_dictionary,
+            commands::set_imported_dictionary_enabled,
+            commands::lookup_mdx_entry,
+            commands::get_kaikki_status,
+            commands::lookup_kaikki_word,
+            commands::download_kaikki_dictionary,
+            commands::dismiss_word_popover,
+            commands::handoff_sentence_to_main,
+            commands::open_settings_window,
+            commands::close_settings_window,
+            commands::focus_main_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
