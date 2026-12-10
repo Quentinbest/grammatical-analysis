@@ -401,6 +401,8 @@ export function App() {
     let unlistenCaptured: (() => void) | null = null;
     let unlistenWordLookup: (() => void) | null = null;
     let unlistenError: (() => void) | null = null;
+    let unlistenSelectHistory: (() => void) | null = null;
+    let unlistenSelectWord: (() => void) | null = null;
     let active = true;
 
     void listen<SelectionCapturedEvent>("selection://captured", (event) => {
@@ -458,13 +460,52 @@ export function App() {
       }
     });
 
+    void listen<HistoryEntry>("settings://select-history", (event) => {
+      const entry = event.payload;
+      if (!entry) {
+        return;
+      }
+      setActiveView("grammar");
+      setSentence(entry.sourceText);
+      loadSnapshot({
+        sourceText: entry.sourceText,
+        rawJson: entry.rawJson,
+        latencyMs: entry.latencyMs,
+        actionId: entry.actionId,
+      });
+    }).then((fn) => {
+      if (active) {
+        unlistenSelectHistory = fn;
+      } else {
+        fn();
+      }
+    });
+
+    void listen<WordLookupEntry>("settings://select-word-lookup", (event) => {
+      const entry = event.payload;
+      if (!entry) {
+        return;
+      }
+      setActiveView("word");
+      setWordQuery(entry.word);
+      void wordLookup.loadHistoryEntry(entry);
+    }).then((fn) => {
+      if (active) {
+        unlistenSelectWord = fn;
+      } else {
+        fn();
+      }
+    });
+
     return () => {
       active = false;
       unlistenCaptured?.();
       unlistenWordLookup?.();
       unlistenError?.();
+      unlistenSelectHistory?.();
+      unlistenSelectWord?.();
     };
-  }, [start, wordLookup.start]);
+  }, [loadSnapshot, start, wordLookup.loadHistoryEntry, wordLookup.start]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

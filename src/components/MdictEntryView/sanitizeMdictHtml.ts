@@ -1,14 +1,14 @@
 import DOMPurify from "dompurify";
 import type { CardTheme } from "../../domain/themes.ts";
 
-const RELATIVE_ASSET_RE =
-  /\b(src|href)\s*=\s*(["'])(?!https?:|data:|blob:|mdict:|entry:|sound:|#|mailto:)([^"']+)\2/gi;
+const EXTERNAL_OR_SPECIAL_URI_RE =
+  /^(?:https?:|data:|blob:|mdict:|entry:|sound:|#|mailto:)/i;
 
 const ALLOWED_MDICT_URI_RE =
   /^(?:(?:https?|mdict|entry|sound|data|blob|mailto):|#|(?![a-z][a-z0-9+.-]*:))/i;
 
 export function buildMdictAssetUrl(dictId: string, assetPath: string): string {
-  const clean = assetPath.replace(/^[/\\]+/, "").replaceAll("\\", "/");
+  const clean = assetPath.replaceAll("\\", "/").replace(/^(?:\.\/|\/)+/, "");
   return `mdict://localhost/${encodeURIComponent(dictId)}/${clean}`;
 }
 
@@ -20,11 +20,26 @@ export function sanitizeMdictHtml(rawHtml: string, dictId: string): string {
     FORBID_TAGS: ["script", "iframe", "object", "embed", "applet", "base", "meta"],
     ALLOWED_URI_REGEXP: ALLOWED_MDICT_URI_RE,
   });
-  return purified.replace(
-    RELATIVE_ASSET_RE,
-    (_match, attr: string, quote: string, path: string) =>
-      `${attr}=${quote}${buildMdictAssetUrl(dictId, path)}${quote}`,
-  );
+  if (typeof document === "undefined") {
+    return purified;
+  }
+  const tpl = document.createElement("template");
+  tpl.innerHTML = purified;
+  const elements = tpl.content.querySelectorAll("[src], [href]");
+  for (const el of elements) {
+    for (const attr of ["src", "href"] as const) {
+      const value = el.getAttribute(attr);
+      if (!value) {
+        continue;
+      }
+      const trimmed = value.trim();
+      if (trimmed.length === 0 || EXTERNAL_OR_SPECIAL_URI_RE.test(trimmed)) {
+        continue;
+      }
+      el.setAttribute(attr, buildMdictAssetUrl(dictId, trimmed));
+    }
+  }
+  return tpl.innerHTML;
 }
 
 export function buildMdictThemeOverrideCss(theme: CardTheme): string {

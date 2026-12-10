@@ -147,4 +147,52 @@ describe("useWordLookup & WordLookupCard", () => {
     expect(container.textContent).toContain("来源：Preview");
     expect(recordedSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("settles streaming to idle when backend skips LLM (__offline_only__) and supports expectLlm", async () => {
+    const transport: WordLookupTransport = {
+      async runWordLookup(_params, onEvent) {
+        onEvent({
+          kind: "offline-ready",
+          outcome: { kind: "not-found" },
+          dictStatus: { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 },
+          lookupCount: 1,
+          llmSkipped: true,
+        });
+      },
+      async cancelWordLookup() {},
+      async getDictionaryStatus() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+      async lookupOfflineWord() {
+        return { kind: "not-found" };
+      },
+      async downloadDictionary() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+    };
+
+    let hookApi: ReturnType<typeof useWordLookup> | null = null;
+    function Harness() {
+      const api = useWordLookup({ transport });
+      hookApi = api;
+      return createElement("div", null, api.state.kind === "active" ? api.state.llm.kind : "idle");
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      await hookApi!.start({
+        word: "sanction",
+        providerId: "prov-fast" as ProviderId,
+      });
+    });
+
+    expect(hookApi!.state.kind).toBe("active");
+    if (hookApi!.state.kind === "active") {
+      expect(hookApi!.state.llm.kind).toBe("idle");
+    }
+  });
 });

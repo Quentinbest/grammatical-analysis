@@ -71,6 +71,7 @@ export type WordLookupStreamEvent =
       readonly dictStatus: DictStatus;
       readonly lookupCount: number | null;
       readonly previousLookup?: PreviousWordLookup | null;
+      readonly llmSkipped?: boolean;
     }
   | { readonly kind: "token-delta"; readonly chunk: string }
   | {

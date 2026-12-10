@@ -51,6 +51,7 @@ export function WordPopover() {
           contextSentence: event.payload.contextSentence,
           sourceApp: event.payload.sourceApp,
           providerId: null,
+          expectLlm: true,
         });
       }).then((fn) => {
         if (active) {
@@ -100,6 +101,7 @@ export function WordPopover() {
         contextSentence: null,
         sourceApp: null,
         providerId: null,
+        expectLlm: true,
       });
     },
   });
@@ -145,6 +147,7 @@ export function WordPopover() {
                 contextSentence: wordLookup.state.contextSentence,
                 sourceApp: wordLookup.state.sourceApp,
                 providerId: null,
+                expectLlm: true,
                 forceRefresh: true,
               });
             }
@@ -158,6 +161,7 @@ export function WordPopover() {
                 contextSentence: manualSentence,
                 sourceApp: wordLookup.state.sourceApp,
                 providerId: null,
+                expectLlm: true,
               });
             }
           }}

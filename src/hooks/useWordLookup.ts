@@ -71,6 +71,7 @@ export interface StartWordLookupArgs {
   readonly contextSentence?: string | null;
   readonly sourceApp?: string | null;
   readonly providerId: ProviderId | null;
+  readonly expectLlm?: boolean;
   readonly forceRefresh?: boolean;
 }
 
@@ -160,6 +161,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
       contextSentence = null,
       sourceApp = null,
       providerId,
+      expectLlm,
       forceRefresh = false,
     }: StartWordLookupArgs) => {
       const trimmed = word.trim();
@@ -177,6 +179,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
       const requestId = `wl-req-${Date.now()}-${counterRef.current}`;
       activeRequestIdRef.current = requestId;
       latestActiveRef.current = { requestId, word: trimmed };
+      let receivedOffline = false;
       let receivedTerminal = false;
 
       setState({
@@ -188,7 +191,9 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         offline: null,
         lookupCount: null,
         previousLookup: null,
-        llm: providerId ? { kind: "streaming", streamedText: "" } : { kind: "idle" },
+        llm: (expectLlm ?? Boolean(providerId))
+          ? { kind: "streaming", streamedText: "" }
+          : { kind: "idle" },
       });
 
       const handleEvent = (event: WordLookupStreamEvent) => {
@@ -197,6 +202,11 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         }
         switch (event.kind) {
           case "offline-ready": {
+            receivedOffline = true;
+            if (event.llmSkipped) {
+              receivedTerminal = true;
+              activeRequestIdRef.current = null;
+            }
             setDictStatus(event.dictStatus);
             setState((prev) =>
               prev.kind === "active" && prev.requestId === requestId
@@ -205,6 +215,10 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
                     offline: event.outcome,
                     lookupCount: event.lookupCount,
                     previousLookup: event.previousLookup ?? null,
+                    llm:
+                      event.llmSkipped && prev.llm.kind === "streaming"
+                        ? { kind: "idle" }
+                        : prev.llm,
                   }
                 : prev,
             );
@@ -292,8 +306,19 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
           },
           handleEvent,
         );
-        if (activeRequestIdRef.current === requestId && !providerId && !receivedTerminal) {
+        if (
+          activeRequestIdRef.current === requestId &&
+          !receivedTerminal &&
+          (receivedOffline || !providerId)
+        ) {
           activeRequestIdRef.current = null;
+          setState((prev) =>
+            prev.kind === "active" &&
+            prev.requestId === requestId &&
+            prev.llm.kind === "streaming"
+              ? { ...prev, llm: { kind: "idle" } }
+              : prev,
+          );
         }
       } catch (err) {
         if (activeRequestIdRef.current !== requestId || receivedTerminal) {

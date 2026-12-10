@@ -80,15 +80,15 @@ export function formatShortDictLabel(title: string, mdxPath?: string): string {
     return /剑桥/.test(raw) ? "剑桥" : "Cambridge";
   }
 
-  const cleaned = raw
-    .replace(/\.mdx$/i, "")
+  const withoutExt = raw.replace(/\.mdx$/i, "").trim();
+  const cleaned = withoutExt
     .replace(/\.com\b/gi, "")
     .replace(/\bdictionary\b/gi, "")
     .replace(/英汉双解词典|英汉词典|词典/g, "")
     .replace(/[()（）]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const label = cleaned || raw;
+  const label = cleaned || withoutExt || raw;
   return label.length > 12 ? `${label.slice(0, 12)}…` : label;
 }
 

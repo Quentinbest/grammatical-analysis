@@ -63,7 +63,8 @@ export function MdictEntryView({
         } catch {
           word = rawTarget;
         }
-        const trimmed = word.trim();
+        const [headwordPart] = word.split("#");
+        const trimmed = (headwordPart ?? "").trim();
         if (trimmed) {
           navRef.current?.(trimmed);
         }
