@@ -559,8 +559,15 @@ impl Storage {
              ON CONFLICT(word_lower) DO UPDATE SET
                 word = excluded.word,
                 lemma = CASE WHEN excluded.lemma != '' THEN excluded.lemma ELSE word_lookups.lemma END,
-                context_note = CASE WHEN excluded.context_note != '' THEN excluded.context_note ELSE word_lookups.context_note END,
-                source_sentence = COALESCE(excluded.source_sentence, word_lookups.source_sentence),
+                context_note = CASE
+                    WHEN excluded.context_note != '' THEN excluded.context_note
+                    ELSE word_lookups.context_note
+                END,
+                source_sentence = CASE
+                    WHEN excluded.context_note != '' THEN excluded.source_sentence
+                    WHEN word_lookups.context_note = '' AND excluded.source_sentence IS NOT NULL THEN excluded.source_sentence
+                    ELSE word_lookups.source_sentence
+                END,
                 source_app = CASE WHEN excluded.source_app != '' THEN excluded.source_app ELSE word_lookups.source_app END,
                 lookup_count = word_lookups.lookup_count + 1,
                 last_looked_up_at = excluded.last_looked_up_at",
@@ -605,6 +612,7 @@ impl Storage {
         word: &str,
         lemma: &str,
         context_note: &str,
+        source_sentence: Option<&str>,
     ) -> Result<(), StorageError> {
         let word_lower = word.trim().to_ascii_lowercase();
         if word_lower.is_empty() {
@@ -612,13 +620,23 @@ impl Storage {
         }
         let trimmed_lemma = lemma.trim();
         let trimmed_note = context_note.trim();
+        let clean_sentence = source_sentence.map(str::trim).filter(|s| !s.is_empty());
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         conn.execute(
             "UPDATE word_lookups
              SET lemma = CASE WHEN ?2 != '' THEN ?2 ELSE lemma END,
-                 context_note = CASE WHEN ?3 != '' THEN ?3 ELSE context_note END
+                 context_note = CASE
+                     WHEN ?3 = '' THEN context_note
+                     WHEN ?4 IS NOT NULL THEN ?3
+                     WHEN source_sentence IS NULL OR context_note = '' THEN ?3
+                     ELSE context_note
+                 END,
+                 source_sentence = CASE
+                     WHEN ?3 != '' AND ?4 IS NOT NULL THEN ?4
+                     ELSE source_sentence
+                 END
              WHERE word_lower = ?1",
-            params![word_lower, trimmed_lemma, trimmed_note],
+            params![word_lower, trimmed_lemma, trimmed_note, clean_sentence],
         )?;
         Ok(())
     }
@@ -629,6 +647,7 @@ impl Storage {
         offset: u32,
     ) -> Result<Vec<WordLookupEntry>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let effective_limit = if limit == 0 { -1i64 } else { i64::from(limit) };
         let mut stmt = conn.prepare(
             "SELECT id, word, word_lower, lemma, context_note, source_sentence, source_app,
                     lookup_count, first_looked_up_at, last_looked_up_at
@@ -636,7 +655,7 @@ impl Storage {
              ORDER BY last_looked_up_at DESC, rowid DESC
              LIMIT ?1 OFFSET ?2",
         )?;
-        let rows = stmt.query_map(params![i64::from(limit), i64::from(offset)], |row| {
+        let rows = stmt.query_map(params![effective_limit, i64::from(offset)], |row| {
             Ok(WordLookupEntry {
                 id: row.get(0)?,
                 word: row.get(1)?,
@@ -1209,11 +1228,36 @@ mod tests {
         assert_eq!(second.source_app, "Google Chrome");
 
         storage
-            .update_word_lookup_context("sanction", "sanction", "批准；认可（正式）")
-            .expect("update context note");
+            .update_word_lookup_context(
+                "sanction",
+                "sanction",
+                "制裁（无上下文通用义）",
+                None,
+            )
+            .expect("context-free update must not overwrite existing contextual pair");
+        let after_no_ctx = storage.list_word_lookups(0, 0).expect("list all lookups");
+        assert_eq!(after_no_ctx.len(), 1);
+        assert_eq!(after_no_ctx[0].context_note, "批准；认可");
+        assert_eq!(
+            after_no_ctx[0].source_sentence.as_deref(),
+            Some("The board refused to sanction the overrun.")
+        );
+
+        storage
+            .update_word_lookup_context(
+                "sanction",
+                "sanction",
+                "制裁",
+                Some("The council voted to impose a sanction."),
+            )
+            .expect("contextual update replaces sentence and note together");
         let listed = storage.list_word_lookups(10, 0).expect("list lookups");
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].context_note, "批准；认可（正式）");
+        assert_eq!(listed[0].context_note, "制裁");
+        assert_eq!(
+            listed[0].source_sentence.as_deref(),
+            Some("The council voted to impose a sanction.")
+        );
         assert_eq!(listed[0].lookup_count, 2);
 
         assert!(storage.delete_word_lookup(&first.id).expect("delete lookup"));

@@ -147,7 +147,7 @@ export function App() {
     const seq = ++wordLookupRefreshSeqRef.current;
     try {
       const entries = await invoke<WordLookupEntry[]>("list_word_lookups", {
-        limit: 200,
+        limit: 0,
         offset: 0,
       });
       if (seq === wordLookupRefreshSeqRef.current) {
@@ -219,7 +219,7 @@ export function App() {
       invoke<CustomAction[]>("list_actions"),
       invoke<HistoryEntry[]>("list_history", { limit: 50, offset: 0 }),
       invoke<string[]>("list_api_key_refs"),
-      invoke<WordLookupEntry[]>("list_word_lookups", { limit: 200, offset: 0 }),
+      invoke<WordLookupEntry[]>("list_word_lookups", { limit: 0, offset: 0 }),
     ])
       .then(([loadedProviders, loadedActions, loadedHistory, loadedRefs, loadedWordLookups]) => {
         if (cancelled) {

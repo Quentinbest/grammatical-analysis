@@ -561,6 +561,7 @@ pub async fn run_word_lookup(
     let storage_for_cb = Arc::clone(&state.storage);
     let cancel_for_cb = cancel.clone();
     let word_for_cb = word.to_string();
+    let sentence_for_cb = request.context_sentence.clone();
     client
         .stream_analysis(prompt_req, |event| match event {
             AnalysisStreamEvent::RetrievalReady { .. } => {}
@@ -577,6 +578,7 @@ pub async fn run_word_lookup(
                             &word_for_cb,
                             &lemma,
                             &note,
+                            sentence_for_cb.as_deref(),
                         );
                     }
                 }
