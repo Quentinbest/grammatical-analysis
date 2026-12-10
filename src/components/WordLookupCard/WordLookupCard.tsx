@@ -1,7 +1,18 @@
-import { type FormEvent, Fragment, useState } from "react";
+import { type FormEvent, Fragment, type ReactNode, useState } from "react";
+import {
+  formatRelativeLookupAge,
+  parseEcdictExchange,
+  parseEcdictPosGroups,
+} from "../../domain/ecdictFormat.ts";
 import type { DictStatus } from "../../domain/wordLookup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
 import "./WordLookupCard.css";
+
+export interface WordDictTabItem {
+  readonly id: string;
+  readonly label: string;
+  readonly badge?: string;
+}
 
 export interface WordLookupCardProps {
   readonly state: Extract<WordLookupState, { readonly kind: "active" }>;
@@ -11,6 +22,10 @@ export interface WordLookupCardProps {
   readonly onDownloadDict: () => void;
   readonly onAnalyzeContextSentence: (sentence: string) => void;
   readonly onSubmitManualContext: (sentence: string) => void;
+  readonly extraDictTabs?: readonly WordDictTabItem[];
+  readonly activeDictTabId?: string;
+  readonly onSelectDictTab?: (tabId: string) => void;
+  readonly renderExtraDictTab?: (tabId: string) => ReactNode;
 }
 
 function formatBytesMb(bytes: number): string {
@@ -45,9 +60,20 @@ export function WordLookupCard({
   onDownloadDict,
   onAnalyzeContextSentence,
   onSubmitManualContext,
+  extraDictTabs = [],
+  activeDictTabId,
+  onSelectDictTab,
+  renderExtraDictTab,
 }: WordLookupCardProps) {
   const [showManualCtx, setShowManualCtx] = useState(false);
   const [manualCtxDraft, setManualCtxDraft] = useState("");
+  const [localTabId, setLocalTabId] = useState("ecdict");
+
+  const resolvedTabId = activeDictTabId ?? localTabId;
+  const handleTabSelect = (tabId: string) => {
+    setLocalTabId(tabId);
+    onSelectDictTab?.(tabId);
+  };
 
   const offlineEntry = state.offline?.kind === "hit" ? state.offline.entry : null;
   const displayLemma =
@@ -66,6 +92,24 @@ export function WordLookupCard({
         .slice(0, 4)
     : [];
 
+  const posGroups = offlineEntry
+    ? parseEcdictPosGroups(offlineEntry.translation, offlineEntry.definition ?? "")
+    : [];
+  const inflections = offlineEntry ? parseEcdictExchange(offlineEntry.exchange ?? "") : [];
+
+  const prevLookupText = (() => {
+    const prev = state.previousLookup;
+    if (!prev) {
+      return null;
+    }
+    const age = formatRelativeLookupAge(prev.lastSeenAt);
+    const appPart = prev.sourceApp.trim() ? `于 ${prev.sourceApp.trim()}` : "";
+    if (!appPart && !age) {
+      return null;
+    }
+    return `上次查${appPart}${appPart && age ? " · " : ""}${age}`;
+  })();
+
   const handleManualSubmit = (event: FormEvent) => {
     event.preventDefault();
     const cleaned = manualCtxDraft.trim();
@@ -77,52 +121,62 @@ export function WordLookupCard({
     onSubmitManualContext(cleaned);
   };
 
+  const allTabs: WordDictTabItem[] = [
+    { id: "ecdict", label: "ECDICT 简明" },
+    ...extraDictTabs,
+  ];
+  const effectiveTabId = allTabs.some((t) => t.id === resolvedTabId) ? resolvedTabId : "ecdict";
+
   return (
     <article className="card word-lookup-card" aria-label="Word lookup result">
       <header className="word-card-header">
-        <div className="word-card-title-row">
-          <h2 className="word-headword">{state.word}</h2>
-          {showLemmaArrow ? <span className="word-lemma-chip">→ {displayLemma}</span> : null}
-          {offlineEntry?.phonetic ? (
-            <span className="word-phonetic">/{offlineEntry.phonetic}/</span>
-          ) : null}
-          <button
-            type="button"
-            className="word-speak-btn"
-            aria-label={`Pronounce ${state.word}`}
-            title="朗读发音"
-            onClick={() => onSpeak(state.word)}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+        <div className="word-card-header-top">
+          <div className="word-card-title-row">
+            <h2 className="word-headword">{state.word}</h2>
+            {showLemmaArrow ? <span className="word-lemma-chip">→ {displayLemma}</span> : null}
+            {offlineEntry?.phonetic ? (
+              <span className="word-phonetic">/{offlineEntry.phonetic}/</span>
+            ) : null}
+            <button
+              type="button"
+              className="word-speak-btn"
+              aria-label={`Pronounce ${state.word}`}
+              title="朗读发音"
+              onClick={() => onSpeak(state.word)}
             >
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-            </svg>
-          </button>
-        </div>
-
-        <div className="word-meta-chips">
-          {tags.map((tag) => (
-            <span key={tag} className="word-tag-chip">
-              {tag.toUpperCase()}
-            </span>
-          ))}
-          {offlineEntry && offlineEntry.collins > 0 ? (
-            <span className="word-tag-chip">Collins {"★".repeat(offlineEntry.collins)}</span>
-          ) : null}
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              </svg>
+            </button>
+          </div>
           {state.lookupCount !== null && state.lookupCount > 0 ? (
             <span className="word-count-chip">已查 {state.lookupCount} 次</span>
           ) : null}
         </div>
+
+        {tags.length > 0 || (offlineEntry && offlineEntry.collins > 0) ? (
+          <div className="word-meta-chips">
+            {tags.map((tag) => (
+              <span key={tag} className="word-tag-chip">
+                {tag.toUpperCase()}
+              </span>
+            ))}
+            {offlineEntry && offlineEntry.collins > 0 ? (
+              <span className="word-tag-chip">Collins {"★".repeat(offlineEntry.collins)}</span>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
       <section className="word-context-strip">
@@ -134,9 +188,9 @@ export function WordLookupCard({
                 {renderHighlightedSentence(ctxSentence, state.word)}
               </p>
               <div className="word-context-actions">
-                {state.sourceApp ? (
-                  <span className="word-source-app">来源：{state.sourceApp}</span>
-                ) : null}
+                <span className="word-source-app">
+                  {prevLookupText ?? (state.sourceApp ? `来源：${state.sourceApp}` : "")}
+                </span>
                 <button
                   type="button"
                   className="word-inline-btn"
@@ -149,7 +203,7 @@ export function WordLookupCard({
           );
         })() : (
           <div className="word-context-missing">
-            <span>未捕获原句，当前展示通用释义</span>
+            <span>{prevLookupText ?? "未捕获原句，当前展示通用释义"}</span>
             <button
               type="button"
               className="word-inline-btn"
@@ -177,20 +231,30 @@ export function WordLookupCard({
 
       <section className="word-llm-panel" aria-live="polite">
         <div className="word-section-label">
-          <span>语境精讲</span>
-          {state.llm.kind === "ready" && state.llm.latencyMs > 0 ? (
-            <span className="word-latency">{state.llm.latencyMs} ms</span>
+          <span>
+            语境精讲
+            {state.llm.kind === "ready" && state.llm.modelLabel
+              ? ` · ${state.llm.modelLabel}`
+              : ""}
+          </span>
+          {state.llm.kind === "streaming" ? (
+            <span className="word-latency">快模型生成中…</span>
+          ) : state.llm.kind === "ready" ? (
+            <span className="word-latency">
+              {state.llm.cached
+                ? "本地缓存"
+                : state.llm.latencyMs > 0
+                  ? `${state.llm.latencyMs} ms`
+                  : ""}
+            </span>
           ) : null}
         </div>
 
         {state.llm.kind === "streaming" ? (
-          <div className="word-llm-streaming">
-            <span>
-              {state.llm.streamedText.length === 0 ? "正在生成语境释义..." : "语境精讲流式输出中..."}
-            </span>
-            {state.llm.streamedText.length > 0 ? (
-              <pre className="word-stream-preview">{state.llm.streamedText}</pre>
-            ) : null}
+          <div className="word-llm-skeleton" aria-busy="true" aria-label="正在生成语境释义">
+            <div className="word-skel-bar word-skel-title" />
+            <div className="word-skel-bar word-skel-body" />
+            <div className="word-skel-bar word-skel-body-short" />
           </div>
         ) : null}
 
@@ -235,21 +299,56 @@ export function WordLookupCard({
       </section>
 
       <section className="word-offline-panel">
-        <div className="word-section-label">
-          <span>离线词典 (ECDICT 80k)</span>
+        <div className="word-dict-tabs" role="tablist" aria-label="Dictionary sources">
+          {allTabs.map((tab) => {
+            const active = tab.id === effectiveTabId;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`word-dict-tab${active ? " is-active" : ""}`}
+                onClick={() => handleTabSelect(tab.id)}
+              >
+                <span>{tab.label}</span>
+                {tab.badge ? <span className="word-dict-tab-badge">{tab.badge}</span> : null}
+              </button>
+            );
+          })}
         </div>
 
-        {offlineEntry ? (
-          <div className="word-offline-translations">
-            {offlineEntry.translation
-              .split(/\\n|\n/)
-              .map((line) => line.trim())
-              .filter((line) => line.length > 0)
-              .map((line, idx) => (
-                <div key={idx} className="word-offline-line">
-                  {line}
+        {effectiveTabId !== "ecdict" && renderExtraDictTab ? (
+          <div className="word-extra-dict-body">{renderExtraDictTab(effectiveTabId)}</div>
+        ) : offlineEntry ? (
+          <div className="word-ecdict-body">
+            <div className="word-pos-table">
+              {posGroups.map((group, idx) => (
+                <div key={`${group.pos}-${idx}`} className="word-pos-row">
+                  <span className="word-pos-col">{group.pos || "·"}</span>{" "}
+                  <div className="word-pos-content">
+                    <div className="word-pos-senses">{group.zhSenses.join("；")}</div>
+                    {group.enDefs.length > 0 ? (
+                      <ul className="word-en-def-list">
+                        {group.enDefs.map((def, defIdx) => (
+                          <li key={defIdx}>{def}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
                 </div>
               ))}
+            </div>
+            {inflections.length > 0 ? (
+              <div className="word-exchange-strip" aria-label="Word forms">
+                {inflections.map((inf) => (
+                  <span key={inf.code} className="word-exchange-item">
+                    {inf.label}
+                    <strong>{inf.value}</strong>
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : dictStatus.kind === "downloading" ? (
           <div className="word-dict-download">

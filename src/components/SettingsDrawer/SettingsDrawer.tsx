@@ -21,6 +21,7 @@ import {
 import type { WordLookupEntry } from "../../domain/wordLookup.ts";
 import { VendorIcon } from "../VendorIcon/index.ts";
 import { VocabTab } from "./VocabTab.tsx";
+import { WordSettingsTab } from "./WordSettingsTab.tsx";
 import "./SettingsDrawer.css";
 
 export interface HistoryEntry {
@@ -35,12 +36,14 @@ export interface HistoryEntry {
 
 export interface SettingsDrawerProps {
   readonly isOpen: boolean;
+  readonly standalone?: boolean;
   readonly theme: CardTheme;
   readonly providers: readonly ProviderConfig[];
   readonly configuredKeyRefs: readonly string[];
   readonly actions: readonly CustomAction[];
   readonly history: readonly HistoryEntry[];
   readonly wordLookups?: readonly WordLookupEntry[];
+  readonly isDragOver?: boolean;
   readonly onClose: () => void;
   readonly onSaveProvider: (config: ProviderConfig, apiKey?: string) => Promise<void>;
   readonly onSaveAction: (action: CustomAction) => Promise<void>;
@@ -51,7 +54,7 @@ export interface SettingsDrawerProps {
   readonly onDeleteWordLookup?: (id: string) => Promise<void>;
 }
 
-type DrawerTab = "providers" | "actions" | "history" | "vocab";
+type DrawerTab = "providers" | "actions" | "history" | "vocab" | "word-settings";
 type ProviderKind = ProviderConfig["kind"];
 type RenderMode = CustomAction["renderMode"];
 
@@ -210,12 +213,14 @@ function formatTimestamp(ms: number): string {
 
 export function SettingsDrawer({
   isOpen,
+  standalone = false,
   theme,
   providers,
   configuredKeyRefs,
   actions,
   history,
   wordLookups = [],
+  isDragOver = false,
   onClose,
   onSaveProvider,
   onSaveAction,
@@ -449,26 +454,16 @@ export function SettingsDrawer({
     }
   };
 
-  return (
-    <div
-      className="drawer-backdrop"
-      data-card-theme={theme}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Settings"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
-    >
-      <aside className="drawer-panel">
-        <header className="drawer-header">
-          <h2>Settings &amp; History</h2>
+  const panel = (
+    <aside className={`drawer-panel${standalone ? " is-standalone" : ""}`}>
+      <header className="drawer-header" data-tauri-drag-region={standalone ? "" : undefined}>
+        <h2>Settings &amp; History</h2>
+        {standalone ? null : (
           <button type="button" className="app-btn" onClick={onClose}>
             Close
           </button>
-        </header>
+        )}
+      </header>
 
         <nav className="drawer-tabs" aria-label="Settings sections">
           <button
@@ -504,6 +499,13 @@ export function SettingsDrawer({
             }}
           >
             查词记录 ({wordLookups.length})
+          </button>
+          <button
+            type="button"
+            className={`app-btn${tab === "word-settings" ? " primary" : ""}`}
+            onClick={() => setTab("word-settings")}
+          >
+            词典与隐私
           </button>
         </nav>
 
@@ -901,8 +903,36 @@ export function SettingsDrawer({
               onClose={onClose}
             />
           ) : null}
+
+          {tab === "word-settings" ? (
+            <WordSettingsTab providers={providers} isDragOver={isDragOver} />
+          ) : null}
         </div>
       </aside>
+  );
+
+  if (standalone) {
+    return (
+      <div className="settings-standalone-root" data-card-theme={theme} aria-label="Settings">
+        {panel}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="drawer-backdrop"
+      data-card-theme={theme}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      {panel}
     </div>
   );
 }

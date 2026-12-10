@@ -1,1 +1,5 @@
-export { WordLookupCard, type WordLookupCardProps } from "./WordLookupCard.tsx";
+export {
+  WordLookupCard,
+  type WordDictTabItem,
+  type WordLookupCardProps,
+} from "./WordLookupCard.tsx";

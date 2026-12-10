@@ -5,12 +5,45 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::domain::types::{CustomAction, ProviderConfig, RenderMode};
 
 pub const INIT_MIGRATION_SQL: &str = include_str!("../../migrations/001_init.sql");
 pub const WORD_LOOKUP_MIGRATION_SQL: &str = include_str!("../../migrations/002_word_lookup.sql");
+pub const PHASE2_WORD_LOOKUP_MIGRATION_SQL: &str =
+    include_str!("../../migrations/003_phase2_word_lookup.sql");
 pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/default-providers.json");
+
+pub const PREF_WORD_LOOKUP_PROVIDER_ID: &str = "word_lookup_provider_id";
+pub const PREF_PRIVACY_BLACKLIST_APPS: &str = "privacy_blacklist_apps";
+pub const OFFLINE_ONLY_PROVIDER_SENTINEL: &str = "__offline_only__";
+pub const DEFAULT_MAX_WORD_CONTEXTS: usize = 5;
+pub const MAX_WORD_CACHE_ROWS: usize = 5_000;
+
+pub const DEFAULT_PRIVACY_BLACKLIST_APPS: &[&str] = &[
+    "1Password",
+    "com.1password.1password",
+    "Bitwarden",
+    "com.bitwarden.desktop",
+    "Keychain Access",
+    "com.apple.keychainaccess",
+    "System Settings",
+    "System Preferences",
+    "com.apple.systempreferences",
+    "WeChat",
+    "微信",
+    "com.tencent.xinWeChat",
+    "Alipay",
+    "支付宝",
+    "KeePassXC",
+    "LastPass",
+    "Dashlane",
+    "China Merchants Bank",
+    "招商银行",
+    "ICBC",
+    "中国工商银行",
+];
 
 static CARD_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -75,6 +108,70 @@ pub struct WordLookupEntry {
     pub last_looked_up_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordLookupContextEntry {
+    pub id: String,
+    pub word_lower: String,
+    pub context_hash: String,
+    pub source_sentence: String,
+    pub context_note: String,
+    pub source_app: String,
+    pub seen_count: u64,
+    pub first_seen_at: i64,
+    pub last_seen_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousWordLookup {
+    pub source_app: String,
+    pub last_seen_at: i64,
+    pub source_sentence: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordLookupCacheEntry {
+    pub word_lower: String,
+    pub context_hash: String,
+    pub provider_id: String,
+    pub model: String,
+    pub raw_json: String,
+    pub created_at: i64,
+    pub last_hit_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedDictRecord {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub mdx_path: String,
+    pub mdd_path: Option<String>,
+    pub idx_path: String,
+    pub entry_count: u64,
+    pub enabled: bool,
+    pub sort_order: i64,
+    pub created_at: i64,
+}
+
+pub fn compute_context_hash(sentence: Option<&str>) -> String {
+    let normalized = sentence
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let digest = Sha256::digest(normalized.as_bytes());
+    let mut hex = String::with_capacity(32);
+    for byte in &digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -113,6 +210,74 @@ impl Storage {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         conn.execute_batch(INIT_MIGRATION_SQL)?;
         conn.execute_batch(WORD_LOOKUP_MIGRATION_SQL)?;
+        conn.execute_batch(PHASE2_WORD_LOOKUP_MIGRATION_SQL)?;
+        Self::backfill_v030_contexts_once(&conn)?;
+        Ok(())
+    }
+
+    fn backfill_v030_contexts_once(conn: &Connection) -> Result<(), StorageError> {
+        const BACKFILL_KEY: &str = "migration_003_v030_backfill_done";
+        let already_done: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_preferences WHERE key = ?1",
+                params![BACKFILL_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if already_done.as_deref() == Some("1") {
+            return Ok(());
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT id, word_lower, trim(source_sentence), context_note, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+             FROM word_lookups
+             WHERE source_sentence IS NOT NULL AND trim(source_sentence) != ''",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        for (id, word_lower, sentence, note, source_app, count, first_seen, last_seen) in rows {
+            let hash = compute_context_hash(Some(&sentence));
+            conn.execute(
+                "INSERT OR IGNORE INTO word_lookup_contexts (
+                    id, word_lower, context_hash, source_sentence, context_note, source_app,
+                    seen_count, first_seen_at, last_seen_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    format!("wlc-mig-{id}"),
+                    word_lower,
+                    hash,
+                    sentence,
+                    note,
+                    source_app,
+                    count,
+                    first_seen,
+                    last_seen,
+                ],
+            )?;
+        }
+
+        let now = unix_timestamp_secs();
+        conn.execute(
+            "INSERT INTO app_preferences (key, value, updated_at)
+             VALUES (?1, '1', ?2)
+             ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
+            params![BACKFILL_KEY, now],
+        )?;
         Ok(())
     }
 
@@ -583,6 +748,18 @@ impl Storage {
             ],
         )?;
 
+        if let Some(sentence) = clean_sentence {
+            upsert_context_row(
+                &conn,
+                &word_lower,
+                sentence,
+                trimmed_note,
+                trimmed_app,
+                now,
+                DEFAULT_MAX_WORD_CONTEXTS,
+            )?;
+        }
+
         let saved = conn.query_row(
             "SELECT id, word, word_lower, lemma, context_note, source_sentence, source_app,
                     lookup_count, first_looked_up_at, last_looked_up_at
@@ -638,6 +815,28 @@ impl Storage {
              WHERE word_lower = ?1",
             params![word_lower, trimmed_lemma, trimmed_note, clean_sentence],
         )?;
+        if let Some(sentence) = clean_sentence {
+            if !trimmed_note.is_empty() {
+                let context_hash = compute_context_hash(Some(sentence));
+                let updated = conn.execute(
+                    "UPDATE word_lookup_contexts
+                     SET context_note = ?3
+                     WHERE word_lower = ?1 AND context_hash = ?2",
+                    params![word_lower, context_hash, trimmed_note],
+                )?;
+                if updated == 0 {
+                    upsert_context_row(
+                        &conn,
+                        &word_lower,
+                        sentence,
+                        trimmed_note,
+                        "",
+                        unix_timestamp_millis(),
+                        DEFAULT_MAX_WORD_CONTEXTS,
+                    )?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -681,6 +880,365 @@ impl Storage {
         let affected = conn.execute("DELETE FROM word_lookups WHERE id = ?1", params![id])?;
         Ok(affected > 0)
     }
+
+    pub fn get_previous_word_lookup(
+        &self,
+        word: &str,
+    ) -> Result<Option<PreviousWordLookup>, StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let row = conn
+            .query_row(
+                "SELECT source_app, last_looked_up_at, source_sentence
+                 FROM word_lookups
+                 WHERE word_lower = ?1",
+                params![word_lower],
+                |row| {
+                    Ok(PreviousWordLookup {
+                        source_app: row.get(0)?,
+                        last_seen_at: row.get(1)?,
+                        source_sentence: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn list_word_lookup_contexts(
+        &self,
+        word: &str,
+    ) -> Result<Vec<WordLookupContextEntry>, StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, word_lower, context_hash, source_sentence, context_note, source_app,
+                    seen_count, first_seen_at, last_seen_at
+             FROM word_lookup_contexts
+             WHERE word_lower = ?1
+             ORDER BY last_seen_at DESC, rowid DESC",
+        )?;
+        let rows = stmt.query_map(params![word_lower], |row| {
+            Ok(WordLookupContextEntry {
+                id: row.get(0)?,
+                word_lower: row.get(1)?,
+                context_hash: row.get(2)?,
+                source_sentence: row.get(3)?,
+                context_note: row.get(4)?,
+                source_app: row.get(5)?,
+                seen_count: row.get::<_, i64>(6)?.max(1) as u64,
+                first_seen_at: row.get(7)?,
+                last_seen_at: row.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_preference(&self, key: &str) -> Result<Option<String>, StorageError> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let value = conn
+            .query_row(
+                "SELECT value FROM app_preferences WHERE key = ?1",
+                params![trimmed],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(value)
+    }
+
+    pub fn set_preference(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return Err(StorageError::Validation("preference key cannot be empty".into()));
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO app_preferences (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET
+               value = excluded.value,
+               updated_at = excluded.updated_at",
+            params![trimmed, value, unix_timestamp_secs()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_preferences(&self) -> Result<std::collections::HashMap<String, String>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare("SELECT key, value FROM app_preferences")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut map = std::collections::HashMap::new();
+        for row in rows {
+            let (k, v) = row?;
+            map.insert(k, v);
+        }
+        Ok(map)
+    }
+
+    pub fn get_privacy_blacklist(&self) -> Result<Vec<String>, StorageError> {
+        if let Some(raw) = self.get_preference(PREF_PRIVACY_BLACKLIST_APPS)? {
+            if let Ok(parsed) = serde_json::from_str::<Vec<String>>(&raw) {
+                return Ok(parsed);
+            }
+        }
+        Ok(DEFAULT_PRIVACY_BLACKLIST_APPS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect())
+    }
+
+    pub fn set_privacy_blacklist(&self, apps: &[String]) -> Result<Vec<String>, StorageError> {
+        let cleaned: Vec<String> = apps
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let encoded = serde_json::to_string(&cleaned)
+            .map_err(|e| StorageError::Validation(e.to_string()))?;
+        self.set_preference(PREF_PRIVACY_BLACKLIST_APPS, &encoded)?;
+        Ok(cleaned)
+    }
+
+    pub fn get_word_lookup_provider_id(&self) -> Result<Option<String>, StorageError> {
+        Ok(self
+            .get_preference(PREF_WORD_LOOKUP_PROVIDER_ID)?
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty()))
+    }
+
+    pub fn get_word_lookup_cache(
+        &self,
+        word: &str,
+        context_sentence: Option<&str>,
+    ) -> Result<Option<WordLookupCacheEntry>, StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() {
+            return Ok(None);
+        }
+        let context_hash = compute_context_hash(context_sentence);
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let entry = conn
+            .query_row(
+                "SELECT word_lower, context_hash, provider_id, model, raw_json, created_at, last_hit_at
+                 FROM word_lookup_cache
+                 WHERE word_lower = ?1 AND context_hash = ?2",
+                params![word_lower, context_hash],
+                |row| {
+                    Ok(WordLookupCacheEntry {
+                        word_lower: row.get(0)?,
+                        context_hash: row.get(1)?,
+                        provider_id: row.get(2)?,
+                        model: row.get(3)?,
+                        raw_json: row.get(4)?,
+                        created_at: row.get(5)?,
+                        last_hit_at: row.get(6)?,
+                    })
+                },
+            )
+            .optional()?;
+        if entry.is_some() {
+            let now = unix_timestamp_millis();
+            let _ = conn.execute(
+                "UPDATE word_lookup_cache SET last_hit_at = ?3
+                 WHERE word_lower = ?1 AND context_hash = ?2",
+                params![word_lower, context_hash, now],
+            );
+        }
+        Ok(entry)
+    }
+
+    pub fn put_word_lookup_cache(
+        &self,
+        word: &str,
+        context_sentence: Option<&str>,
+        provider_id: &str,
+        model: &str,
+        raw_json: &str,
+    ) -> Result<(), StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() || raw_json.trim().is_empty() {
+            return Ok(());
+        }
+        let context_hash = compute_context_hash(context_sentence);
+        let now = unix_timestamp_millis();
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO word_lookup_cache (word_lower, context_hash, provider_id, model, raw_json, created_at, last_hit_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT(word_lower, context_hash) DO UPDATE SET
+               provider_id = excluded.provider_id,
+               model = excluded.model,
+               raw_json = excluded.raw_json,
+               last_hit_at = excluded.last_hit_at",
+            params![word_lower, context_hash, provider_id, model, raw_json, now],
+        )?;
+        conn.execute(
+            "DELETE FROM word_lookup_cache
+             WHERE (word_lower, context_hash) IN (
+                 SELECT word_lower, context_hash FROM word_lookup_cache
+                 ORDER BY last_hit_at DESC
+                 LIMIT -1 OFFSET ?1
+             )",
+            params![MAX_WORD_CACHE_ROWS as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_imported_dictionary(&self, rec: &ImportedDictRecord) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO imported_dictionaries (
+                id, kind, title, mdx_path, mdd_path, idx_path, entry_count, enabled, sort_order, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                mdx_path = excluded.mdx_path,
+                mdd_path = excluded.mdd_path,
+                idx_path = excluded.idx_path,
+                entry_count = excluded.entry_count,
+                enabled = excluded.enabled,
+                sort_order = excluded.sort_order",
+            params![
+                rec.id,
+                rec.kind,
+                rec.title,
+                rec.mdx_path,
+                rec.mdd_path,
+                rec.idx_path,
+                rec.entry_count as i64,
+                if rec.enabled { 1i64 } else { 0i64 },
+                rec.sort_order,
+                rec.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_imported_dictionaries(&self) -> Result<Vec<ImportedDictRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, kind, title, mdx_path, mdd_path, idx_path, entry_count, enabled, sort_order, created_at
+             FROM imported_dictionaries
+             ORDER BY sort_order ASC, created_at ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ImportedDictRecord {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                title: row.get(2)?,
+                mdx_path: row.get(3)?,
+                mdd_path: row.get(4)?,
+                idx_path: row.get(5)?,
+                entry_count: row.get::<_, i64>(6)?.max(0) as u64,
+                enabled: row.get::<_, i64>(7)? != 0,
+                sort_order: row.get(8)?,
+                created_at: row.get(9)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_imported_dictionary(&self, id: &str) -> Result<Option<ImportedDictRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let existing = conn
+            .query_row(
+                "SELECT id, kind, title, mdx_path, mdd_path, idx_path, entry_count, enabled, sort_order, created_at
+                 FROM imported_dictionaries WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(ImportedDictRecord {
+                        id: row.get(0)?,
+                        kind: row.get(1)?,
+                        title: row.get(2)?,
+                        mdx_path: row.get(3)?,
+                        mdd_path: row.get(4)?,
+                        idx_path: row.get(5)?,
+                        entry_count: row.get::<_, i64>(6)?.max(0) as u64,
+                        enabled: row.get::<_, i64>(7)? != 0,
+                        sort_order: row.get(8)?,
+                        created_at: row.get(9)?,
+                    })
+                },
+            )
+            .optional()?;
+        if existing.is_some() {
+            conn.execute("DELETE FROM imported_dictionaries WHERE id = ?1", params![id])?;
+        }
+        Ok(existing)
+    }
+
+    pub fn set_imported_dictionary_enabled(&self, id: &str, enabled: bool) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute(
+            "UPDATE imported_dictionaries SET enabled = ?2 WHERE id = ?1",
+            params![id, if enabled { 1i64 } else { 0i64 }],
+        )?;
+        Ok(affected > 0)
+    }
+}
+
+fn upsert_context_row(
+    conn: &Connection,
+    word_lower: &str,
+    sentence: &str,
+    context_note: &str,
+    source_app: &str,
+    now: i64,
+    max_contexts: usize,
+) -> Result<(), StorageError> {
+    let context_hash = compute_context_hash(Some(sentence));
+    let seq = CARD_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let id = format!("wlc-{now}-{seq:06}");
+    conn.execute(
+        "INSERT INTO word_lookup_contexts (
+            id, word_lower, context_hash, source_sentence, context_note, source_app,
+            seen_count, first_seen_at, last_seen_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7)
+         ON CONFLICT(word_lower, context_hash) DO UPDATE SET
+            context_note = CASE
+                WHEN excluded.context_note != '' THEN excluded.context_note
+                ELSE word_lookup_contexts.context_note
+            END,
+            source_app = CASE
+                WHEN excluded.source_app != '' THEN excluded.source_app
+                ELSE word_lookup_contexts.source_app
+            END,
+            seen_count = word_lookup_contexts.seen_count + 1,
+            last_seen_at = excluded.last_seen_at",
+        params![id, word_lower, context_hash, sentence, context_note, source_app, now],
+    )?;
+    conn.execute(
+        "DELETE FROM word_lookup_contexts
+         WHERE word_lower = ?1
+           AND id NOT IN (
+               SELECT id FROM word_lookup_contexts
+               WHERE word_lower = ?1
+               ORDER BY last_seen_at DESC, rowid DESC
+               LIMIT ?2
+           )",
+        params![word_lower, max_contexts as i64],
+    )?;
+    Ok(())
 }
 
 pub fn default_providers() -> Vec<ProviderConfig> {
@@ -1262,5 +1820,163 @@ mod tests {
 
         assert!(storage.delete_word_lookup(&first.id).expect("delete lookup"));
         assert!(storage.list_word_lookups(10, 0).expect("list after delete").is_empty());
+    }
+
+    #[test]
+    fn phase2_migration_backfills_v030_and_enforces_rolling_contexts_and_cache() {
+        let storage = Storage::open_in_memory().expect("in-memory db");
+        storage.migrate().expect("re-running migration is idempotent");
+
+        assert!(storage.get_previous_word_lookup("sanction").expect("prev").is_none());
+
+        let _ = storage
+            .record_word_lookup(&WordLookupInput {
+                word: "sanction".into(),
+                lemma: "sanction".into(),
+                context_note: "批准".into(),
+                source_sentence: Some("The board refused to sanction the overrun.".into()),
+                source_app: "Safari".into(),
+            })
+            .expect("first lookup");
+
+        let prev = storage
+            .get_previous_word_lookup("sanction")
+            .expect("prev lookup")
+            .expect("should have previous");
+        assert_eq!(prev.source_app, "Safari");
+        assert_eq!(
+            prev.source_sentence.as_deref(),
+            Some("The board refused to sanction the overrun.")
+        );
+
+        let _ = storage
+            .record_word_lookup(&WordLookupInput {
+                word: "sanction".into(),
+                lemma: "sanction".into(),
+                context_note: "批准（复查）".into(),
+                source_sentence: Some("  The   board refused to\nsanction the overrun. ".into()),
+                source_app: "Preview".into(),
+            })
+            .expect("whitespace-identical sentence deduplicates");
+        assert_eq!(
+            storage
+                .list_word_lookup_contexts("sanction")
+                .expect("contexts")
+                .len(),
+            1
+        );
+
+        for i in 0..6 {
+            let _ = storage
+                .record_word_lookup(&WordLookupInput {
+                    word: "sanction".into(),
+                    lemma: "sanction".into(),
+                    context_note: format!("释义 {i}"),
+                    source_sentence: Some(format!("Distinct sentence number {i}.")),
+                    source_app: "Code".into(),
+                })
+                .expect("distinct lookup");
+        }
+        let contexts = storage
+            .list_word_lookup_contexts("sanction")
+            .expect("capped contexts");
+        assert_eq!(contexts.len(), DEFAULT_MAX_WORD_CONTEXTS);
+        assert_eq!(contexts[0].source_sentence, "Distinct sentence number 5.");
+
+        storage
+            .put_word_lookup_cache(
+                "sanction",
+                Some("The board refused to sanction the overrun."),
+                "prov-fast",
+                "gpt-4.1-nano",
+                r#"{"context_meaning":"批准"}"#,
+            )
+            .expect("put cache");
+        let cached = storage
+            .get_word_lookup_cache(
+                "SANCTION",
+                Some("  The  board refused to sanction the overrun. "),
+            )
+            .expect("get cache")
+            .expect("cache hit");
+        assert_eq!(cached.model, "gpt-4.1-nano");
+        assert_eq!(cached.raw_json, r#"{"context_meaning":"批准"}"#);
+
+        let default_bl = storage.get_privacy_blacklist().expect("default blacklist");
+        assert!(default_bl.iter().any(|a| a == "1Password"));
+        assert!(default_bl.iter().any(|a| a == "Keychain Access"));
+        let saved_bl = storage
+            .set_privacy_blacklist(&["1Password".into(), "  ".into(), "WeChat".into()])
+            .expect("set blacklist");
+        assert_eq!(saved_bl, vec!["1Password", "WeChat"]);
+        assert_eq!(
+            storage.get_privacy_blacklist().expect("read blacklist"),
+            vec!["1Password", "WeChat"]
+        );
+    }
+
+    #[test]
+    fn v030_backfill_deduplicates_and_reopen_preserves_rolling_5_cap() {
+        let dir = std::env::temp_dir().join(format!("ga-mig-reopen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("test.sqlite");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(INIT_MIGRATION_SQL).unwrap();
+            conn.execute_batch(WORD_LOOKUP_MIGRATION_SQL).unwrap();
+            conn.execute(
+                "INSERT INTO word_lookups (
+                    id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+                 ) VALUES (
+                    'wl-legacy-1', 'sanction', 'sanction', 'sanction', '批准',
+                    'The board refused to sanction the overrun.', 'Safari', 1, 1000, 1000
+                 )",
+                [],
+            )
+            .unwrap();
+        }
+
+        {
+            let storage = Storage::open(&db_path).unwrap();
+            storage
+                .record_word_lookup(&WordLookupInput {
+                    word: "sanction".into(),
+                    lemma: "sanction".into(),
+                    context_note: "批准".into(),
+                    source_sentence: Some("The board refused to sanction the overrun.".into()),
+                    source_app: "Safari".into(),
+                })
+                .unwrap();
+            let contexts = storage.list_word_lookup_contexts("sanction").unwrap();
+            assert_eq!(contexts.len(), 1, "v0.3.0 sentence must deduplicate");
+
+            for i in 0..6 {
+                storage
+                    .record_word_lookup(&WordLookupInput {
+                        word: "sanction".into(),
+                        lemma: "sanction".into(),
+                        context_note: format!("释义 {i}"),
+                        source_sentence: Some(format!("Distinct sentence {i}.")),
+                        source_app: "Safari".into(),
+                    })
+                    .unwrap();
+            }
+            assert_eq!(
+                storage.list_word_lookup_contexts("sanction").unwrap().len(),
+                DEFAULT_MAX_WORD_CONTEXTS
+            );
+        }
+
+        let reopened = Storage::open(&db_path).unwrap();
+        let after_reopen = reopened.list_word_lookup_contexts("sanction").unwrap();
+        assert_eq!(
+            after_reopen.len(),
+            DEFAULT_MAX_WORD_CONTEXTS,
+            "reopen must not resurrect evicted contexts"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

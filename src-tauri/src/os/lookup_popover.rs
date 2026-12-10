@@ -1,0 +1,118 @@
+use tauri::{AppHandle, Manager, PhysicalPosition, Position, Runtime, WebviewWindow};
+
+use crate::os::floating_window::{
+    compute_floating_position, FloatingWindowError, Point, Rect, Size,
+};
+
+pub const WORD_POPOVER_WINDOW_LABEL: &str = "word-popover";
+
+#[cfg(target_os = "macos")]
+fn configure_macos_popover_window<R: Runtime>(window: &WebviewWindow<R>) {
+    use std::ffi::{c_char, c_void};
+
+    extern "C" {
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+    }
+
+    let Ok(ns_win) = window.ns_window() else {
+        return;
+    };
+    if ns_win.is_null() {
+        return;
+    }
+
+    const NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+    const NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE: usize = 1 << 6;
+    const NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+    const COLLECTION_BEHAVIOR: usize = NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES
+        | NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE
+        | NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY;
+
+    unsafe {
+        let sel_behavior = sel_registerName(c"setCollectionBehavior:".as_ptr());
+        let fn_behavior: unsafe extern "C" fn(*mut c_void, *const c_void, usize) =
+            std::mem::transmute(objc_msgSend as *const ());
+        fn_behavior(ns_win, sel_behavior, COLLECTION_BEHAVIOR);
+
+        let sel_hides = sel_registerName(c"setHidesOnDeactivate:".as_ptr());
+        let fn_hides: unsafe extern "C" fn(*mut c_void, *const c_void, bool) =
+            std::mem::transmute(objc_msgSend as *const ());
+        fn_hides(ns_win, sel_hides, false);
+
+        let sel_order = sel_registerName(c"orderFrontRegardless".as_ptr());
+        let fn_order: unsafe extern "C" fn(*mut c_void, *const c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        fn_order(ns_win, sel_order);
+    }
+}
+
+pub fn show_word_popover_near_cursor<R: Runtime>(
+    window: &WebviewWindow<R>,
+    cursor: Point,
+    margin: i32,
+) -> Result<Point, FloatingWindowError> {
+    let outer = window
+        .outer_size()
+        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+    let window_size = Size {
+        width: outer.width as i32,
+        height: outer.height as i32,
+    };
+    let monitor_rect = resolve_monitor(window, cursor)?;
+    let position = compute_floating_position(cursor, window_size, monitor_rect, margin);
+
+    window
+        .set_position(Position::Physical(PhysicalPosition::new(
+            position.x, position.y,
+        )))
+        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+    window
+        .set_always_on_top(true)
+        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+    window
+        .show()
+        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+    #[cfg(target_os = "macos")]
+    configure_macos_popover_window(window);
+
+    Ok(position)
+}
+
+pub fn hide_word_popover<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(win) = app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {
+        let _ = win.hide();
+    }
+}
+
+fn resolve_monitor<R: Runtime>(
+    window: &WebviewWindow<R>,
+    cursor: Point,
+) -> Result<Rect, FloatingWindowError> {
+    let monitors = window
+        .available_monitors()
+        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+    for m in &monitors {
+        let rect = Rect {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width as i32,
+            height: m.size().height as i32,
+        };
+        if rect.contains(cursor) {
+            return Ok(rect);
+        }
+    }
+    if let Some(m) = window
+        .current_monitor()
+        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?
+    {
+        return Ok(Rect {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width as i32,
+            height: m.size().height as i32,
+        });
+    }
+    Err(FloatingWindowError::MonitorUnavailable)
+}

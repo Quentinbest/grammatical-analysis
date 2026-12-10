@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dict::{DictStatus, OfflineLookupOutcome};
 use crate::llm::{AnalysisPromptRequest, CancellationToken};
+use crate::storage::{PreviousWordLookup, OFFLINE_ONLY_PROVIDER_SENTINEL};
 
 pub const DICT_DOWNLOAD_PROGRESS_EVENT: &str = "dict://download-progress";
 
@@ -23,6 +24,8 @@ pub struct RunWordLookupInput {
     pub context_sentence: Option<String>,
     pub source_app: Option<String>,
     pub provider_id: Option<String>,
+    #[serde(default)]
+    pub force_refresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,13 +36,43 @@ pub enum WordLookupStreamEvent {
         outcome: OfflineLookupOutcome,
         dict_status: DictStatus,
         lookup_count: Option<u64>,
+        #[serde(default)]
+        previous_lookup: Option<PreviousWordLookup>,
+        #[serde(default)]
+        llm_skipped: bool,
     },
     #[serde(rename_all = "camelCase")]
     TokenDelta { chunk: String },
     #[serde(rename_all = "camelCase")]
-    Completed { raw_json: String, latency_ms: u64 },
+    Completed {
+        raw_json: String,
+        latency_ms: u64,
+        #[serde(default)]
+        cached: bool,
+        #[serde(default)]
+        model_label: String,
+    },
     #[serde(rename_all = "camelCase")]
     Failed { code: String, message: String },
+}
+
+pub fn resolve_word_lookup_provider_id(
+    dedicated_word_provider: Option<&str>,
+    fallback_request_provider: Option<&str>,
+) -> Option<String> {
+    if let Some(dedicated) = dedicated_word_provider.map(str::trim).filter(|s| !s.is_empty()) {
+        if dedicated == OFFLINE_ONLY_PROVIDER_SENTINEL {
+            return None;
+        }
+        return Some(dedicated.to_string());
+    }
+    if let Some(fallback) = fallback_request_provider.map(str::trim).filter(|s| !s.is_empty()) {
+        if fallback == OFFLINE_ONLY_PROVIDER_SENTINEL {
+            return None;
+        }
+        return Some(fallback.to_string());
+    }
+    None
 }
 
 pub fn build_word_lookup_prompt(
@@ -128,5 +161,25 @@ mod tests {
         .expect("extract note");
         assert_eq!(parsed.0, "sanction");
         assert_eq!(parsed.1, "批准；认可 — 表示正式许可。");
+    }
+
+    #[test]
+    fn resolves_word_lookup_provider_precedence_and_offline_sentinel() {
+        assert_eq!(
+            resolve_word_lookup_provider_id(Some("prov-fast"), Some("prov-grammar")).as_deref(),
+            Some("prov-fast")
+        );
+        assert_eq!(
+            resolve_word_lookup_provider_id(None, Some("prov-grammar")).as_deref(),
+            Some("prov-grammar")
+        );
+        assert_eq!(
+            resolve_word_lookup_provider_id(Some(OFFLINE_ONLY_PROVIDER_SENTINEL), Some("prov-grammar")),
+            None
+        );
+        assert_eq!(
+            resolve_word_lookup_provider_id(None, Some(OFFLINE_ONLY_PROVIDER_SENTINEL)),
+            None
+        );
     }
 }
