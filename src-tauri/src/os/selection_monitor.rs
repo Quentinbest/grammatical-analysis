@@ -1,5 +1,6 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, Wry};
 use crate::os::floating_window::{
     show_pill_window_near_cursor, Point, Rect, DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
 };
+use crate::storage::DEFAULT_PRIVACY_BLACKLIST_APPS;
 
 pub const SELECTION_CANDIDATE_EVENT: &str = "selection://candidate";
 pub const WORD_LOOKUP_TRIGGER_EVENT: &str = "selection://word-lookup";
@@ -339,6 +341,7 @@ pub struct SelectionAssistantState {
     generation: AtomicU64,
     pending: Mutex<Option<PendingSelection>>,
     tray_toggle_item: Mutex<Option<CheckMenuItem<Wry>>>,
+    privacy_blacklist: RwLock<HashSet<String>>,
 }
 
 impl Default for SelectionAssistantState {
@@ -349,6 +352,10 @@ impl Default for SelectionAssistantState {
 
 impl SelectionAssistantState {
     pub fn new() -> Self {
+        let defaults: HashSet<String> = DEFAULT_PRIVACY_BLACKLIST_APPS
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .collect();
         Self {
             popup_enabled: AtomicBool::new(true),
             exiting: AtomicBool::new(false),
@@ -357,7 +364,32 @@ impl SelectionAssistantState {
             generation: AtomicU64::new(0),
             pending: Mutex::new(None),
             tray_toggle_item: Mutex::new(None),
+            privacy_blacklist: RwLock::new(defaults),
         }
+    }
+
+    pub fn set_privacy_blacklist(&self, apps: &[String]) {
+        let normalized: HashSet<String> = apps
+            .iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if let Ok(mut guard) = self.privacy_blacklist.write() {
+            *guard = normalized;
+        }
+    }
+
+    pub fn is_app_blacklisted(&self, source_app: Option<&str>, bundle_id: Option<&str>) -> bool {
+        let Ok(guard) = self.privacy_blacklist.read() else {
+            return false;
+        };
+        for candidate in [source_app, bundle_id].into_iter().flatten() {
+            let norm = candidate.trim().to_ascii_lowercase();
+            if !norm.is_empty() && guard.contains(&norm) {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn is_popup_enabled(&self) -> bool {
@@ -498,6 +530,8 @@ mod macos {
 
     use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
+    use crate::os::lookup_popover::{hide_word_popover, WORD_POPOVER_WINDOW_LABEL};
+
     use super::{
         extract_context_sentence, is_analyzable_selection, recommend_selection_mode,
         show_pill_window_near_cursor, AxCapturedSelection, AxSelectionRead, GestureOutcome,
@@ -579,7 +613,10 @@ mod macos {
     const K_CG_EVENT_LEFT_MOUSE_UP: CGEventType = 2;
     const K_CG_EVENT_RIGHT_MOUSE_DOWN: CGEventType = 3;
     const K_CG_EVENT_LEFT_MOUSE_DRAGGED: CGEventType = 6;
+    const K_CG_EVENT_KEY_DOWN: CGEventType = 10;
     const K_CG_EVENT_SCROLL_WHEEL: CGEventType = 22;
+    const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
+    const MACOS_KEYCODE_ESCAPE: i64 = 53;
     const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: CGEventType = 0xFFFF_FFFE;
     const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: CGEventType = 0xFFFF_FFFF;
 
@@ -801,6 +838,48 @@ mod macos {
     struct FrontmostWindowOwner {
         pid: Option<i32>,
         owner_name: Option<String>,
+    }
+
+    fn bundle_id_for_pid(pid: i32) -> Option<String> {
+        extern "C" {
+            fn objc_getClass(name: *const c_char) -> *const c_void;
+            fn sel_registerName(name: *const c_char) -> *const c_void;
+            fn objc_msgSend();
+        }
+        unsafe {
+            let cls = objc_getClass(c"NSRunningApplication".as_ptr());
+            if cls.is_null() {
+                return None;
+            }
+            let sel_with_pid = sel_registerName(c"runningApplicationWithProcessIdentifier:".as_ptr());
+            let fn_with_pid: unsafe extern "C" fn(*const c_void, *const c_void, i32) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let app = fn_with_pid(cls, sel_with_pid, pid);
+            if app.is_null() {
+                return None;
+            }
+            let sel_bundle = sel_registerName(c"bundleIdentifier".as_ptr());
+            let fn_bundle: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+                std::mem::transmute(objc_msgSend as *const ());
+            let ns_str = fn_bundle(app, sel_bundle);
+            if ns_str.is_null() {
+                return None;
+            }
+            let sel_utf8 = sel_registerName(c"UTF8String".as_ptr());
+            let fn_utf8: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_char =
+                std::mem::transmute(objc_msgSend as *const ());
+            let c_ptr = fn_utf8(ns_str, sel_utf8);
+            if c_ptr.is_null() {
+                return None;
+            }
+            Some(CStr::from_ptr(c_ptr).to_string_lossy().into_owned())
+        }
+    }
+
+    pub(super) fn frontmost_app_identity_macos() -> (Option<String>, Option<String>) {
+        let owner = inspect_topmost_window_owner();
+        let bundle_id = owner.pid.and_then(bundle_id_for_pid);
+        (owner.owner_name, bundle_id)
     }
 
     fn inspect_topmost_window_owner() -> FrontmostWindowOwner {
@@ -1378,6 +1457,19 @@ mod macos {
             return event;
         }
 
+        if event_type == K_CG_EVENT_KEY_DOWN {
+            let keycode =
+                unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
+            if keycode == MACOS_KEYCODE_ESCAPE {
+                let _ = ctx.tx.send(TapDispatch {
+                    outcome: GestureOutcome::DismissPill,
+                    event_logical: (-1.0, -1.0),
+                    down_logical: None,
+                });
+            }
+            return event;
+        }
+
         if (event_type == K_CG_EVENT_SCROLL_WHEEL || event_type == K_CG_EVENT_RIGHT_MOUSE_DOWN)
             && !ctx.assistant.has_pending_fast()
             && !ctx.has_active_press.load(Ordering::Acquire)
@@ -1478,7 +1570,7 @@ mod macos {
         event_logical: (f64, f64),
         down_logical: Option<(f64, f64)>,
     ) -> bool {
-        for label in ["main", SELECTION_PILL_WINDOW_LABEL] {
+        for label in ["main", SELECTION_PILL_WINDOW_LABEL, WORD_POPOVER_WINDOW_LABEL] {
             if let Some(win) = app.get_webview_window(label) {
                 if point_in_visible_window(&win, event_logical) {
                     return true;
@@ -1562,9 +1654,6 @@ mod macos {
         match dispatch.outcome {
             GestureOutcome::Ignore => {}
             GestureOutcome::DismissPill => {
-                if !assistant.has_pending() {
-                    return;
-                }
                 let app_main = app.clone();
                 let assistant_main = Arc::clone(assistant);
                 let _ = app.run_on_main_thread(move || {
@@ -1573,6 +1662,10 @@ mod macos {
                         dispatch.event_logical,
                         dispatch.down_logical,
                     ) {
+                        return;
+                    }
+                    hide_word_popover(&app_main);
+                    if !assistant_main.has_pending() {
                         return;
                     }
                     if assistant_main.clear_pending() {
@@ -1600,6 +1693,10 @@ mod macos {
                 }
 
                 let source_app = owner.owner_name.clone();
+                let bundle_id = owner.pid.and_then(bundle_id_for_pid);
+                if assistant.is_app_blacklisted(source_app.as_deref(), bundle_id.as_deref()) {
+                    return;
+                }
                 let candidate_kind =
                     match read_ax_selected_text_with_hint(owner.pid, Some(dispatch.event_logical)) {
                         AxSelectionRead::ExplicitlyEmpty => return,
@@ -1734,6 +1831,7 @@ mod macos {
                     | (1u64 << K_CG_EVENT_LEFT_MOUSE_UP)
                     | (1u64 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
                     | (1u64 << K_CG_EVENT_LEFT_MOUSE_DRAGGED)
+                    | (1u64 << K_CG_EVENT_KEY_DOWN)
                     | (1u64 << K_CG_EVENT_SCROLL_WHEEL);
 
                 loop {
@@ -1803,6 +1901,16 @@ mod macos {
 
 #[cfg(target_os = "macos")]
 pub use macos::{is_accessibility_trusted, read_ax_selected_text, start_selection_monitor};
+
+#[cfg(target_os = "macos")]
+pub fn frontmost_app_identity() -> (Option<String>, Option<String>) {
+    macos::frontmost_app_identity_macos()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn frontmost_app_identity() -> (Option<String>, Option<String>) {
+    (None, None)
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn is_accessibility_trusted() -> bool {
