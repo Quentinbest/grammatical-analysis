@@ -38,6 +38,8 @@ pub enum WordLookupStreamEvent {
         lookup_count: Option<u64>,
         #[serde(default)]
         previous_lookup: Option<PreviousWordLookup>,
+        #[serde(default)]
+        llm_skipped: bool,
     },
     #[serde(rename_all = "camelCase")]
     TokenDelta { chunk: String },

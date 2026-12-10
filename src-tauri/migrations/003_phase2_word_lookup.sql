@@ -49,20 +49,3 @@ CREATE TABLE IF NOT EXISTS imported_dictionaries (
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
-
-INSERT OR IGNORE INTO word_lookup_contexts (
-    id, word_lower, context_hash, source_sentence, context_note, source_app,
-    seen_count, first_seen_at, last_seen_at
-)
-SELECT
-    'wlc-mig-' || id,
-    word_lower,
-    'v030-' || id,
-    trim(source_sentence),
-    context_note,
-    source_app,
-    lookup_count,
-    first_looked_up_at,
-    last_looked_up_at
-FROM word_lookups
-WHERE source_sentence IS NOT NULL AND trim(source_sentence) != '';

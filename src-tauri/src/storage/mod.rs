@@ -211,6 +211,73 @@ impl Storage {
         conn.execute_batch(INIT_MIGRATION_SQL)?;
         conn.execute_batch(WORD_LOOKUP_MIGRATION_SQL)?;
         conn.execute_batch(PHASE2_WORD_LOOKUP_MIGRATION_SQL)?;
+        Self::backfill_v030_contexts_once(&conn)?;
+        Ok(())
+    }
+
+    fn backfill_v030_contexts_once(conn: &Connection) -> Result<(), StorageError> {
+        const BACKFILL_KEY: &str = "migration_003_v030_backfill_done";
+        let already_done: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_preferences WHERE key = ?1",
+                params![BACKFILL_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if already_done.as_deref() == Some("1") {
+            return Ok(());
+        }
+
+        let mut stmt = conn.prepare(
+            "SELECT id, word_lower, trim(source_sentence), context_note, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+             FROM word_lookups
+             WHERE source_sentence IS NOT NULL AND trim(source_sentence) != ''",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        for (id, word_lower, sentence, note, source_app, count, first_seen, last_seen) in rows {
+            let hash = compute_context_hash(Some(&sentence));
+            conn.execute(
+                "INSERT OR IGNORE INTO word_lookup_contexts (
+                    id, word_lower, context_hash, source_sentence, context_note, source_app,
+                    seen_count, first_seen_at, last_seen_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    format!("wlc-mig-{id}"),
+                    word_lower,
+                    hash,
+                    sentence,
+                    note,
+                    source_app,
+                    count,
+                    first_seen,
+                    last_seen,
+                ],
+            )?;
+        }
+
+        let now = unix_timestamp_secs();
+        conn.execute(
+            "INSERT INTO app_preferences (key, value, updated_at)
+             VALUES (?1, '1', ?2)
+             ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
+            params![BACKFILL_KEY, now],
+        )?;
         Ok(())
     }
 
@@ -1846,5 +1913,70 @@ mod tests {
             storage.get_privacy_blacklist().expect("read blacklist"),
             vec!["1Password", "WeChat"]
         );
+    }
+
+    #[test]
+    fn v030_backfill_deduplicates_and_reopen_preserves_rolling_5_cap() {
+        let dir = std::env::temp_dir().join(format!("ga-mig-reopen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("test.sqlite");
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(INIT_MIGRATION_SQL).unwrap();
+            conn.execute_batch(WORD_LOOKUP_MIGRATION_SQL).unwrap();
+            conn.execute(
+                "INSERT INTO word_lookups (
+                    id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+                 ) VALUES (
+                    'wl-legacy-1', 'sanction', 'sanction', 'sanction', '批准',
+                    'The board refused to sanction the overrun.', 'Safari', 1, 1000, 1000
+                 )",
+                [],
+            )
+            .unwrap();
+        }
+
+        {
+            let storage = Storage::open(&db_path).unwrap();
+            storage
+                .record_word_lookup(&WordLookupInput {
+                    word: "sanction".into(),
+                    lemma: "sanction".into(),
+                    context_note: "批准".into(),
+                    source_sentence: Some("The board refused to sanction the overrun.".into()),
+                    source_app: "Safari".into(),
+                })
+                .unwrap();
+            let contexts = storage.list_word_lookup_contexts("sanction").unwrap();
+            assert_eq!(contexts.len(), 1, "v0.3.0 sentence must deduplicate");
+
+            for i in 0..6 {
+                storage
+                    .record_word_lookup(&WordLookupInput {
+                        word: "sanction".into(),
+                        lemma: "sanction".into(),
+                        context_note: format!("释义 {i}"),
+                        source_sentence: Some(format!("Distinct sentence {i}.")),
+                        source_app: "Safari".into(),
+                    })
+                    .unwrap();
+            }
+            assert_eq!(
+                storage.list_word_lookup_contexts("sanction").unwrap().len(),
+                DEFAULT_MAX_WORD_CONTEXTS
+            );
+        }
+
+        let reopened = Storage::open(&db_path).unwrap();
+        let after_reopen = reopened.list_word_lookup_contexts("sanction").unwrap();
+        assert_eq!(
+            after_reopen.len(),
+            DEFAULT_MAX_WORD_CONTEXTS,
+            "reopen must not resurrect evicted contexts"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

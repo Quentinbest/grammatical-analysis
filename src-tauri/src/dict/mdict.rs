@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,10 @@ use crate::storage::{ImportedDictRecord, Storage};
 const RECORD_LRU_CAPACITY: usize = 8;
 const MAX_REDIRECT_DEPTH: usize = 4;
 const PROGRESS_BATCH_STEP: usize = 4_096;
+const MAX_MDICT_SECTION_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_PREALLOC_ITEMS: usize = 65_536;
+
+static IMPORT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const MDX_IMPORT_PROGRESS_EVENT: &str = "dict://mdx-import-progress";
 
@@ -212,19 +217,23 @@ impl MdictRegistry {
         });
 
         let parsed_mdx = parse_mdict_file(mdx_path)?;
-        let now = SystemTime::now()
+        let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
+            .map(|d| d.as_millis())
             .unwrap_or(0);
+        let now = (now_ms / 1000) as i64;
+        let seq = IMPORT_SEQ.fetch_add(1, Ordering::Relaxed);
         let stem = mdx_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("dict");
-        let slug: String = stem
+        let slug_raw: String = stem
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
             .collect();
-        let dict_id = format!("mdx-{slug}-{now}");
+        let slug = slug_raw.trim_matches('-');
+        let safe_slug = if slug.is_empty() { "dict" } else { slug };
+        let dict_id = format!("mdx-{safe_slug}-{now_ms}-{seq}");
 
         let sibling_mdd = mdx_path.with_extension("mdd");
         let resolved_mdd = explicit_mdd_path
@@ -508,6 +517,36 @@ fn open_loaded_mdict(record: ImportedDictRecord) -> Result<LoadedMdict, DictErro
     })
 }
 
+fn is_allowed_sibling_asset_ext(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "css"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "svg"
+            | "webp"
+            | "bmp"
+            | "ico"
+            | "mp3"
+            | "wav"
+            | "ogg"
+            | "spx"
+            | "m4a"
+            | "woff"
+            | "woff2"
+            | "ttf"
+            | "otf"
+            | "eot"
+    )
+}
+
 fn read_sibling_mdx_asset(mdx_path: &Path, asset_path: &str) -> Option<Vec<u8>> {
     let parent = mdx_path.parent()?;
     let canonical_parent = std::fs::canonicalize(parent).ok()?;
@@ -516,14 +555,26 @@ fn read_sibling_mdx_asset(mdx_path: &Path, asset_path: &str) -> Option<Vec<u8>> 
         .next()
         .unwrap_or(asset_path)
         .trim()
-        .trim_start_matches(['/', '\\'])
         .replace('\\', "/");
-    if clean_rel.is_empty() || clean_rel.contains("..") {
+    let mut trimmed = clean_rel.as_str();
+    loop {
+        if let Some(rest) = trimmed.strip_prefix('/') {
+            trimmed = rest;
+        } else if let Some(rest) = trimmed.strip_prefix("./") {
+            trimmed = rest;
+        } else {
+            break;
+        }
+    }
+    if trimmed.is_empty() || trimmed.contains("..") {
         return None;
     }
-    let candidate = canonical_parent.join(&clean_rel);
+    let candidate = canonical_parent.join(trimmed);
     let canonical_candidate = std::fs::canonicalize(&candidate).ok()?;
-    if !canonical_candidate.starts_with(&canonical_parent) || !canonical_candidate.is_file() {
+    if !canonical_candidate.starts_with(&canonical_parent)
+        || !canonical_candidate.is_file()
+        || !is_allowed_sibling_asset_ext(&canonical_candidate)
+    {
         return None;
     }
     std::fs::read(&canonical_candidate).ok()
@@ -536,12 +587,18 @@ pub fn normalize_mdd_key(asset_path: &str) -> String {
         .unwrap_or(asset_path)
         .trim()
         .replace('/', "\\");
-    let lower = cleaned.to_ascii_lowercase();
-    if lower.starts_with('\\') {
-        lower
-    } else {
-        format!("\\{lower}")
+    let mut normalized = cleaned.as_str();
+    loop {
+        if let Some(rest) = normalized.strip_prefix('\\') {
+            normalized = rest;
+        } else if let Some(rest) = normalized.strip_prefix(".\\") {
+            normalized = rest;
+        } else {
+            break;
+        }
     }
+    let lower = normalized.to_ascii_lowercase();
+    format!("\\{lower}")
 }
 
 pub fn guess_mime_type(path: &str) -> &'static str {
@@ -721,7 +778,12 @@ impl SqliteMdictReader {
             for raw in records {
                 let text = self.decode_record_text(raw);
                 if let Some(target) = text.trim().strip_prefix("@@@LINK=") {
-                    let next = target.trim().to_ascii_lowercase();
+                    let next = target
+                        .split('#')
+                        .next()
+                        .unwrap_or(target)
+                        .trim()
+                        .to_ascii_lowercase();
                     if !next.is_empty() && next != current && redirect_target.is_none() {
                         redirect_target = Some(next);
                     }
@@ -837,12 +899,27 @@ where
     Ok(())
 }
 
+fn checked_section_len(len: u64, remaining: u64, label: &str) -> Result<usize, DictError> {
+    if len > remaining || len > MAX_MDICT_SECTION_BYTES {
+        return Err(DictError::InvalidDatabase(format!(
+            "invalid MDict {label} length"
+        )));
+    }
+    usize::try_from(len)
+        .map_err(|_| DictError::InvalidDatabase(format!("invalid MDict {label} length")))
+}
+
 fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     let mut f = File::open(path)?;
-    let header_len = read_u32_be(&mut f)? as usize;
-    if header_len == 0 || header_len > 4 * 1024 * 1024 {
+    let file_len = f.metadata()?.len();
+    let header_len_u64 = read_u32_be(&mut f)? as u64;
+    if header_len_u64 == 0
+        || header_len_u64 > 4 * 1024 * 1024
+        || header_len_u64 > file_len.saturating_sub(8)
+    {
         return Err(DictError::InvalidDatabase("invalid MDict header length".into()));
     }
+    let header_len = header_len_u64 as usize;
     let mut hdr_bytes = vec![0u8; header_len];
     f.read_exact(&mut hdr_bytes)?;
     let _hdr_adler = read_u32_be(&mut f)?;
@@ -872,21 +949,35 @@ fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     let is_v2 = version_num >= 2.0;
     let is_utf16 = is_mdd || encoding.to_ascii_uppercase().contains("UTF-16");
 
-    let (num_key_blocks, num_entries, key_index_comp_len, key_blocks_len) = if is_v2 {
-        let nb = read_u64_be(&mut f)? as usize;
-        let ne = read_u64_be(&mut f)? as usize;
-        let _kid = read_u64_be(&mut f)?;
-        let kic = read_u64_be(&mut f)? as usize;
-        let kbl = read_u64_be(&mut f)? as usize;
-        let _adler = read_u32_be(&mut f)?;
-        (nb, ne, kic, kbl)
-    } else {
-        let nb = read_u32_be(&mut f)? as usize;
-        let ne = read_u32_be(&mut f)? as usize;
-        let kil = read_u32_be(&mut f)? as usize;
-        let kbl = read_u32_be(&mut f)? as usize;
-        (nb, ne, kil, kbl)
-    };
+    let (num_key_blocks_u64, num_entries_u64, key_index_comp_len_u64, key_blocks_len_u64) =
+        if is_v2 {
+            let nb = read_u64_be(&mut f)?;
+            let ne = read_u64_be(&mut f)?;
+            let _kid = read_u64_be(&mut f)?;
+            let kic = read_u64_be(&mut f)?;
+            let kbl = read_u64_be(&mut f)?;
+            let _adler = read_u32_be(&mut f)?;
+            (nb, ne, kic, kbl)
+        } else {
+            let nb = read_u32_be(&mut f)? as u64;
+            let ne = read_u32_be(&mut f)? as u64;
+            let kil = read_u32_be(&mut f)? as u64;
+            let kbl = read_u32_be(&mut f)? as u64;
+            (nb, ne, kil, kbl)
+        };
+
+    let remaining_after_header = file_len.saturating_sub(f.stream_position()?);
+    let key_index_comp_len =
+        checked_section_len(key_index_comp_len_u64, remaining_after_header, "key index")?;
+    let key_blocks_len = checked_section_len(
+        key_blocks_len_u64,
+        remaining_after_header.saturating_sub(key_index_comp_len_u64),
+        "key blocks",
+    )?;
+    let num_key_blocks = usize::try_from(num_key_blocks_u64)
+        .map_err(|_| DictError::InvalidDatabase("invalid MDict key block count".into()))?;
+    let num_entries = usize::try_from(num_entries_u64)
+        .map_err(|_| DictError::InvalidDatabase("invalid MDict entry count".into()))?;
 
     let mut kidx_buf = vec![0u8; key_index_comp_len];
     f.read_exact(&mut kidx_buf)?;
@@ -903,7 +994,12 @@ fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
         kidx_buf
     };
 
-    let mut key_block_sizes: Vec<(usize, usize)> = Vec::with_capacity(num_key_blocks);
+    let min_kidx_entry_bytes = if is_v2 { 28usize } else { 14usize };
+    if num_key_blocks > kidx_raw.len() / min_kidx_entry_bytes + 1 {
+        return Err(DictError::InvalidDatabase("truncated key index count".into()));
+    }
+    let mut key_block_sizes: Vec<(usize, usize)> =
+        Vec::with_capacity(num_key_blocks.min(MAX_PREALLOC_ITEMS));
     let mut pos = 0usize;
     let width = if is_utf16 { 2 } else { 1 };
     for _ in 0..num_key_blocks {
@@ -950,10 +1046,10 @@ fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
 
     let mut all_kb = vec![0u8; key_blocks_len];
     f.read_exact(&mut all_kb)?;
-    let mut raw_entries: Vec<(String, u64)> = Vec::with_capacity(num_entries);
+    let mut raw_entries: Vec<(String, u64)> = Vec::with_capacity(num_entries.min(MAX_PREALLOC_ITEMS));
     let mut kb_off = 0usize;
     for (csz, _) in key_block_sizes {
-        if kb_off + csz > all_kb.len() {
+        if kb_off.checked_add(csz).is_none_or(|end| end > all_kb.len()) {
             return Err(DictError::InvalidDatabase("truncated key block".into()));
         }
         let decomp = decompress_mdict_block(&all_kb[kb_off..kb_off + csz])?;
@@ -999,21 +1095,27 @@ fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
         }
     }
 
-    let num_rec_blocks = if is_v2 {
-        let nb = read_u64_be(&mut f)? as usize;
+    let num_rec_blocks_u64 = if is_v2 {
+        let nb = read_u64_be(&mut f)?;
         let _ne = read_u64_be(&mut f)?;
         let _ril = read_u64_be(&mut f)?;
         let _rdl = read_u64_be(&mut f)?;
         nb
     } else {
-        let nb = read_u32_be(&mut f)? as usize;
+        let nb = read_u32_be(&mut f)? as u64;
         let _ne = read_u32_be(&mut f)?;
         let _ril = read_u32_be(&mut f)?;
         let _rdl = read_u32_be(&mut f)?;
         nb
     };
+    let remaining_for_rec_meta = file_len.saturating_sub(f.stream_position()?);
+    let rec_entry_bytes = if is_v2 { 16u64 } else { 8u64 };
+    if num_rec_blocks_u64 > remaining_for_rec_meta / rec_entry_bytes {
+        return Err(DictError::InvalidDatabase("invalid MDict record block count".into()));
+    }
+    let num_rec_blocks = num_rec_blocks_u64 as usize;
 
-    let mut rec_sizes = Vec::with_capacity(num_rec_blocks);
+    let mut rec_sizes = Vec::with_capacity(num_rec_blocks.min(MAX_PREALLOC_ITEMS));
     for _ in 0..num_rec_blocks {
         if is_v2 {
             rec_sizes.push((read_u64_be(&mut f)?, read_u64_be(&mut f)?));
@@ -1024,7 +1126,7 @@ fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
 
     let mut comp_off = f.stream_position()?;
     let mut decomp_off = 0u64;
-    let mut record_blocks = Vec::with_capacity(num_rec_blocks);
+    let mut record_blocks = Vec::with_capacity(num_rec_blocks.min(MAX_PREALLOC_ITEMS));
     for (csz, dsz) in rec_sizes {
         record_blocks.push(RecordBlockMeta {
             comp_offset: comp_off,
@@ -1032,8 +1134,12 @@ fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
             decomp_offset: decomp_off,
             decomp_size: dsz,
         });
-        comp_off += csz;
-        decomp_off += dsz;
+        comp_off = comp_off
+            .checked_add(csz)
+            .ok_or_else(|| DictError::InvalidDatabase("MDict record offset overflow".into()))?;
+        decomp_off = decomp_off
+            .checked_add(dsz)
+            .ok_or_else(|| DictError::InvalidDatabase("MDict decompressed offset overflow".into()))?;
     }
 
     let mut entries = Vec::with_capacity(raw_entries.len());
@@ -1418,12 +1524,82 @@ mod tests {
         let registry = MdictRegistry::new(dir.join("idx"));
         let imported = registry.import_mdx(&storage, &mdx_path, Some(&mdd_path)).unwrap();
         let (bytes, mime) = registry
-            .read_mdd_asset(&imported.id, "oald.css")
+            .read_mdd_asset(&imported.id, "./oald.css")
             .unwrap()
-            .expect("mdd css asset");
+            .expect("mdd ./ css asset");
         assert_eq!(bytes, css_bytes);
         assert_eq!(mime, "text/css; charset=utf-8");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_second_non_ascii_imports_produce_unique_ids_and_block_non_asset_siblings() {
+        let dir = std::env::temp_dir().join(format!("ga-mdict-sec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mdx_a = dir.join("牛津.mdx");
+        let mdx_b = dir.join("朗文.mdx");
+        write_test_v12_mdx(
+            &mdx_a,
+            &[
+                ("sanction", "<p>approve</p>"),
+                ("sanctioned", "@@@LINK=sanction#verb"),
+            ],
+        );
+        write_test_v12_mdx(&mdx_b, &[("sanction", "<p>penalty</p>")]);
+        std::fs::write(dir.join("secrets.env"), b"OPENAI_API_KEY=secret").unwrap();
+        std::fs::write(dir.join("theme.css"), b"body{color:red}").unwrap();
+
+        let storage = Storage::open_in_memory().unwrap();
+        let registry = MdictRegistry::new(dir.join("idx"));
+        let a = registry.import_mdx(&storage, &mdx_a, None).unwrap();
+        let b = registry.import_mdx(&storage, &mdx_b, None).unwrap();
+        assert_ne!(a.id, b.id, "distinct dictionaries must not collide on dict_id");
+
+        assert!(
+            registry.read_mdd_asset(&a.id, "secrets.env").unwrap().is_none(),
+            "non-asset sibling file must be rejected"
+        );
+        let (css, _) = registry
+            .read_mdd_asset(&a.id, "./theme.css")
+            .unwrap()
+            .expect("allowed sibling css asset");
+        assert_eq!(css, b"body{color:red}");
+
+        let hit = registry
+            .lookup_entry(&a.id, "sanctioned")
+            .unwrap()
+            .expect("@@@LINK=sanction#verb must resolve sanction");
+        assert!(hit.html.contains("approve"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_header_returns_error_without_panicking() {
+        let dir = std::env::temp_dir().join(format!("ga-mdict-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad_mdx = dir.join("bad.mdx");
+
+        let header = r#"<Dictionary GeneratedByEngineVersion="2.0" Encrypted="0" Encoding="UTF-8" Title="Bad"/>"#;
+        let hdr_u16: Vec<u8> = header.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut f = File::create(&bad_mdx).unwrap();
+        f.write_all(&(hdr_u16.len() as u32).to_be_bytes()).unwrap();
+        f.write_all(&hdr_u16).unwrap();
+        f.write_all(&0u32.to_le_bytes()).unwrap();
+        f.write_all(&1u64.to_be_bytes()).unwrap();
+        f.write_all(&1u64.to_be_bytes()).unwrap();
+        f.write_all(&1u64.to_be_bytes()).unwrap();
+        f.write_all(&u64::MAX.to_be_bytes()).unwrap();
+        f.write_all(&0u64.to_be_bytes()).unwrap();
+        f.write_all(&0u32.to_be_bytes()).unwrap();
+        drop(f);
+
+        let err = parse_mdict_file(&bad_mdx).err().expect("must return Err");
+        assert!(matches!(err, DictError::InvalidDatabase(_)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

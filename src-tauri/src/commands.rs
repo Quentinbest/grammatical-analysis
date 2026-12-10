@@ -529,13 +529,6 @@ pub async fn run_word_lookup(
         .ok()
         .map(|row| row.lookup_count);
 
-    let _ = channel.send(WordLookupStreamEvent::OfflineReady {
-        outcome,
-        dict_status,
-        lookup_count: saved_count,
-        previous_lookup,
-    });
-
     let dedicated_word_provider = state
         .storage
         .get_word_lookup_provider_id()
@@ -559,10 +552,20 @@ pub async fn run_word_lookup(
         .provider_id
         .as_deref()
         .or(default_fallback.as_deref());
-    let Some(provider_id) = resolve_word_lookup_provider_id(
+    let resolved_provider_id = resolve_word_lookup_provider_id(
         dedicated_word_provider.as_deref(),
         effective_fallback,
-    ) else {
+    );
+
+    let _ = channel.send(WordLookupStreamEvent::OfflineReady {
+        outcome,
+        dict_status,
+        lookup_count: saved_count,
+        previous_lookup,
+        llm_skipped: resolved_provider_id.is_none(),
+    });
+
+    let Some(provider_id) = resolved_provider_id else {
         return Ok(());
     };
 
