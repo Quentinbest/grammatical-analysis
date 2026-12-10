@@ -1,4 +1,6 @@
 pub mod downloader;
+pub mod kaikki;
+pub mod mdict;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
@@ -46,6 +48,10 @@ pub struct OfflineDictEntry {
     pub matched_lemma: Option<String>,
     pub phonetic: String,
     pub translation: String,
+    #[serde(default)]
+    pub definition: String,
+    #[serde(default)]
+    pub exchange: String,
     pub pos: String,
     pub collins: i32,
     pub oxford: bool,
@@ -297,7 +303,7 @@ fn query_exact(
 ) -> Result<Option<OfflineDictEntry>, DictError> {
     let row = conn
         .query_row(
-            "SELECT word, phonetic, translation, pos, collins, oxford, tag
+            "SELECT word, phonetic, translation, definition, exchange, pos, collins, oxford, tag
              FROM entries
              WHERE word_lower = ?1
              LIMIT 1",
@@ -308,10 +314,12 @@ fn query_exact(
                     matched_lemma: matched_lemma.clone(),
                     phonetic: row.get(1)?,
                     translation: row.get(2)?,
-                    pos: row.get(3)?,
-                    collins: row.get(4)?,
-                    oxford: row.get::<_, i32>(5)? != 0,
-                    tag: row.get(6)?,
+                    definition: row.get(3)?,
+                    exchange: row.get(4)?,
+                    pos: row.get(5)?,
+                    collins: row.get(6)?,
+                    oxford: row.get::<_, i32>(7)? != 0,
+                    tag: row.get(8)?,
                 })
             },
         )
@@ -325,7 +333,7 @@ fn query_via_word_forms(
 ) -> Result<Option<OfflineDictEntry>, DictError> {
     let row = conn
         .query_row(
-            "SELECT e.word, e.phonetic, e.translation, e.pos, e.collins, e.oxford, e.tag, f.lemma_lower
+            "SELECT e.word, e.phonetic, e.translation, e.definition, e.exchange, e.pos, e.collins, e.oxford, e.tag, f.lemma_lower
              FROM word_forms f
              JOIN entries e ON e.word_lower = f.lemma_lower
              WHERE f.form_lower = ?1
@@ -333,16 +341,18 @@ fn query_via_word_forms(
              LIMIT 1",
             params![form_lower],
             |row| {
-                let lemma: String = row.get(7)?;
+                let lemma: String = row.get(9)?;
                 Ok(OfflineDictEntry {
                     word: row.get(0)?,
                     matched_lemma: Some(lemma),
                     phonetic: row.get(1)?,
                     translation: row.get(2)?,
-                    pos: row.get(3)?,
-                    collins: row.get(4)?,
-                    oxford: row.get::<_, i32>(5)? != 0,
-                    tag: row.get(6)?,
+                    definition: row.get(3)?,
+                    exchange: row.get(4)?,
+                    pos: row.get(5)?,
+                    collins: row.get(6)?,
+                    oxford: row.get::<_, i32>(7)? != 0,
+                    tag: row.get(8)?,
                 })
             },
         )
