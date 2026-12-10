@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::domain::types::{CustomAction, ProviderConfig, RenderMode};
 
 pub const INIT_MIGRATION_SQL: &str = include_str!("../../migrations/001_init.sql");
+pub const WORD_LOOKUP_MIGRATION_SQL: &str = include_str!("../../migrations/002_word_lookup.sql");
 pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/default-providers.json");
 
 static CARD_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -49,6 +50,31 @@ pub struct HistoryEntry {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordLookupInput {
+    pub word: String,
+    pub lemma: String,
+    pub context_note: String,
+    pub source_sentence: Option<String>,
+    pub source_app: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordLookupEntry {
+    pub id: String,
+    pub word: String,
+    pub word_lower: String,
+    pub lemma: String,
+    pub context_note: String,
+    pub source_sentence: Option<String>,
+    pub source_app: String,
+    pub lookup_count: u64,
+    pub first_looked_up_at: i64,
+    pub last_looked_up_at: i64,
+}
+
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -86,6 +112,7 @@ impl Storage {
     pub fn migrate(&self) -> Result<(), StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         conn.execute_batch(INIT_MIGRATION_SQL)?;
+        conn.execute_batch(WORD_LOOKUP_MIGRATION_SQL)?;
         Ok(())
     }
 
@@ -499,6 +526,160 @@ impl Storage {
             entries.push(row?);
         }
         Ok(entries)
+    }
+
+    pub fn record_word_lookup(
+        &self,
+        entry: &WordLookupInput,
+    ) -> Result<WordLookupEntry, StorageError> {
+        let trimmed_word = entry.word.trim();
+        if trimmed_word.is_empty() {
+            return Err(StorageError::Validation("word cannot be empty".into()));
+        }
+        let word_lower = trimmed_word.to_ascii_lowercase();
+        let trimmed_lemma = entry.lemma.trim();
+        let trimmed_note = entry.context_note.trim();
+        let trimmed_app = entry.source_app.trim();
+        let clean_sentence = entry
+            .source_sentence
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let now = unix_timestamp_millis();
+        let seq = CARD_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let id = format!("wl-{now}-{seq:06}");
+
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO word_lookups (
+                id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                lookup_count, first_looked_up_at, last_looked_up_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)
+             ON CONFLICT(word_lower) DO UPDATE SET
+                word = excluded.word,
+                lemma = CASE WHEN excluded.lemma != '' THEN excluded.lemma ELSE word_lookups.lemma END,
+                context_note = CASE
+                    WHEN excluded.context_note != '' THEN excluded.context_note
+                    ELSE word_lookups.context_note
+                END,
+                source_sentence = CASE
+                    WHEN excluded.context_note != '' THEN excluded.source_sentence
+                    WHEN word_lookups.context_note = '' AND excluded.source_sentence IS NOT NULL THEN excluded.source_sentence
+                    ELSE word_lookups.source_sentence
+                END,
+                source_app = CASE WHEN excluded.source_app != '' THEN excluded.source_app ELSE word_lookups.source_app END,
+                lookup_count = word_lookups.lookup_count + 1,
+                last_looked_up_at = excluded.last_looked_up_at",
+            params![
+                id,
+                trimmed_word,
+                word_lower,
+                trimmed_lemma,
+                trimmed_note,
+                clean_sentence,
+                trimmed_app,
+                now
+            ],
+        )?;
+
+        let saved = conn.query_row(
+            "SELECT id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+             FROM word_lookups
+             WHERE word_lower = ?1",
+            params![word_lower],
+            |row| {
+                Ok(WordLookupEntry {
+                    id: row.get(0)?,
+                    word: row.get(1)?,
+                    word_lower: row.get(2)?,
+                    lemma: row.get(3)?,
+                    context_note: row.get(4)?,
+                    source_sentence: row.get(5)?,
+                    source_app: row.get(6)?,
+                    lookup_count: row.get::<_, i64>(7)?.max(1) as u64,
+                    first_looked_up_at: row.get(8)?,
+                    last_looked_up_at: row.get(9)?,
+                })
+            },
+        )?;
+        Ok(saved)
+    }
+
+    pub fn update_word_lookup_context(
+        &self,
+        word: &str,
+        lemma: &str,
+        context_note: &str,
+        source_sentence: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() {
+            return Ok(());
+        }
+        let trimmed_lemma = lemma.trim();
+        let trimmed_note = context_note.trim();
+        let clean_sentence = source_sentence.map(str::trim).filter(|s| !s.is_empty());
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "UPDATE word_lookups
+             SET lemma = CASE WHEN ?2 != '' THEN ?2 ELSE lemma END,
+                 context_note = CASE
+                     WHEN ?3 = '' THEN context_note
+                     WHEN ?4 IS NOT NULL THEN ?3
+                     WHEN source_sentence IS NULL OR context_note = '' THEN ?3
+                     ELSE context_note
+                 END,
+                 source_sentence = CASE
+                     WHEN ?3 != '' AND ?4 IS NOT NULL THEN ?4
+                     ELSE source_sentence
+                 END
+             WHERE word_lower = ?1",
+            params![word_lower, trimmed_lemma, trimmed_note, clean_sentence],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_word_lookups(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<WordLookupEntry>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let effective_limit = if limit == 0 { -1i64 } else { i64::from(limit) };
+        let mut stmt = conn.prepare(
+            "SELECT id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+             FROM word_lookups
+             ORDER BY last_looked_up_at DESC, rowid DESC
+             LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(params![effective_limit, i64::from(offset)], |row| {
+            Ok(WordLookupEntry {
+                id: row.get(0)?,
+                word: row.get(1)?,
+                word_lower: row.get(2)?,
+                lemma: row.get(3)?,
+                context_note: row.get(4)?,
+                source_sentence: row.get(5)?,
+                source_app: row.get(6)?,
+                lookup_count: row.get::<_, i64>(7)?.max(1) as u64,
+                first_looked_up_at: row.get(8)?,
+                last_looked_up_at: row.get(9)?,
+            })
+        })?;
+        let mut entries = Vec::new();
+        for row in rows {
+            entries.push(row?);
+        }
+        Ok(entries)
+    }
+
+    pub fn delete_word_lookup(&self, id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute("DELETE FROM word_lookups WHERE id = ?1", params![id])?;
+        Ok(affected > 0)
     }
 }
 
@@ -1008,5 +1189,78 @@ mod tests {
         let listed_ids: Vec<String> = listed.into_iter().map(|e| e.id).collect();
         let expected_ids: Vec<String> = saved_ids.into_iter().rev().collect();
         assert_eq!(listed_ids, expected_ids);
+    }
+
+    #[test]
+    fn word_lookups_upsert_increments_count_preserves_context_and_deletes() {
+        let storage = Storage::open_in_memory().expect("in-memory db");
+
+        let first = storage
+            .record_word_lookup(&WordLookupInput {
+                word: "Sanction".into(),
+                lemma: "sanction".into(),
+                context_note: "批准；认可".into(),
+                source_sentence: Some("The board refused to sanction the overrun.".into()),
+                source_app: "Google Chrome".into(),
+            })
+            .expect("first lookup");
+        assert_eq!(first.word_lower, "sanction");
+        assert_eq!(first.lookup_count, 1);
+        assert_eq!(first.context_note, "批准；认可");
+
+        let second = storage
+            .record_word_lookup(&WordLookupInput {
+                word: "sanction".into(),
+                lemma: "".into(),
+                context_note: "".into(),
+                source_sentence: None,
+                source_app: "".into(),
+            })
+            .expect("second lookup");
+        assert_eq!(second.id, first.id);
+        assert_eq!(second.lookup_count, 2);
+        assert_eq!(second.lemma, "sanction");
+        assert_eq!(second.context_note, "批准；认可");
+        assert_eq!(
+            second.source_sentence.as_deref(),
+            Some("The board refused to sanction the overrun.")
+        );
+        assert_eq!(second.source_app, "Google Chrome");
+
+        storage
+            .update_word_lookup_context(
+                "sanction",
+                "sanction",
+                "制裁（无上下文通用义）",
+                None,
+            )
+            .expect("context-free update must not overwrite existing contextual pair");
+        let after_no_ctx = storage.list_word_lookups(0, 0).expect("list all lookups");
+        assert_eq!(after_no_ctx.len(), 1);
+        assert_eq!(after_no_ctx[0].context_note, "批准；认可");
+        assert_eq!(
+            after_no_ctx[0].source_sentence.as_deref(),
+            Some("The board refused to sanction the overrun.")
+        );
+
+        storage
+            .update_word_lookup_context(
+                "sanction",
+                "sanction",
+                "制裁",
+                Some("The council voted to impose a sanction."),
+            )
+            .expect("contextual update replaces sentence and note together");
+        let listed = storage.list_word_lookups(10, 0).expect("list lookups");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].context_note, "制裁");
+        assert_eq!(
+            listed[0].source_sentence.as_deref(),
+            Some("The council voted to impose a sanction.")
+        );
+        assert_eq!(listed[0].lookup_count, 2);
+
+        assert!(storage.delete_word_lookup(&first.id).expect("delete lookup"));
+        assert!(storage.list_word_lookups(10, 0).expect("list after delete").is_empty());
     }
 }

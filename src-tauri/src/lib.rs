@@ -1,9 +1,11 @@
 pub mod commands;
+pub mod dict;
 pub mod domain;
 pub mod llm;
 pub mod os;
 pub mod retrieval;
 pub mod storage;
+pub mod word_lookup;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +15,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 use crate::commands::AppState;
+use crate::dict::DEFAULT_DICT_FILENAME;
 use crate::os::clipboard::{SystemClipboard, DEFAULT_POLL_TIMEOUT_MS};
 use crate::os::floating_window::{
     show_floating_window_near_cursor, Point, DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
@@ -23,18 +26,26 @@ use crate::os::hotkey::{
 };
 use crate::os::selection_monitor::{hide_pill_window, start_selection_monitor, SelectionAssistantState};
 use crate::os::tray::{setup_tray, show_and_focus_main};
-use crate::storage::{Storage, INIT_MIGRATION_SQL};
+use crate::storage::{Storage, INIT_MIGRATION_SQL, WORD_LOOKUP_MIGRATION_SQL};
 
 const MODIFIER_SETTLE_DELAY: Duration = Duration::from_millis(120);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let migrations = vec![Migration {
-        version: 1,
-        description: "init_grammatical_analysis_schema",
-        sql: INIT_MIGRATION_SQL,
-        kind: MigrationKind::Up,
-    }];
+    let migrations = vec![
+        Migration {
+            version: 1,
+            description: "init_grammatical_analysis_schema",
+            sql: INIT_MIGRATION_SQL,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "add_word_lookups_table",
+            sql: WORD_LOOKUP_MIGRATION_SQL,
+            kind: MigrationKind::Up,
+        },
+    ];
 
     let assistant = Arc::new(SelectionAssistantState::new());
     let assistant_for_hotkey = Arc::clone(&assistant);
@@ -126,15 +137,20 @@ pub fn run() {
             }
         })
         .setup(move |app| {
-            let db_path = app
+            let app_data_dir = app
                 .path()
                 .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("grammatical-analysis"))
-                .join("grammatical_analysis.db");
+                .unwrap_or_else(|_| std::env::temp_dir().join("grammatical-analysis"));
+            let db_path = app_data_dir.join("grammatical_analysis.db");
+            let dict_path = app_data_dir.join("dict").join(DEFAULT_DICT_FILENAME);
             let storage = Storage::open(&db_path)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             let resource_dir = app.path().resource_dir().ok();
-            app.manage(AppState::with_resource_dir(Arc::new(storage), resource_dir));
+            app.manage(AppState::with_paths(
+                Arc::new(storage),
+                resource_dir,
+                dict_path,
+            ));
             app.manage(Arc::clone(&assistant_for_setup));
 
             if let Err(err) = setup_tray(app.handle(), Arc::clone(&assistant_for_setup)) {
@@ -165,6 +181,13 @@ pub fn run() {
             commands::set_selection_popup_enabled,
             commands::dismiss_selection_pill,
             commands::confirm_selection_pill,
+            commands::get_dictionary_status,
+            commands::lookup_offline_word,
+            commands::download_dictionary,
+            commands::run_word_lookup,
+            commands::cancel_word_lookup,
+            commands::list_word_lookups,
+            commands::delete_word_lookup,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

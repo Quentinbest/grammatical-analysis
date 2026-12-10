@@ -18,7 +18,9 @@ import {
   isActionId,
   isProviderId,
 } from "../../domain/types.ts";
+import type { WordLookupEntry } from "../../domain/wordLookup.ts";
 import { VendorIcon } from "../VendorIcon/index.ts";
+import { VocabTab } from "./VocabTab.tsx";
 import "./SettingsDrawer.css";
 
 export interface HistoryEntry {
@@ -38,14 +40,18 @@ export interface SettingsDrawerProps {
   readonly configuredKeyRefs: readonly string[];
   readonly actions: readonly CustomAction[];
   readonly history: readonly HistoryEntry[];
+  readonly wordLookups?: readonly WordLookupEntry[];
   readonly onClose: () => void;
   readonly onSaveProvider: (config: ProviderConfig, apiKey?: string) => Promise<void>;
   readonly onSaveAction: (action: CustomAction) => Promise<void>;
   readonly onSelectHistory: (entry: HistoryEntry) => void;
   readonly onRefreshHistory: () => Promise<void>;
+  readonly onSelectWordLookup?: (entry: WordLookupEntry) => void;
+  readonly onRefreshWordLookups?: () => Promise<void>;
+  readonly onDeleteWordLookup?: (id: string) => Promise<void>;
 }
 
-type DrawerTab = "providers" | "actions" | "history";
+type DrawerTab = "providers" | "actions" | "history" | "vocab";
 type ProviderKind = ProviderConfig["kind"];
 type RenderMode = CustomAction["renderMode"];
 
@@ -209,11 +215,15 @@ export function SettingsDrawer({
   configuredKeyRefs,
   actions,
   history,
+  wordLookups = [],
   onClose,
   onSaveProvider,
   onSaveAction,
   onSelectHistory,
   onRefreshHistory,
+  onSelectWordLookup,
+  onRefreshWordLookups,
+  onDeleteWordLookup,
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>("providers");
   const [providerDraft, setProviderDraft] = useState<ProviderDraft>(() =>
@@ -484,6 +494,16 @@ export function SettingsDrawer({
             }}
           >
             History ({history.length})
+          </button>
+          <button
+            type="button"
+            className={`app-btn${tab === "vocab" ? " primary" : ""}`}
+            onClick={() => {
+              setTab("vocab");
+              void onRefreshWordLookups?.();
+            }}
+          >
+            查词记录 ({wordLookups.length})
           </button>
         </nav>
 
@@ -870,6 +890,16 @@ export function SettingsDrawer({
                 ))
               )}
             </div>
+          ) : null}
+
+          {tab === "vocab" ? (
+            <VocabTab
+              wordLookups={wordLookups}
+              formatTimestamp={formatTimestamp}
+              onSelectWordLookup={onSelectWordLookup}
+              onDeleteWordLookup={onDeleteWordLookup}
+              onClose={onClose}
+            />
           ) : null}
         </div>
       </aside>

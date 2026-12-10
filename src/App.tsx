@@ -7,6 +7,7 @@ import { ModelPicker } from "./components/ModelPicker/index.ts";
 import { type HistoryEntry, SettingsDrawer } from "./components/SettingsDrawer/index.ts";
 import { ThemePicker } from "./components/ThemePicker/index.ts";
 import { UnifiedCard } from "./components/UnifiedCard/index.ts";
+import { WordLookupCard } from "./components/WordLookupCard/index.ts";
 import { buildDefaultProviders } from "./domain/modelCatalog.ts";
 import {
   type ActionId,
@@ -19,7 +20,13 @@ import {
   isActionId,
   isCardTheme,
 } from "./domain/types.ts";
+import type {
+  SelectionMode,
+  WordLookupEntry,
+  WordLookupTriggerEvent,
+} from "./domain/wordLookup.ts";
 import { type CompletedAnalysisPayload, useAnalysisStream } from "./hooks/useAnalysisStream.ts";
+import { useWordLookup } from "./hooks/useWordLookup.ts";
 import "./styles/tokens.css";
 
 interface SelectionCapturedEvent {
@@ -109,11 +116,14 @@ function readStoredTheme(): CardTheme {
 
 export function App() {
   const [theme, setTheme] = useState<CardTheme>(readStoredTheme);
+  const [activeView, setActiveView] = useState<SelectionMode>("grammar");
   const [sentence, setSentence] = useState("");
+  const [wordQuery, setWordQuery] = useState("");
   const [providers, setProviders] = useState<readonly ProviderConfig[]>(buildDefaultProviders);
   const [configuredKeyRefs, setConfiguredKeyRefs] = useState<readonly string[]>([]);
   const [actions, setActions] = useState<readonly CustomAction[]>(buildFallbackActions);
   const [history, setHistory] = useState<readonly HistoryEntry[]>([]);
+  const [wordLookups, setWordLookups] = useState<readonly WordLookupEntry[]>([]);
   const [selectedProviderId, setSelectedProviderId] = useState<ProviderId | null>(
     () => buildDefaultProviders()[0]?.id ?? null,
   );
@@ -127,6 +137,24 @@ export function App() {
   selectedProviderRef.current = selectedProviderId;
   const selectedActionRef = useRef(selectedActionId);
   selectedActionRef.current = selectedActionId;
+
+  const wordLookupRefreshSeqRef = useRef(0);
+
+  const refreshWordLookups = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    const seq = ++wordLookupRefreshSeqRef.current;
+    try {
+      const entries = await invoke<WordLookupEntry[]>("list_word_lookups", {
+        limit: 0,
+        offset: 0,
+      });
+      if (seq === wordLookupRefreshSeqRef.current) {
+        setWordLookups(entries);
+      }
+    } catch {}
+  }, []);
 
   const refreshHistory = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -161,6 +189,12 @@ export function App() {
     onCompleted: handleAnalysisCompleted,
   });
 
+  const wordLookup = useWordLookup({
+    onLookupRecorded: () => {
+      void refreshWordLookups();
+    },
+  });
+
   useEffect(() => {
     document.documentElement.dataset.cardTheme = theme;
     try {
@@ -185,8 +219,9 @@ export function App() {
       invoke<CustomAction[]>("list_actions"),
       invoke<HistoryEntry[]>("list_history", { limit: 50, offset: 0 }),
       invoke<string[]>("list_api_key_refs"),
+      invoke<WordLookupEntry[]>("list_word_lookups", { limit: 0, offset: 0 }),
     ])
-      .then(([loadedProviders, loadedActions, loadedHistory, loadedRefs]) => {
+      .then(([loadedProviders, loadedActions, loadedHistory, loadedRefs, loadedWordLookups]) => {
         if (cancelled) {
           return;
         }
@@ -194,6 +229,7 @@ export function App() {
         setActions(loadedActions);
         setHistory(loadedHistory);
         setConfiguredKeyRefs(loadedRefs);
+        setWordLookups(loadedWordLookups);
         const firstProvider = loadedProviders[0];
         if (firstProvider) {
           setSelectedProviderId((prev) =>
@@ -219,6 +255,7 @@ export function App() {
       return;
     }
     let unlistenCaptured: (() => void) | null = null;
+    let unlistenWordLookup: (() => void) | null = null;
     let unlistenError: (() => void) | null = null;
     let active = true;
 
@@ -228,6 +265,7 @@ export function App() {
         return;
       }
       setCaptureError(null);
+      setActiveView("grammar");
       setSentence(capturedText);
       const providerId = selectedProviderRef.current;
       const actionId = selectedActionRef.current;
@@ -237,6 +275,28 @@ export function App() {
     }).then((fn) => {
       if (active) {
         unlistenCaptured = fn;
+      } else {
+        fn();
+      }
+    });
+
+    void listen<WordLookupTriggerEvent>("selection://word-lookup", (event) => {
+      const word = event.payload?.word?.trim();
+      if (!word) {
+        return;
+      }
+      setCaptureError(null);
+      setActiveView("word");
+      setWordQuery(word);
+      void wordLookup.start({
+        word,
+        contextSentence: event.payload.contextSentence ?? null,
+        sourceApp: event.payload.sourceApp ?? null,
+        providerId: selectedProviderRef.current,
+      });
+    }).then((fn) => {
+      if (active) {
+        unlistenWordLookup = fn;
       } else {
         fn();
       }
@@ -257,9 +317,10 @@ export function App() {
     return () => {
       active = false;
       unlistenCaptured?.();
+      unlistenWordLookup?.();
       unlistenError?.();
     };
-  }, [start]);
+  }, [start, wordLookup.start]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -278,10 +339,20 @@ export function App() {
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
+    setCaptureError(null);
+    if (activeView === "word") {
+      if (wordQuery.trim().length === 0) {
+        return;
+      }
+      void wordLookup.start({
+        word: wordQuery,
+        providerId: selectedProviderId,
+      });
+      return;
+    }
     if (!selectedProviderId || !selectedActionId || sentence.trim().length === 0) {
       return;
     }
-    setCaptureError(null);
     void start({
       sourceText: sentence,
       providerId: selectedProviderId,
@@ -305,6 +376,7 @@ export function App() {
         return;
       }
       setCaptureError(null);
+      setActiveView("grammar");
       setSentence(text);
       const providerId = selectedProviderRef.current;
       const actionId = selectedActionRef.current;
@@ -359,6 +431,7 @@ export function App() {
   };
 
   const handleSelectHistory = (entry: HistoryEntry) => {
+    setActiveView("grammar");
     setSentence(entry.sourceText);
     if (providers.some((p) => p.id === entry.providerId)) {
       setSelectedProviderId(entry.providerId);
@@ -374,6 +447,33 @@ export function App() {
     });
   };
 
+  const handleSelectWordLookup = (entry: WordLookupEntry) => {
+    setActiveView("word");
+    setWordQuery(entry.word);
+    void wordLookup.loadHistoryEntry(entry);
+  };
+
+  const handleDeleteWordLookup = async (id: string) => {
+    if (!isTauriRuntime()) {
+      setWordLookups((prev) => prev.filter((item) => item.id !== id));
+      return;
+    }
+    await invoke("delete_word_lookup", { id });
+    await refreshWordLookups();
+  };
+
+  const handleAnalyzeContextSentence = (ctxSentence: string) => {
+    setActiveView("grammar");
+    setSentence(ctxSentence);
+    if (selectedProviderId && selectedActionId) {
+      void start({
+        sourceText: ctxSentence,
+        providerId: selectedProviderId,
+        actionId: selectedActionId,
+      });
+    }
+  };
+
   const handleSpeak = (text: string) => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -386,16 +486,66 @@ export function App() {
   return (
     <div className="app-shell" data-card-theme={theme}>
       <header className="app-topbar">
+        <div className="topbar-mode-row">
+          <div className="mode-segmented" role="tablist" aria-label="Workspace mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === "grammar"}
+              className={`mode-tab-btn${activeView === "grammar" ? " active" : ""}`}
+              onClick={() => setActiveView("grammar")}
+            >
+              句型分析
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === "word"}
+              className={`mode-tab-btn${activeView === "word" ? " active" : ""}`}
+              onClick={() => setActiveView("word")}
+            >
+              词语释义
+            </button>
+          </div>
+        </div>
         <form className="topbar-input-row" onSubmit={handleSubmit}>
           <input
             type="text"
             className="sentence-input"
-            value={sentence}
-            onChange={(e) => setSentence(e.target.value)}
-            placeholder="Paste an English sentence or select text in any app..."
-            aria-label="English sentence to analyze"
+            value={activeView === "word" ? wordQuery : sentence}
+            onChange={(e) =>
+              activeView === "word"
+                ? setWordQuery(e.target.value)
+                : setSentence(e.target.value)
+            }
+            placeholder={
+              activeView === "word"
+                ? "输入英文单词或短语查词..."
+                : "Paste an English sentence or select text in any app..."
+            }
+            aria-label={
+              activeView === "word" ? "English word to look up" : "English sentence to analyze"
+            }
           />
-          {state.kind === "streaming" ? (
+          {activeView === "word" ? (
+            wordLookup.state.kind === "active" && wordLookup.state.llm.kind === "streaming" ? (
+              <button
+                type="button"
+                className="app-btn"
+                onClick={() => void wordLookup.cancel()}
+              >
+                Cancel
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="app-btn primary"
+                disabled={wordQuery.trim().length === 0}
+              >
+                查词
+              </button>
+            )
+          ) : state.kind === "streaming" ? (
             <button type="button" className="app-btn" onClick={() => void cancel()}>
               Cancel
             </button>
@@ -442,98 +592,139 @@ export function App() {
           </div>
         ) : null}
 
-        {state.kind === "idle" ? (
-          <section className="stage-panel empty-state">
-            <p>
-              Select an English sentence in any app and click <strong>句型分析</strong>, press{" "}
-              <kbd>Alt+E</kbd> / <kbd>Cmd+Shift+E</kbd>, or enter a sentence above.
-            </p>
-            <div className="empty-state-actions">
-              <button
-                type="button"
-                className="app-btn"
-                onClick={() => void handleAnalyzeClipboard()}
-              >
-                分析当前剪贴板
-              </button>
-            </div>
-          </section>
-        ) : null}
-
-        {state.kind === "streaming" ? (
-          <section className="stage-panel" aria-live="polite">
-            <div className="stream-status">
-              <span>
-                {state.streamedText.length === 0
-                  ? "Waiting for model response..."
-                  : "Streaming analysis..."}
-              </span>
-              {state.streamedText.length > 0 ? (
-                <span>{state.streamedText.length} chars</span>
-              ) : null}
-            </div>
-            {state.hits.length > 0 ? (
-              <div className="stream-hits">
-                {state.hits.map((hit, idx) => (
-                  <span key={`${hit.chapter}-${idx}`} className="book-chip">
-                    {hit.chapter} · {hit.section}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            {state.streamedText.length > 0 ? (
-              <pre className="stream-preview">{state.streamedText}</pre>
-            ) : null}
-          </section>
-        ) : null}
-
-        {state.kind === "error" ? (
-          <div className="error-banner" role="alert">
-            <span>
-              <strong>[{state.code}]</strong> {state.message}
-            </span>
-            <button
-              type="button"
-              className="app-btn"
-              onClick={() => {
-                if (selectedProviderId && selectedActionId) {
-                  void start({
-                    sourceText: state.sourceText,
+        {activeView === "word" ? (
+          wordLookup.state.kind === "idle" ? (
+            <section className="stage-panel empty-state">
+              <p>
+                在任意应用中划选英文单词或短语并点击 <strong>词语释义</strong>，或在上方输入单词查询离线释义与语境精讲。
+              </p>
+            </section>
+          ) : (
+            <WordLookupCard
+              key={wordLookup.state.requestId}
+              state={wordLookup.state}
+              dictStatus={wordLookup.dictStatus}
+              onSpeak={handleSpeak}
+              onRetryLlm={() => {
+                if (wordLookup.state.kind === "active") {
+                  void wordLookup.start({
+                    word: wordLookup.state.word,
+                    contextSentence: wordLookup.state.contextSentence,
+                    sourceApp: wordLookup.state.sourceApp,
                     providerId: selectedProviderId,
-                    actionId: selectedActionId,
                   });
                 }
               }}
-            >
-              Retry
-            </button>
-          </div>
-        ) : null}
+              onDownloadDict={() => void wordLookup.downloadDictionary()}
+              onAnalyzeContextSentence={handleAnalyzeContextSentence}
+              onSubmitManualContext={(manualSentence) => {
+                if (wordLookup.state.kind === "active") {
+                  void wordLookup.start({
+                    word: wordLookup.state.word,
+                    contextSentence: manualSentence,
+                    sourceApp: wordLookup.state.sourceApp,
+                    providerId: selectedProviderId,
+                  });
+                }
+              }}
+            />
+          )
+        ) : (
+          <>
+            {state.kind === "idle" ? (
+              <section className="stage-panel empty-state">
+                <p>
+                  Select an English sentence in any app and click <strong>句型分析</strong>, press{" "}
+                  <kbd>Alt+E</kbd> / <kbd>Cmd+Shift+E</kbd>, or enter a sentence above.
+                </p>
+                <div className="empty-state-actions">
+                  <button
+                    type="button"
+                    className="app-btn"
+                    onClick={() => void handleAnalyzeClipboard()}
+                  >
+                    分析当前剪贴板
+                  </button>
+                </div>
+              </section>
+            ) : null}
 
-        {state.kind === "ready" || state.kind === "fallback"
-          ? (() => {
-              const resultAction =
-                (state.actionId
-                  ? actions.find((a) => a.id === state.actionId)
-                  : null) ?? activeAction;
-              return resultAction?.renderMode === "custom-html" ? (
-                <section className="stage-panel">
-                  <CustomTemplateSandbox
-                    html={renderCustomHtmlTemplate(
-                      resultAction,
-                      state.sourceText,
-                      state.rawJson,
-                      state.card.meaning,
-                    )}
-                    css={resultAction.cssTemplate}
-                    theme={theme}
-                  />
-                </section>
-              ) : (
-                <UnifiedCard card={state.card} theme={theme} onSpeak={handleSpeak} />
-              );
-            })()
-          : null}
+            {state.kind === "streaming" ? (
+              <section className="stage-panel" aria-live="polite">
+                <div className="stream-status">
+                  <span>
+                    {state.streamedText.length === 0
+                      ? "Waiting for model response..."
+                      : "Streaming analysis..."}
+                  </span>
+                  {state.streamedText.length > 0 ? (
+                    <span>{state.streamedText.length} chars</span>
+                  ) : null}
+                </div>
+                {state.hits.length > 0 ? (
+                  <div className="stream-hits">
+                    {state.hits.map((hit, idx) => (
+                      <span key={`${hit.chapter}-${idx}`} className="book-chip">
+                        {hit.chapter} · {hit.section}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {state.streamedText.length > 0 ? (
+                  <pre className="stream-preview">{state.streamedText}</pre>
+                ) : null}
+              </section>
+            ) : null}
+
+            {state.kind === "error" ? (
+              <div className="error-banner" role="alert">
+                <span>
+                  <strong>[{state.code}]</strong> {state.message}
+                </span>
+                <button
+                  type="button"
+                  className="app-btn"
+                  onClick={() => {
+                    if (selectedProviderId && selectedActionId) {
+                      void start({
+                        sourceText: state.sourceText,
+                        providerId: selectedProviderId,
+                        actionId: selectedActionId,
+                      });
+                    }
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            {state.kind === "ready" || state.kind === "fallback"
+              ? (() => {
+                  const resultAction =
+                    (state.actionId
+                      ? actions.find((a) => a.id === state.actionId)
+                      : null) ?? activeAction;
+                  return resultAction?.renderMode === "custom-html" ? (
+                    <section className="stage-panel">
+                      <CustomTemplateSandbox
+                        html={renderCustomHtmlTemplate(
+                          resultAction,
+                          state.sourceText,
+                          state.rawJson,
+                          state.card.meaning,
+                        )}
+                        css={resultAction.cssTemplate}
+                        theme={theme}
+                      />
+                    </section>
+                  ) : (
+                    <UnifiedCard card={state.card} theme={theme} onSpeak={handleSpeak} />
+                  );
+                })()
+              : null}
+          </>
+        )}
       </main>
 
       <footer className="app-footer-bar">
@@ -544,22 +735,36 @@ export function App() {
           onSelectProvider={setSelectedProviderId}
         />
 
-        <select
-          className="topbar-select"
-          aria-label="Action"
-          value={selectedActionId ?? ""}
-          onChange={(e) => {
-            if (isActionId(e.target.value)) {
-              setSelectedActionId(e.target.value);
-            }
-          }}
-        >
-          {actions.map((action) => (
-            <option key={action.id} value={action.id}>
-              {action.name}
-            </option>
-          ))}
-        </select>
+        {activeView === "grammar" ? (
+          <select
+            className="topbar-select"
+            aria-label="Action"
+            value={selectedActionId ?? ""}
+            onChange={(e) => {
+              if (isActionId(e.target.value)) {
+                setSelectedActionId(e.target.value);
+              }
+            }}
+          >
+            {actions.map((action) => (
+              <option key={action.id} value={action.id}>
+                {action.name}
+              </option>
+            ))}
+          </select>
+        ) : wordLookup.dictStatus.kind === "ready" ? (
+          <span className="dict-status-chip ready">离线词典就绪</span>
+        ) : wordLookup.dictStatus.kind === "downloading" ? (
+          <span className="dict-status-chip">词典下载中…</span>
+        ) : (
+          <button
+            type="button"
+            className="dict-status-chip"
+            onClick={() => void wordLookup.downloadDictionary()}
+          >
+            下载离线词典
+          </button>
+        )}
 
         <span className="footer-spacer" />
 
@@ -577,11 +782,15 @@ export function App() {
         configuredKeyRefs={configuredKeyRefs}
         actions={actions}
         history={history}
+        wordLookups={wordLookups}
         onClose={() => setDrawerOpen(false)}
         onSaveProvider={handleSaveProvider}
         onSaveAction={handleSaveAction}
         onSelectHistory={handleSelectHistory}
         onRefreshHistory={refreshHistory}
+        onSelectWordLookup={handleSelectWordLookup}
+        onRefreshWordLookups={refreshWordLookups}
+        onDeleteWordLookup={handleDeleteWordLookup}
       />
     </div>
   );

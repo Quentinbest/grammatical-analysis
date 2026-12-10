@@ -11,6 +11,7 @@ use crate::os::floating_window::{
 };
 
 pub const SELECTION_CANDIDATE_EVENT: &str = "selection://candidate";
+pub const WORD_LOOKUP_TRIGGER_EVENT: &str = "selection://word-lookup";
 pub const ASSISTANT_STATUS_EVENT: &str = "assistant://status";
 pub const PILL_AUTO_DISMISS_DURATION: Duration = Duration::from_secs(6);
 pub const SELECTION_SETTLE_DELAY: Duration = Duration::from_millis(45);
@@ -20,7 +21,17 @@ const MIN_DRAG_DURATION_MS: u64 = 50;
 const MAX_DRAG_DURATION_MS: u64 = 15_000;
 const MAX_MULTI_CLICK_DISTANCE: f64 = 10.0;
 const MAX_ANALYZABLE_CHARS: usize = 2_400;
-const MIN_ASCII_LETTERS: usize = 4;
+const MIN_ASCII_LETTERS: usize = 1;
+const MAX_WORD_RECOMMEND_WORDS: usize = 3;
+const MAX_WORD_RECOMMEND_CHARS: usize = 32;
+const MAX_CONTEXT_SENTENCE_CHARS: usize = 320;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SelectionMode {
+    Word,
+    Grammar,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseGestureEvent {
@@ -142,6 +153,7 @@ pub fn is_analyzable_selection(text: &str) -> bool {
 
     let mut char_count = 0usize;
     let mut ascii_letters = 0usize;
+    let mut only_word_chars = true;
     for ch in trimmed.chars() {
         char_count += 1;
         if char_count > MAX_ANALYZABLE_CHARS {
@@ -149,15 +161,130 @@ pub fn is_analyzable_selection(text: &str) -> bool {
         }
         if ch.is_ascii_alphabetic() {
             ascii_letters += 1;
+        } else if !matches!(ch, '\'' | '-' | '\u{2019}') {
+            only_word_chars = false;
         }
     }
 
-    ascii_letters >= MIN_ASCII_LETTERS
+    if ascii_letters < MIN_ASCII_LETTERS {
+        return false;
+    }
+    if ascii_letters == 1 {
+        return char_count == 1 && matches!(trimmed.to_ascii_lowercase().as_str(), "a" | "i");
+    }
+    if ascii_letters <= 3 {
+        return only_word_chars && char_count <= 5;
+    }
+    true
+}
+
+pub fn recommend_selection_mode(text: Option<&str>) -> SelectionMode {
+    let Some(raw) = text else {
+        return SelectionMode::Grammar;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > MAX_WORD_RECOMMEND_CHARS {
+        return SelectionMode::Grammar;
+    }
+    if trimmed.contains(['.', '?', '!', ';', '\n']) {
+        return SelectionMode::Grammar;
+    }
+    let word_count = trimmed.split_whitespace().count();
+    if (1..=MAX_WORD_RECOMMEND_WORDS).contains(&word_count) {
+        SelectionMode::Word
+    } else {
+        SelectionMode::Grammar
+    }
+}
+
+fn find_word_match_byte_index(window: &str, selected: &str) -> Option<usize> {
+    let win_lower = window.to_ascii_lowercase();
+    let sel_lower = selected.to_ascii_lowercase();
+    let is_ascii_word = selected.chars().all(|c| c.is_ascii_alphanumeric());
+    let midpoint = window.len() / 2;
+
+    let mut best_whole: Option<(usize, usize)> = None;
+    let mut best_any: Option<(usize, usize)> = None;
+    let mut search_from = 0;
+
+    while let Some(rel) = win_lower[search_from..].find(&sel_lower) {
+        let idx = search_from + rel;
+        let end = idx + selected.len();
+        if window.is_char_boundary(idx) && window.is_char_boundary(end) {
+            let dist = idx.abs_diff(midpoint);
+            if best_any.is_none_or(|(_, d)| dist < d) {
+                best_any = Some((idx, dist));
+            }
+            if is_ascii_word {
+                let left_ok = window[..idx]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric());
+                let right_ok = window[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !c.is_ascii_alphanumeric());
+                if left_ok && right_ok && best_whole.is_none_or(|(_, d)| dist < d) {
+                    best_whole = Some((idx, dist));
+                }
+            }
+        }
+        search_from = idx + 1;
+        while search_from < win_lower.len() && !win_lower.is_char_boundary(search_from) {
+            search_from += 1;
+        }
+    }
+
+    best_whole.or(best_any).map(|(idx, _)| idx)
+}
+
+pub fn extract_context_sentence(window: &str, selected: &str) -> Option<String> {
+    let sel = selected.trim();
+    let win = window.trim();
+    if sel.is_empty() || win.is_empty() || win.len() <= sel.len() {
+        return None;
+    }
+
+    let match_idx = find_word_match_byte_index(win, sel);
+
+    let candidate = if let Some(idx) = match_idx {
+        let before = &win[..idx];
+        let start = before
+            .rfind(['.', '?', '!', '。', '？', '！', '\n'])
+            .map(|pos| pos + before[pos..].chars().next().map_or(1, char::len_utf8))
+            .unwrap_or(0);
+        let after_start = (idx + sel.len()).min(win.len());
+        let after = &win[after_start..];
+        let end = after
+            .find(['.', '?', '!', '。', '？', '！', '\n'])
+            .map(|pos| after_start + pos + after[pos..].chars().next().map_or(1, char::len_utf8))
+            .unwrap_or(win.len());
+        win[start..end].trim()
+    } else {
+        win
+    };
+
+    let normalized: String = candidate.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() || normalized.eq_ignore_ascii_case(sel) {
+        return None;
+    }
+    if normalized.chars().count() <= MAX_CONTEXT_SENTENCE_CHARS {
+        Some(normalized)
+    } else {
+        let truncated: String = normalized.chars().take(MAX_CONTEXT_SENTENCE_CHARS).collect();
+        Some(truncated.trim_end().to_string())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AxCapturedSelection {
+    pub text: String,
+    pub context_sentence: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AxSelectionRead {
-    Selected(String),
+    Selected(AxCapturedSelection),
     ExplicitlyEmpty,
     Unavailable,
 }
@@ -166,11 +293,15 @@ pub enum AxSelectionRead {
 pub enum PendingSelection {
     Resolved {
         text: String,
+        context_sentence: Option<String>,
+        source_app: Option<String>,
         cursor: Point,
     },
     DeferredCopy {
         cursor: Point,
         source_pid: Option<i32>,
+        source_app: Option<String>,
+        context_window: Option<String>,
     },
 }
 
@@ -178,7 +309,18 @@ pub enum PendingSelection {
 #[serde(rename_all = "camelCase")]
 pub struct SelectionCandidatePayload {
     pub preview_text: Option<String>,
+    pub recommended_mode: SelectionMode,
     pub cursor: Point,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordLookupTriggerPayload {
+    pub word: String,
+    pub context_sentence: Option<String>,
+    pub source_app: Option<String>,
+    pub cursor: Point,
+    pub latency_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,20 +489,22 @@ pub fn apply_popup_enabled(
 
 #[cfg(target_os = "macos")]
 mod macos {
+    use std::collections::HashSet;
     use std::ffi::{c_char, c_void, CStr};
     use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
     use std::sync::mpsc::{self, Sender};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
     use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
     use super::{
-        show_pill_window_near_cursor, AxSelectionRead, GestureOutcome, MouseGestureEvent,
-        PendingSelection, Point, Rect, SelectionAssistantState, SelectionCandidatePayload,
-        SelectionGestureDetector, DEFAULT_WINDOW_MARGIN, PILL_AUTO_DISMISS_DURATION,
-        SELECTION_CANDIDATE_EVENT, SELECTION_PILL_WINDOW_LABEL, SELECTION_SETTLE_DELAY,
-        is_analyzable_selection,
+        extract_context_sentence, is_analyzable_selection, recommend_selection_mode,
+        show_pill_window_near_cursor, AxCapturedSelection, AxSelectionRead, GestureOutcome,
+        MouseGestureEvent, PendingSelection, Point, Rect, SelectionAssistantState,
+        SelectionCandidatePayload, SelectionGestureDetector, DEFAULT_WINDOW_MARGIN,
+        PILL_AUTO_DISMISS_DURATION, SELECTION_CANDIDATE_EVENT, SELECTION_PILL_WINDOW_LABEL,
+        SELECTION_SETTLE_DELAY,
     };
 
     type CFTypeRef = *const c_void;
@@ -379,7 +523,16 @@ mod macos {
     type CFNumberType = CFIndex;
 
     type AXUIElementRef = CFTypeRef;
+    type AXValueRef = CFTypeRef;
     type AXError = i32;
+    type AXValueType = u32;
+
+    #[repr(C)]
+    #[derive(Debug, Clone, Copy, Default)]
+    struct CFRange {
+        location: CFIndex,
+        length: CFIndex,
+    }
 
     type CGEventRef = *mut c_void;
     type CGEventTapProxy = *mut c_void;
@@ -406,7 +559,14 @@ mod macos {
 
     const K_CF_STRING_ENCODING_UTF8: CFStringEncoding = 0x0800_0100;
     const K_CF_NUMBER_SINT32_TYPE: CFNumberType = 3;
+    const K_CF_NUMBER_SINT64_TYPE: CFNumberType = 4;
     const K_AX_ERROR_SUCCESS: AXError = 0;
+    const K_AX_VALUE_CF_RANGE_TYPE: AXValueType = 4;
+    const AX_CONTEXT_WINDOW_RADIUS: CFIndex = 240;
+    const AX_MAX_SAFE_FULL_VALUE_CHARS: i64 = 8_192;
+    const AX_IPC_TIMEOUT_SECS: f32 = 0.15;
+    const MANUAL_AX_SETTLE_DELAY: Duration = Duration::from_millis(35);
+    const AX_PARAGRAPH_NODE_BUDGET: usize = 48;
 
     const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
     const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
@@ -430,11 +590,14 @@ mod macos {
     extern "C" {
         #[link_name = "kCFRunLoopCommonModes"]
         static K_CF_RUN_LOOP_COMMON_MODES: CFRunLoopMode;
+        #[link_name = "kCFBooleanTrue"]
+        static K_CF_BOOLEAN_TRUE: CFTypeRef;
 
         fn CFRelease(cf: CFTypeRef);
         fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
         fn CFStringGetTypeID() -> CFTypeID;
         fn CFNumberGetTypeID() -> CFTypeID;
+        fn CFArrayGetTypeID() -> CFTypeID;
         fn CFNumberGetValue(
             number: CFNumberRef,
             the_type: CFNumberType,
@@ -479,11 +642,42 @@ mod macos {
     extern "C" {
         fn AXIsProcessTrusted() -> u8;
         fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+        fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
+        fn AXUIElementSetMessagingTimeout(
+            element: AXUIElementRef,
+            timeout_in_seconds: f32,
+        ) -> AXError;
         fn AXUIElementCopyAttributeValue(
             element: AXUIElementRef,
             attribute: CFStringRef,
             value: *mut CFTypeRef,
         ) -> AXError;
+        fn AXUIElementSetAttributeValue(
+            element: AXUIElementRef,
+            attribute: CFStringRef,
+            value: CFTypeRef,
+        ) -> AXError;
+        fn AXUIElementCopyParameterizedAttributeValue(
+            element: AXUIElementRef,
+            parameterized_attribute: CFStringRef,
+            parameter: CFTypeRef,
+            result: *mut CFTypeRef,
+        ) -> AXError;
+        fn AXUIElementCopyElementAtPosition(
+            application: AXUIElementRef,
+            x: f32,
+            y: f32,
+            element: *mut AXUIElementRef,
+        ) -> AXError;
+        fn AXTextMarkerRangeGetTypeID() -> CFTypeID;
+        fn AXTextMarkerRangeCopyStartMarker(text_marker_range: CFTypeRef) -> CFTypeRef;
+        fn AXValueCreate(the_type: AXValueType, value_ptr: *const c_void) -> AXValueRef;
+        fn AXValueGetValue(
+            value: AXValueRef,
+            the_type: AXValueType,
+            value_ptr: *mut c_void,
+        ) -> u8;
+        fn AXValueGetTypeID() -> CFTypeID;
     }
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -684,74 +878,459 @@ mod macos {
         }
     }
 
+    fn set_ax_timeout(el: AXUIElementRef) {
+        if !el.is_null() {
+            unsafe {
+                AXUIElementSetMessagingTimeout(el, AX_IPC_TIMEOUT_SECS);
+            }
+        }
+    }
+
+    fn copy_ax_attr_raw(el: AXUIElementRef, attr_name: &str) -> Option<CfGuard> {
+        let attr = create_cfstring(attr_name);
+        if attr.0.is_null() {
+            return None;
+        }
+        let mut raw: CFTypeRef = std::ptr::null();
+        let err = unsafe { AXUIElementCopyAttributeValue(el, attr.0, &mut raw) };
+        if err != K_AX_ERROR_SUCCESS || raw.is_null() {
+            None
+        } else {
+            Some(CfGuard(raw))
+        }
+    }
+
+    fn copy_ax_param_raw(
+        el: AXUIElementRef,
+        attr_name: &str,
+        param: CFTypeRef,
+    ) -> Option<CfGuard> {
+        let attr = create_cfstring(attr_name);
+        if attr.0.is_null() {
+            return None;
+        }
+        let mut raw: CFTypeRef = std::ptr::null();
+        let err = unsafe {
+            AXUIElementCopyParameterizedAttributeValue(el, attr.0, param, &mut raw)
+        };
+        if err != K_AX_ERROR_SUCCESS || raw.is_null() {
+            None
+        } else {
+            Some(CfGuard(raw))
+        }
+    }
+
+    fn copy_ax_attr_string(el: AXUIElementRef, attr_name: &str) -> Option<String> {
+        let guard = copy_ax_attr_raw(el, attr_name)?;
+        if unsafe { CFGetTypeID(guard.0) != CFStringGetTypeID() } {
+            return None;
+        }
+        cfstring_to_string(guard.0)
+    }
+
+    fn copy_ax_param_string(
+        el: AXUIElementRef,
+        attr_name: &str,
+        param: CFTypeRef,
+    ) -> Option<String> {
+        let guard = copy_ax_param_raw(el, attr_name, param)?;
+        if unsafe { CFGetTypeID(guard.0) != CFStringGetTypeID() } {
+            return None;
+        }
+        cfstring_to_string(guard.0)
+    }
+
+    fn copy_ax_attr_i64(el: AXUIElementRef, attr_name: &str) -> Option<i64> {
+        let guard = copy_ax_attr_raw(el, attr_name)?;
+        if unsafe { CFGetTypeID(guard.0) != CFNumberGetTypeID() } {
+            return None;
+        }
+        let mut val: i64 = 0;
+        let ok = unsafe {
+            CFNumberGetValue(
+                guard.0,
+                K_CF_NUMBER_SINT64_TYPE,
+                (&mut val as *mut i64).cast::<c_void>(),
+            )
+        };
+        (ok != 0).then_some(val)
+    }
+
+    fn copy_ax_attr_range(el: AXUIElementRef, attr_name: &str) -> Option<CFRange> {
+        let guard = copy_ax_attr_raw(el, attr_name)?;
+        if unsafe { CFGetTypeID(guard.0) != AXValueGetTypeID() } {
+            return None;
+        }
+        let mut range = CFRange::default();
+        let ok = unsafe {
+            AXValueGetValue(
+                guard.0,
+                K_AX_VALUE_CF_RANGE_TYPE,
+                (&mut range as *mut CFRange).cast::<c_void>(),
+            )
+        };
+        (ok != 0).then_some(range)
+    }
+
+    fn copy_ax_string_for_range(el: AXUIElementRef, range: CFRange) -> Option<String> {
+        let range_val = CfGuard(unsafe {
+            AXValueCreate(
+                K_AX_VALUE_CF_RANGE_TYPE,
+                (&range as *const CFRange).cast::<c_void>(),
+            )
+        });
+        if range_val.0.is_null() {
+            return None;
+        }
+        copy_ax_param_string(el, "AXStringForRange", range_val.0)
+    }
+
+    fn copy_start_marker(marker_range: CFTypeRef) -> Option<CfGuard> {
+        if marker_range.is_null()
+            || unsafe { CFGetTypeID(marker_range) != AXTextMarkerRangeGetTypeID() }
+        {
+            return None;
+        }
+        let start = unsafe { AXTextMarkerRangeCopyStartMarker(marker_range) };
+        if start.is_null() {
+            None
+        } else {
+            Some(CfGuard(start))
+        }
+    }
+
+    fn is_secure_ax_element(el: AXUIElementRef) -> bool {
+        let role = copy_ax_attr_string(el, "AXRole");
+        let subrole = copy_ax_attr_string(el, "AXSubrole");
+        role.as_deref().map(str::trim) == Some("AXSecureTextField")
+            || subrole.as_deref().map(str::trim) == Some("AXSecureTextField")
+    }
+
+    fn collect_static_text_bounded(
+        el: AXUIElementRef,
+        depth: usize,
+        out: &mut String,
+        budget: &mut usize,
+    ) {
+        if depth > 3 || *budget == 0 || out.len() >= 1_200 {
+            return;
+        }
+        *budget -= 1;
+        set_ax_timeout(el);
+        if is_secure_ax_element(el) {
+            return;
+        }
+        let role = copy_ax_attr_string(el, "AXRole").unwrap_or_default();
+        if role == "AXStaticText" {
+            if let Some(val) = copy_ax_attr_string(el, "AXValue") {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    if !out.is_empty() && !out.ends_with(' ') {
+                        out.push(' ');
+                    }
+                    out.push_str(trimmed);
+                }
+            }
+            return;
+        }
+        if let Some(children) = copy_ax_attr_raw(el, "AXChildren") {
+            if unsafe { CFGetTypeID(children.0) == CFArrayGetTypeID() } {
+                let count = unsafe { CFArrayGetCount(children.0) }.min(32);
+                for idx in 0..count {
+                    let child = unsafe { CFArrayGetValueAtIndex(children.0, idx) };
+                    if !child.is_null() {
+                        collect_static_text_bounded(child, depth + 1, out, budget);
+                    }
+                }
+            }
+        }
+    }
+
+    fn read_parent_paragraph_text(el: AXUIElementRef) -> Option<String> {
+        let parent = copy_ax_attr_raw(el, "AXParent")?;
+        set_ax_timeout(parent.0);
+        if is_secure_ax_element(parent.0) {
+            return None;
+        }
+        let p_role = copy_ax_attr_string(parent.0, "AXRole").unwrap_or_default();
+        if matches!(
+            p_role.as_str(),
+            "AXWebArea" | "AXWindow" | "AXApplication" | "AXScrollArea"
+        ) {
+            return None;
+        }
+        let mut para = String::new();
+        let mut budget = AX_PARAGRAPH_NODE_BUDGET;
+        collect_static_text_bounded(parent.0, 0, &mut para, &mut budget);
+        (!para.trim().is_empty()).then_some(para)
+    }
+
+    fn read_paragraph_text_around_leaf(leaf: AXUIElementRef, selected_text: &str) -> Option<String> {
+        set_ax_timeout(leaf);
+        if is_secure_ax_element(leaf) {
+            return None;
+        }
+        if let Some(leaf_val) = copy_ax_attr_string(leaf, "AXValue") {
+            if let Some(sentence) = extract_context_sentence(&leaf_val, selected_text) {
+                return Some(sentence);
+            }
+        }
+        let para = read_parent_paragraph_text(leaf)?;
+        extract_context_sentence(&para, selected_text)
+    }
+
+    fn read_ax_text_window_at_position(
+        owner_pid: Option<i32>,
+        cursor_logical: (f64, f64),
+    ) -> Option<String> {
+        let pid = owner_pid?;
+        let app_el = CfGuard(unsafe { AXUIElementCreateApplication(pid) });
+        if app_el.0.is_null() {
+            return None;
+        }
+        set_ax_timeout(app_el.0);
+        let mut hit_raw: AXUIElementRef = std::ptr::null();
+        let err = unsafe {
+            AXUIElementCopyElementAtPosition(
+                app_el.0,
+                cursor_logical.0 as f32,
+                cursor_logical.1 as f32,
+                &mut hit_raw,
+            )
+        };
+        if err != K_AX_ERROR_SUCCESS || hit_raw.is_null() {
+            return None;
+        }
+        let hit_el = CfGuard(hit_raw);
+        set_ax_timeout(hit_el.0);
+        if is_secure_ax_element(hit_el.0) {
+            return None;
+        }
+        let role = copy_ax_attr_string(hit_el.0, "AXRole").unwrap_or_default();
+        if role == "AXStaticText" {
+            if let Some(val) = copy_ax_attr_string(hit_el.0, "AXValue") {
+                if val.trim().len() >= 12 {
+                    return Some(val);
+                }
+            }
+            return read_parent_paragraph_text(hit_el.0);
+        }
+        let num_chars = copy_ax_attr_i64(hit_el.0, "AXNumberOfCharacters");
+        if matches!(num_chars, Some(total) if total > 0 && total <= AX_MAX_SAFE_FULL_VALUE_CHARS) {
+            return copy_ax_attr_string(hit_el.0, "AXValue");
+        }
+        None
+    }
+
+    fn ensure_manual_accessibility_once(pid: i32, app_el: AXUIElementRef) -> bool {
+        static ENABLED_PIDS: OnceLock<Mutex<HashSet<i32>>> = OnceLock::new();
+        let set = ENABLED_PIDS.get_or_init(|| Mutex::new(HashSet::new()));
+        if set.lock().is_ok_and(|guard| guard.contains(&pid)) {
+            return false;
+        }
+        let attr = create_cfstring("AXManualAccessibility");
+        if attr.0.is_null() {
+            return false;
+        }
+        let err = unsafe { AXUIElementSetAttributeValue(app_el, attr.0, K_CF_BOOLEAN_TRUE) };
+        if err == K_AX_ERROR_SUCCESS {
+            if let Ok(mut guard) = set.lock() {
+                if guard.len() > 256 {
+                    guard.clear();
+                }
+                guard.insert(pid);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn resolve_focused_element(owner_pid: Option<i32>) -> Option<CfGuard> {
+        let system_wide = CfGuard(unsafe { AXUIElementCreateSystemWide() });
+        if !system_wide.0.is_null() {
+            set_ax_timeout(system_wide.0);
+            if let Some(focused) = copy_ax_attr_raw(system_wide.0, "AXFocusedUIElement") {
+                return Some(focused);
+            }
+        }
+        let pid = owner_pid?;
+        let app_el = CfGuard(unsafe { AXUIElementCreateApplication(pid) });
+        if app_el.0.is_null() {
+            return None;
+        }
+        set_ax_timeout(app_el.0);
+        if let Some(focused) = copy_ax_attr_raw(app_el.0, "AXFocusedUIElement") {
+            return Some(focused);
+        }
+        if ensure_manual_accessibility_once(pid, app_el.0) {
+            std::thread::sleep(MANUAL_AX_SETTLE_DELAY);
+            if let Some(focused) = copy_ax_attr_raw(app_el.0, "AXFocusedUIElement") {
+                return Some(focused);
+            }
+        }
+        None
+    }
+
+    fn read_context_via_selected_range(
+        el: AXUIElementRef,
+        num_chars: Option<i64>,
+        selected_text: &str,
+    ) -> Option<String> {
+        let sel_range = copy_ax_attr_range(el, "AXSelectedTextRange")?;
+        if sel_range.location < 0 || sel_range.location == CFIndex::MAX || sel_range.length <= 0 {
+            return None;
+        }
+        let start = sel_range
+            .location
+            .saturating_sub(AX_CONTEXT_WINDOW_RADIUS)
+            .max(0);
+        let mut end = sel_range
+            .location
+            .saturating_add(sel_range.length)
+            .saturating_add(AX_CONTEXT_WINDOW_RADIUS);
+        if let Some(total) = num_chars {
+            if total > 0 {
+                end = end.min(total as CFIndex);
+            }
+        }
+        if end <= start {
+            return None;
+        }
+        let window_range = CFRange {
+            location: start,
+            length: end - start,
+        };
+        let window = copy_ax_string_for_range(el, window_range)?;
+        extract_context_sentence(&window, selected_text)
+    }
+
+    fn read_context_via_text_marker_range(
+        el: AXUIElementRef,
+        selected_text: &str,
+    ) -> Option<String> {
+        let marker_range = copy_ax_attr_raw(el, "AXSelectedTextMarkerRange")?;
+        let start_marker = copy_start_marker(marker_range.0)?;
+        if let Some(leaf) = copy_ax_param_raw(el, "AXUIElementForTextMarker", start_marker.0) {
+            if let Some(sentence) = read_paragraph_text_around_leaf(leaf.0, selected_text) {
+                return Some(sentence);
+            }
+        }
+        let line_range =
+            copy_ax_param_raw(el, "AXLineTextMarkerRangeForTextMarker", start_marker.0)?;
+        let line_str = copy_ax_param_string(el, "AXStringForTextMarkerRange", line_range.0)?;
+        extract_context_sentence(&line_str, selected_text)
+    }
+
+    fn read_context_via_cursor_hit_test(
+        owner_pid: Option<i32>,
+        cursor_logical: Option<(f64, f64)>,
+        selected_text: &str,
+    ) -> Option<String> {
+        let window = read_ax_text_window_at_position(owner_pid, cursor_logical?)?;
+        extract_context_sentence(&window, selected_text)
+    }
+
+    fn read_context_via_bounded_ax_value(
+        el: AXUIElementRef,
+        role: Option<&str>,
+        num_chars: Option<i64>,
+        selected_text: &str,
+    ) -> Option<String> {
+        let allow_full_value = match (role, num_chars) {
+            (Some("AXStaticText"), _) => true,
+            (_, Some(total)) if total > 0 && total <= AX_MAX_SAFE_FULL_VALUE_CHARS => true,
+            _ => false,
+        };
+        if !allow_full_value {
+            return None;
+        }
+        let full_val = copy_ax_attr_string(el, "AXValue")?;
+        extract_context_sentence(&full_val, selected_text)
+    }
+
+    fn read_ax_context_sentence(
+        el: AXUIElementRef,
+        role: Option<&str>,
+        selected_text: &str,
+        owner_pid: Option<i32>,
+        cursor_logical: Option<(f64, f64)>,
+    ) -> Option<String> {
+        let num_chars = copy_ax_attr_i64(el, "AXNumberOfCharacters");
+        read_context_via_selected_range(el, num_chars, selected_text)
+            .or_else(|| read_context_via_text_marker_range(el, selected_text))
+            .or_else(|| read_context_via_cursor_hit_test(owner_pid, cursor_logical, selected_text))
+            .or_else(|| read_context_via_bounded_ax_value(el, role, num_chars, selected_text))
+    }
+
     pub fn read_ax_selected_text() -> AxSelectionRead {
+        read_ax_selected_text_with_hint(None, None)
+    }
+
+    fn read_ax_selected_text_with_hint(
+        owner_pid: Option<i32>,
+        cursor_logical: Option<(f64, f64)>,
+    ) -> AxSelectionRead {
         if !is_accessibility_trusted() {
             return AxSelectionRead::Unavailable;
         }
 
-        let system_wide = CfGuard(unsafe { AXUIElementCreateSystemWide() });
-        if system_wide.0.is_null() {
+        let Some(focused_el) = resolve_focused_element(owner_pid) else {
             return AxSelectionRead::Unavailable;
-        }
-
-        let attr_focused = create_cfstring("AXFocusedUIElement");
-        if attr_focused.0.is_null() {
-            return AxSelectionRead::Unavailable;
-        }
-
-        let mut focused_raw: CFTypeRef = std::ptr::null();
-        let focused_err = unsafe {
-            AXUIElementCopyAttributeValue(system_wide.0, attr_focused.0, &mut focused_raw)
         };
-        if focused_err != K_AX_ERROR_SUCCESS || focused_raw.is_null() {
-            return AxSelectionRead::Unavailable;
-        }
-        let focused_el = CfGuard(focused_raw);
+        set_ax_timeout(focused_el.0);
 
-        let attr_selected = create_cfstring("AXSelectedText");
-        if attr_selected.0.is_null() {
-            return AxSelectionRead::Unavailable;
+        if is_secure_ax_element(focused_el.0) {
+            return AxSelectionRead::ExplicitlyEmpty;
         }
+        let role = copy_ax_attr_string(focused_el.0, "AXRole");
 
-        let mut selected_raw: CFTypeRef = std::ptr::null();
-        let selected_err = unsafe {
-            AXUIElementCopyAttributeValue(focused_el.0, attr_selected.0, &mut selected_raw)
-        };
-        if selected_err != K_AX_ERROR_SUCCESS || selected_raw.is_null() {
-            let attr_role = create_cfstring("AXRole");
-            if !attr_role.0.is_null() {
-                let mut role_raw: CFTypeRef = std::ptr::null();
-                let role_err = unsafe {
-                    AXUIElementCopyAttributeValue(focused_el.0, attr_role.0, &mut role_raw)
-                };
-                if role_err == K_AX_ERROR_SUCCESS && !role_raw.is_null() {
-                    let role_val = CfGuard(role_raw);
-                    if unsafe { CFGetTypeID(role_val.0) == CFStringGetTypeID() } {
-                        if let Some(role_name) = cfstring_to_string(role_val.0) {
-                            if is_non_selectable_ax_role(role_name.trim()) {
-                                return AxSelectionRead::ExplicitlyEmpty;
-                            }
+        let direct_selected = copy_ax_attr_string(focused_el.0, "AXSelectedText");
+        let selected_text = match &direct_selected {
+            Some(s) if !s.trim().is_empty() => Some(s.clone()),
+            _ => copy_ax_attr_raw(focused_el.0, "AXSelectedTextMarkerRange").and_then(|mr| {
+                if let Some(start) = copy_start_marker(mr.0) {
+                    if let Some(leaf) =
+                        copy_ax_param_raw(focused_el.0, "AXUIElementForTextMarker", start.0)
+                    {
+                        set_ax_timeout(leaf.0);
+                        if is_secure_ax_element(leaf.0) {
+                            return None;
                         }
                     }
                 }
+                copy_ax_param_string(focused_el.0, "AXStringForTextMarkerRange", mr.0)
+                    .filter(|s| !s.trim().is_empty())
+            }),
+        };
+
+        let Some(raw_text) = selected_text else {
+            if let Some(role_name) = role.as_deref() {
+                if is_non_selectable_ax_role(role_name.trim()) {
+                    return AxSelectionRead::ExplicitlyEmpty;
+                }
+            }
+            if direct_selected.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                return AxSelectionRead::ExplicitlyEmpty;
             }
             return AxSelectionRead::Unavailable;
-        }
-        let selected_val = CfGuard(selected_raw);
-
-        let is_string = unsafe { CFGetTypeID(selected_val.0) == CFStringGetTypeID() };
-        if !is_string {
-            return AxSelectionRead::Unavailable;
-        }
-
-        let Some(raw_text) = cfstring_to_string(selected_val.0) else {
-            return AxSelectionRead::Unavailable;
         };
+
         let trimmed = raw_text.trim();
         if trimmed.is_empty() {
             AxSelectionRead::ExplicitlyEmpty
         } else {
-            AxSelectionRead::Selected(trimmed.to_string())
+            let context_sentence = read_ax_context_sentence(
+                focused_el.0,
+                role.as_deref(),
+                trimmed,
+                owner_pid,
+                cursor_logical,
+            );
+            AxSelectionRead::Selected(AxCapturedSelection {
+                text: trimmed.to_string(),
+                context_sentence,
+            })
         }
     }
 
@@ -959,8 +1538,16 @@ mod macos {
     }
 
     enum ResolvedCandidateKind {
-        Text(String),
-        Deferred { source_pid: Option<i32> },
+        Text {
+            text: String,
+            context_sentence: Option<String>,
+            source_app: Option<String>,
+        },
+        Deferred {
+            source_pid: Option<i32>,
+            source_app: Option<String>,
+            context_window: Option<String>,
+        },
     }
 
     fn handle_worker_dispatch(
@@ -1012,25 +1599,35 @@ mod macos {
                     return;
                 }
 
-                let candidate_kind = match read_ax_selected_text() {
-                    AxSelectionRead::ExplicitlyEmpty => return,
-                    AxSelectionRead::Selected(text) => {
-                        if !is_analyzable_selection(&text) {
-                            return;
-                        }
-                        ResolvedCandidateKind::Text(text)
-                    }
-                    AxSelectionRead::Unavailable => {
-                        if let Some(name) = owner.owner_name.as_deref() {
-                            if is_non_text_window_owner(name.trim()) {
+                let source_app = owner.owner_name.clone();
+                let candidate_kind =
+                    match read_ax_selected_text_with_hint(owner.pid, Some(dispatch.event_logical)) {
+                        AxSelectionRead::ExplicitlyEmpty => return,
+                        AxSelectionRead::Selected(captured) => {
+                            if !is_analyzable_selection(&captured.text) {
                                 return;
                             }
+                            ResolvedCandidateKind::Text {
+                                text: captured.text,
+                                context_sentence: captured.context_sentence,
+                                source_app,
+                            }
                         }
-                        ResolvedCandidateKind::Deferred {
-                            source_pid: owner.pid,
+                        AxSelectionRead::Unavailable => {
+                            if let Some(name) = owner.owner_name.as_deref() {
+                                if is_non_text_window_owner(name.trim()) {
+                                    return;
+                                }
+                            }
+                            let context_window =
+                                read_ax_text_window_at_position(owner.pid, dispatch.event_logical);
+                            ResolvedCandidateKind::Deferred {
+                                source_pid: owner.pid,
+                                source_app,
+                                context_window,
+                            }
                         }
-                    }
-                };
+                    };
 
                 let app_main = app.clone();
                 let assistant_main = Arc::clone(assistant);
@@ -1052,22 +1649,39 @@ mod macos {
 
                     let cursor = resolve_physical_cursor(&pill, dispatch.event_logical);
                     let (pending, preview_text) = match candidate_kind {
-                        ResolvedCandidateKind::Text(text) => (
+                        ResolvedCandidateKind::Text {
+                            text,
+                            context_sentence,
+                            source_app,
+                        } => (
                             PendingSelection::Resolved {
                                 text: text.clone(),
+                                context_sentence,
+                                source_app,
                                 cursor,
                             },
                             Some(text),
                         ),
-                        ResolvedCandidateKind::Deferred { source_pid } => (
-                            PendingSelection::DeferredCopy { cursor, source_pid },
+                        ResolvedCandidateKind::Deferred {
+                            source_pid,
+                            source_app,
+                            context_window,
+                        } => (
+                            PendingSelection::DeferredCopy {
+                                cursor,
+                                source_pid,
+                                source_app,
+                                context_window,
+                            },
                             None,
                         ),
                     };
 
+                    let recommended_mode = recommend_selection_mode(preview_text.as_deref());
                     let generation = assistant_main.record_pending(pending);
                     let payload = SelectionCandidatePayload {
                         preview_text,
+                        recommended_mode,
                         cursor,
                     };
                     let _ = app_main.emit(SELECTION_CANDIDATE_EVENT, &payload);
@@ -1339,14 +1953,50 @@ mod tests {
             "The book Maya recommended won a prize."
         ));
         assert!(is_analyzable_selection("  syntax  "));
+        assert!(is_analyzable_selection("ok"));
+        assert!(is_analyzable_selection("run"));
+        assert!(is_analyzable_selection("a"));
+        assert!(is_analyzable_selection("I"));
+        assert!(is_analyzable_selection("I'm"));
         assert!(is_analyzable_selection(&"a".repeat(2_400)));
 
         assert!(!is_analyzable_selection(""));
         assert!(!is_analyzable_selection("   \n\t  "));
         assert!(!is_analyzable_selection("2026"));
-        assert!(!is_analyzable_selection("ok"));
+        assert!(!is_analyzable_selection("x"));
+        assert!(!is_analyzable_selection("a1"));
         assert!(!is_analyzable_selection("纯中文界面标签 123"));
+        assert!(!is_analyzable_selection("纯中文 ok"));
         assert!(!is_analyzable_selection(&"a".repeat(2_401)));
+    }
+
+    #[test]
+    fn recommend_selection_mode_distinguishes_words_phrases_and_sentences() {
+        assert_eq!(recommend_selection_mode(Some("bank")), SelectionMode::Word);
+        assert_eq!(
+            recommend_selection_mode(Some("bite the bullet")),
+            SelectionMode::Word
+        );
+        assert_eq!(
+            recommend_selection_mode(Some("We sat on the river bank.")),
+            SelectionMode::Grammar
+        );
+        assert_eq!(
+            recommend_selection_mode(Some("Done.")),
+            SelectionMode::Grammar
+        );
+        assert_eq!(recommend_selection_mode(None), SelectionMode::Grammar);
+    }
+
+    #[test]
+    fn extract_context_sentence_isolates_surrounding_sentence() {
+        let window =
+            "First sentence here. The board refused to sanction the overrun. Next sentence follows.";
+        assert_eq!(
+            extract_context_sentence(window, "sanction").as_deref(),
+            Some("The board refused to sanction the overrun.")
+        );
+        assert_eq!(extract_context_sentence("sanction", "sanction"), None);
     }
 
     #[test]
@@ -1358,6 +2008,8 @@ mod tests {
 
         let gen1 = state.record_pending(PendingSelection::Resolved {
             text: "First selected sentence.".into(),
+            context_sentence: None,
+            source_app: Some("Google Chrome".into()),
             cursor: Point { x: 120, y: 200 },
         });
         assert!(state.has_pending());
@@ -1365,6 +2017,8 @@ mod tests {
         let gen2 = state.record_pending(PendingSelection::DeferredCopy {
             cursor: Point { x: 340, y: 420 },
             source_pid: Some(4242),
+            source_app: Some("Obsidian".into()),
+            context_window: None,
         });
         assert!(gen2 > gen1);
         assert!(state.has_pending_fast());
@@ -1379,12 +2033,16 @@ mod tests {
 
         let gen3 = state.record_pending(PendingSelection::Resolved {
             text: "Confirmed sentence.".into(),
+            context_sentence: Some("Confirmed sentence.".into()),
+            source_app: None,
             cursor: Point { x: 90, y: 110 },
         });
         assert_eq!(
             state.take_pending(),
             Some(PendingSelection::Resolved {
                 text: "Confirmed sentence.".into(),
+                context_sentence: Some("Confirmed sentence.".into()),
+                source_app: None,
                 cursor: Point { x: 90, y: 110 },
             })
         );
@@ -1394,6 +2052,8 @@ mod tests {
         let gen4 = state.record_pending(PendingSelection::DeferredCopy {
             cursor: Point { x: 50, y: 60 },
             source_pid: None,
+            source_app: None,
+            context_window: None,
         });
         assert!(state.set_popup_enabled(false));
         assert!(!state.is_popup_enabled());

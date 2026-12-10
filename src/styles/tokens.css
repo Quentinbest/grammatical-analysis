@@ -1347,16 +1347,23 @@ html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
 .selection-pill-action {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  border: none;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: #f3f4f6;
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 4px;
+  padding: 3px 7px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.selection-pill-action.is-recommended {
+  background: rgba(96, 165, 250, 0.22);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: #dbeafe;
 }
 
 .selection-pill-action svg {
@@ -1366,6 +1373,13 @@ html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
 
 .selection-pill-action:hover {
   color: #93c5fd;
+}
+
+.selection-pill-divider {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
 }
 
 .selection-pill-dismiss {

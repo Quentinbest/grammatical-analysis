@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import {
+  formatWordLookupsAsAnkiTsv,
+  formatWordLookupsAsMarkdown,
+} from "../exportWordLookups.ts";
+import { type WordLookupEntry, parseWordContextCard } from "../wordLookup.ts";
+
+describe("parseWordContextCard", () => {
+  it("parses valid JSON with or without markdown fences", () => {
+    const fenced =
+      '```json\n{"word":"sanction","lemma":"sanction","pos":"v.","context_meaning":"批准；认可","note":"在句中表示董事会拒绝批准预算超支。"}\n```';
+    const card = parseWordContextCard(fenced, "sanction");
+    expect(card).toEqual({
+      kind: "structured",
+      word: "sanction",
+      lemma: "sanction",
+      pos: "v.",
+      contextMeaning: "批准；认可",
+      note: "在句中表示董事会拒绝批准预算超支。",
+    });
+  });
+
+  it("falls back cleanly when JSON is malformed or missing context_meaning", () => {
+    const malformed = parseWordContextCard("{not json", "bank");
+    expect(malformed.kind).toBe("fallback");
+    expect(malformed.word).toBe("bank");
+
+    const missing = parseWordContextCard('{"word":"bank","lemma":"bank"}', "bank");
+    expect(missing.kind).toBe("fallback");
+    if (missing.kind === "fallback") {
+      expect(missing.parseError).toContain("context_meaning");
+    }
+  });
+});
+
+describe("exportWordLookups", () => {
+  const sampleEntries: readonly WordLookupEntry[] = [
+    {
+      id: "wl-1",
+      word: "sanction",
+      wordLower: "sanction",
+      lemma: "sanction",
+      contextNote: "批准；认可\n用于正式场合",
+      sourceSentence: "The board refused to sanction\tthe overrun | urgently.",
+      sourceApp: "Google Chrome",
+      lookupCount: 3,
+      firstLookedUpAt: 1700000000000,
+      lastLookedUpAt: 1700000005000,
+    },
+  ];
+
+  it("formats Anki TSV with escaped tabs, quotes, HTML angle brackets, and newlines", () => {
+    const tsv = formatWordLookupsAsAnkiTsv([
+      {
+        ...sampleEntries[0]!,
+        sourceSentence: 'The <board> refused to "sanction"\tthe overrun | urgently.',
+      },
+    ]);
+    expect(tsv).toBe(
+      "sanction\tsanction\t批准；认可<br>用于正式场合\tThe &lt;board&gt; refused to &quot;sanction&quot; the overrun | urgently.\tGoogle Chrome\t3",
+    );
+  });
+
+  it("formats Markdown table with escaped pipes and single-line cells", () => {
+    const md = formatWordLookupsAsMarkdown(sampleEntries);
+    const lines = md.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toContain("批准；认可 用于正式场合");
+    expect(lines[2]).toContain("The board refused to sanction\tthe overrun \\| urgently.");
+    expect(lines[2]).toContain("| 3 |");
+  });
+});

@@ -522,10 +522,10 @@ describe("SettingsDrawer and App regressions", () => {
     expect(secretInput?.value).toBe("");
   });
 
-  it("renders SelectionPill and dispatches confirm_selection_pill and dismiss_selection_pill", async () => {
-    const invokedCmds: string[] = [];
-    invokeMock.mockImplementation(async (cmd: string) => {
-      invokedCmds.push(cmd);
+  it("renders dual-option SelectionPill and dispatches word, grammar, and dismiss commands", async () => {
+    const invokedCalls: Array<{ cmd: string; args: unknown }> = [];
+    invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
+      invokedCalls.push({ cmd, args });
       return undefined;
     });
 
@@ -534,10 +534,18 @@ describe("SettingsDrawer and App regressions", () => {
     });
     await flushMicrotasks();
 
-    const confirmBtn = container.querySelector<HTMLButtonElement>(".selection-pill-action");
-    expect(confirmBtn?.textContent).toBe("句型分析");
+    const wordBtn = container.querySelector<HTMLButtonElement>(
+      '.selection-pill-action[data-mode="word"]',
+    );
+    const grammarBtn = container.querySelector<HTMLButtonElement>(
+      '.selection-pill-action[data-mode="grammar"]',
+    );
+    expect(wordBtn?.textContent).toBe("词语释义");
+    expect(grammarBtn?.textContent).toBe("句型分析");
+
     await act(async () => {
-      confirmBtn?.click();
+      wordBtn?.click();
+      grammarBtn?.click();
     });
 
     const dismissBtn = container.querySelector<HTMLButtonElement>(".selection-pill-dismiss");
@@ -545,6 +553,10 @@ describe("SettingsDrawer and App regressions", () => {
       dismissBtn?.click();
     });
 
-    expect(invokedCmds).toEqual(["confirm_selection_pill", "dismiss_selection_pill"]);
+    expect(invokedCalls).toEqual([
+      { cmd: "confirm_selection_pill", args: { mode: "word" } },
+      { cmd: "confirm_selection_pill", args: { mode: "grammar" } },
+      { cmd: "dismiss_selection_pill", args: undefined },
+    ]);
   });
 });
