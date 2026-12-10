@@ -6,6 +6,7 @@ import {
   type DictStatus,
   type FallbackWordContextCard,
   type OfflineLookupOutcome,
+  type PreviousWordLookup,
   type WordContextCard,
   type WordLookupEntry,
   type WordLookupStreamEvent,
@@ -18,6 +19,7 @@ export interface RunWordLookupParams {
   readonly contextSentence: string | null;
   readonly sourceApp: string | null;
   readonly providerId: ProviderId | null;
+  readonly forceRefresh?: boolean;
 }
 
 export interface WordLookupTransport {
@@ -39,6 +41,8 @@ export type WordLlmState =
       readonly card: WordContextCard;
       readonly rawJson: string;
       readonly latencyMs: number;
+      readonly cached?: boolean;
+      readonly modelLabel?: string;
     }
   | {
       readonly kind: "fallback";
@@ -58,6 +62,7 @@ export type WordLookupState =
       readonly sourceApp: string | null;
       readonly offline: OfflineLookupOutcome | null;
       readonly lookupCount: number | null;
+      readonly previousLookup: PreviousWordLookup | null;
       readonly llm: WordLlmState;
     };
 
@@ -66,6 +71,7 @@ export interface StartWordLookupArgs {
   readonly contextSentence?: string | null;
   readonly sourceApp?: string | null;
   readonly providerId: ProviderId | null;
+  readonly forceRefresh?: boolean;
 }
 
 export interface UseWordLookupOptions {
@@ -149,7 +155,13 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
   }, [options.transport, transport]);
 
   const start = useCallback(
-    async ({ word, contextSentence = null, sourceApp = null, providerId }: StartWordLookupArgs) => {
+    async ({
+      word,
+      contextSentence = null,
+      sourceApp = null,
+      providerId,
+      forceRefresh = false,
+    }: StartWordLookupArgs) => {
       const trimmed = word.trim();
       if (trimmed.length === 0) {
         return;
@@ -175,6 +187,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         sourceApp: sourceApp?.trim() ? sourceApp.trim() : null,
         offline: null,
         lookupCount: null,
+        previousLookup: null,
         llm: providerId ? { kind: "streaming", streamedText: "" } : { kind: "idle" },
       });
 
@@ -191,6 +204,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
                     ...prev,
                     offline: event.outcome,
                     lookupCount: event.lookupCount,
+                    previousLookup: event.previousLookup ?? null,
                   }
                 : prev,
             );
@@ -228,6 +242,8 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
                         card: parsed,
                         rawJson: event.rawJson,
                         latencyMs: event.latencyMs,
+                        cached: event.cached,
+                        modelLabel: event.modelLabel,
                       }
                     : {
                         kind: "fallback",
@@ -272,10 +288,11 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
             contextSentence: contextSentence?.trim() ? contextSentence.trim() : null,
             sourceApp: sourceApp?.trim() ? sourceApp.trim() : null,
             providerId,
+            forceRefresh,
           },
           handleEvent,
         );
-        if (activeRequestIdRef.current === requestId && !providerId) {
+        if (activeRequestIdRef.current === requestId && !providerId && !receivedTerminal) {
           activeRequestIdRef.current = null;
         }
       } catch (err) {
@@ -341,6 +358,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         sourceApp: entry.sourceApp || null,
         offline: null,
         lookupCount: entry.lookupCount,
+        previousLookup: null,
         llm: llmState,
       });
 

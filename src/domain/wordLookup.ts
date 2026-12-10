@@ -15,10 +15,30 @@ export interface OfflineDictEntry {
   readonly matchedLemma: string | null;
   readonly phonetic: string;
   readonly translation: string;
+  readonly definition?: string;
+  readonly exchange?: string;
   readonly pos: string;
   readonly collins: number;
   readonly oxford: boolean;
   readonly tag: string;
+}
+
+export interface PreviousWordLookup {
+  readonly sourceApp: string;
+  readonly lastSeenAt: number;
+  readonly sourceSentence: string | null;
+}
+
+export interface WordLookupContextEntry {
+  readonly id: string;
+  readonly wordLower: string;
+  readonly contextHash: string;
+  readonly sourceSentence: string;
+  readonly contextNote: string;
+  readonly sourceApp: string;
+  readonly seenCount: number;
+  readonly firstSeenAt: number;
+  readonly lastSeenAt: number;
 }
 
 export type OfflineLookupOutcome =
@@ -50,9 +70,16 @@ export type WordLookupStreamEvent =
       readonly outcome: OfflineLookupOutcome;
       readonly dictStatus: DictStatus;
       readonly lookupCount: number | null;
+      readonly previousLookup?: PreviousWordLookup | null;
     }
   | { readonly kind: "token-delta"; readonly chunk: string }
-  | { readonly kind: "completed"; readonly rawJson: string; readonly latencyMs: number }
+  | {
+      readonly kind: "completed";
+      readonly rawJson: string;
+      readonly latencyMs: number;
+      readonly cached?: boolean;
+      readonly modelLabel?: string;
+    }
   | { readonly kind: "failed"; readonly code: string; readonly message: string };
 
 export interface WordLookupEntry {
