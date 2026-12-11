@@ -447,9 +447,9 @@ function StructuredCardView({
     const onScroll = () => {
       recomputePopoverPosition();
     };
-    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
     return () => {
-      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("scroll", onScroll, { capture: true });
     };
   }, [activeId, hasActiveNote, recomputePopoverPosition]);
 
