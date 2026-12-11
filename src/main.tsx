@@ -4,17 +4,20 @@ import { App } from "./App.tsx";
 import { SelectionPill } from "./components/SelectionPill/index.ts";
 import { SettingsWindow } from "./components/SettingsWindow/index.ts";
 import { WordPopover } from "./components/WordPopover/index.ts";
+import { isTauriRuntime } from "./domain/windowAppearance.ts";
 
 const windowView =
   typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("view") : null;
 
-if (
-  (windowView === "selection-pill" ||
+if (typeof document !== "undefined") {
+  document.documentElement.dataset.runtime = isTauriRuntime() ? "tauri" : "web";
+  if (
+    windowView === "selection-pill" ||
     windowView === "word-popover" ||
-    windowView === "settings") &&
-  typeof document !== "undefined"
-) {
-  document.documentElement.dataset.windowView = windowView;
+    windowView === "settings"
+  ) {
+    document.documentElement.dataset.windowView = windowView;
+  }
 }
 
 const rootEl = document.getElementById("root");

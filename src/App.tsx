@@ -15,13 +15,16 @@ import {
   type ActionId,
   type CardTheme,
   type CustomAction,
-  DEFAULT_THEME,
   type ProviderConfig,
   type ProviderId,
-  getThemeDefinition,
   isActionId,
-  isCardTheme,
 } from "./domain/types.ts";
+import {
+  applyDocumentTheme,
+  isTauriRuntime,
+  readStoredTheme,
+  syncNativeWindowTheme,
+} from "./domain/windowAppearance.ts";
 import type {
   SelectionMode,
   WordLookupEntry,
@@ -42,10 +45,6 @@ interface SelectionErrorEvent {
   readonly code: string;
   readonly message: string;
   readonly hotkey: string;
-}
-
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 function currentTauriWindow(): Window | null {
@@ -104,17 +103,6 @@ function renderCustomHtmlTemplate(
     /\{\{(sourceText|meaning|content)\}\}/g,
     (match) => values[match] ?? match,
   );
-}
-
-const THEME_STORAGE_KEY = "ga.cardTheme";
-
-function readStoredTheme(): CardTheme {
-  try {
-    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isCardTheme(stored) ? stored : DEFAULT_THEME;
-  } catch {
-    return DEFAULT_THEME;
-  }
 }
 
 export function App() {
@@ -340,17 +328,8 @@ export function App() {
   });
 
   useEffect(() => {
-    document.documentElement.dataset.cardTheme = theme;
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {}
-    const appWindow = currentTauriWindow();
-    if (!appWindow) {
-      return;
-    }
-    const themeDef = getThemeDefinition(theme);
-    void appWindow.setTheme(themeDef.nativeTheme).catch(() => {});
-    void appWindow.setBackgroundColor(themeDef.windowBackground).catch(() => {});
+    applyDocumentTheme(theme, { persist: true });
+    syncNativeWindowTheme(theme);
   }, [theme]);
 
   useEffect(() => {
