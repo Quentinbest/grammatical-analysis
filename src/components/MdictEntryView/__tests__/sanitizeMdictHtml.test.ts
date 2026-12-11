@@ -85,7 +85,7 @@ describe("sanitizeMdictHtml", () => {
     expect(formatShortDictLabel("Dictionary.mdx", "/tmp/Dictionary.mdx")).toBe("Dictionary");
   });
 
-  it("emits a warm-paper reading inset card across dark and light themes while preserving publisher HTML", () => {
+  it("emits a warm-paper reading inset card before publisher HTML and neutralizes dark media queries", () => {
     const darkHostCss = buildMdictThemeOverrideCss("oxford-navy");
     expect(darkHostCss).toContain("background: rgba(247, 245, 240, 0.96) !important");
     expect(darkHostCss).toContain("color: #1f2328 !important");
@@ -96,6 +96,13 @@ describe("sanitizeMdictHtml", () => {
     expect(lightHostCss).toContain("background: rgba(247, 245, 240, 0.96) !important");
     expect(lightHostCss).toContain("color-scheme: light");
 
+    const safe = sanitizeMdictHtml(
+      "<style>@media (prefers-color-scheme: dark) { .entry { color: #f0f0f0; } }</style><div class='entry'>hi</div>",
+      "mdx-1",
+    );
+    expect(safe).not.toContain("prefers-color-scheme: dark");
+    expect(safe).toContain("(max-width: 0px)");
+
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -103,7 +110,7 @@ describe("sanitizeMdictHtml", () => {
       root.render(
         createElement(MdictEntryView, {
           dictId: "mdx-1",
-          html: '<style>.pos { color: #003366; }</style><div class="pos" style="color: #222222;">Entry</div>',
+          html: '<style>a { color: rgb(204, 0, 0); } img { height: 14px; max-width: 14px; }</style><a href="entry://test">link</a><img src="icon.png" />',
           theme: "oxford-navy",
         }),
       );
@@ -111,8 +118,12 @@ describe("sanitizeMdictHtml", () => {
     const host = container.querySelector(".mdict-shadow-host") as HTMLElement | null;
     const styles = host?.shadowRoot?.querySelectorAll("style") ?? [];
     expect(styles.length).toBe(2);
-    expect(styles[1]?.textContent).toContain("background: rgba(247, 245, 240, 0.96) !important");
-    expect(host?.shadowRoot?.querySelector(".pos")?.getAttribute("style")).toContain("#222222");
+    expect(styles[0]?.textContent).toContain("background: rgba(247, 245, 240, 0.96) !important");
+    const anchor = host?.shadowRoot?.querySelector("a") as HTMLAnchorElement;
+    const img = host?.shadowRoot?.querySelector("img") as HTMLImageElement;
+    expect(getComputedStyle(anchor).color).toBe("rgb(204, 0, 0)");
+    expect(getComputedStyle(img).height).toBe("14px");
+    expect(getComputedStyle(img).maxWidth).toBe("14px");
 
     act(() => {
       root.unmount();

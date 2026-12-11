@@ -7,6 +7,8 @@ const EXTERNAL_OR_SPECIAL_URI_RE =
 const ALLOWED_MDICT_URI_RE =
   /^(?:(?:https?|mdict|entry|sound|data|blob|mailto):|#|(?![a-z][a-z0-9+.-]*:))/i;
 
+const PREFERS_DARK_MEDIA_RE = /\(\s*prefers-color-scheme\s*:\s*dark\s*\)/gi;
+
 export function buildMdictAssetUrl(dictId: string, assetPath: string): string {
   const clean = assetPath.replaceAll("\\", "/").replace(/^(?:\.\/|\/)+/, "");
   return `mdict://localhost/${encodeURIComponent(dictId)}/${clean}`;
@@ -25,6 +27,13 @@ export function sanitizeMdictHtml(rawHtml: string, dictId: string): string {
   }
   const tpl = document.createElement("template");
   tpl.innerHTML = purified;
+  const styles = tpl.content.querySelectorAll("style");
+  for (const styleEl of styles) {
+    if (styleEl.textContent && PREFERS_DARK_MEDIA_RE.test(styleEl.textContent)) {
+      PREFERS_DARK_MEDIA_RE.lastIndex = 0;
+      styleEl.textContent = styleEl.textContent.replace(PREFERS_DARK_MEDIA_RE, "(max-width: 0px)");
+    }
+  }
   const elements = tpl.content.querySelectorAll("[src], [href]");
   for (const el of elements) {
     for (const attr of ["src", "href"] as const) {

@@ -14,9 +14,76 @@ function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+interface ShadowSelectableRoot extends ShadowRoot {
+  getSelection?: () => Selection | null;
+}
+
+export function hasNonEmptySelection(container: HTMLElement | null): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const selection = window.getSelection();
+  if (selection) {
+    if (selection.toString().trim().length > 0) {
+      return true;
+    }
+    for (let i = 0; i < selection.rangeCount; i += 1) {
+      const range = selection.getRangeAt(i);
+      if (!range.collapsed && range.toString().trim().length > 0) {
+        return true;
+      }
+    }
+  }
+  if (!container) {
+    return false;
+  }
+  const shadowRoots: ShadowRoot[] = [];
+  for (const host of container.querySelectorAll(".mdict-shadow-host")) {
+    if (host.shadowRoot) {
+      shadowRoots.push(host.shadowRoot);
+      const shadowSel = (host.shadowRoot as ShadowSelectableRoot).getSelection?.();
+      if (shadowSel && shadowSel.toString().trim().length > 0) {
+        return true;
+      }
+    }
+  }
+  if (
+    shadowRoots.length > 0 &&
+    selection &&
+    typeof selection.getComposedRanges === "function"
+  ) {
+    const composed = selection.getComposedRanges({ shadowRoots });
+    for (const range of composed) {
+      if (!range.collapsed) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function WordPopover() {
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const shadowDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const wordLookup = useWordLookup({ requestIdPrefix: "wp-req-" });
+
+  const activeWord = wordLookup.state.kind === "active" ? wordLookup.state.word : null;
+  const activeRequestId = wordLookup.state.kind === "active" ? wordLookup.state.requestId : null;
+
+  const extraDicts = useExtraDictTabs({
+    word: activeWord,
+    theme: "oxford-navy",
+    onNavigateWord: (nextWord) => {
+      void wordLookup.start({
+        word: nextWord,
+        contextSentence: null,
+        sourceApp: null,
+        providerId: null,
+        expectLlm: true,
+      });
+    },
+  });
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -54,6 +121,7 @@ export function WordPopover() {
     void listen("word-popover://dismissed", () => {
       if (active) {
         wordLookup.reset();
+        extraDicts.handleSelectTab("ecdict");
       }
     }).then((fn) => {
       if (active) {
@@ -68,7 +136,7 @@ export function WordPopover() {
       unlistenLookup?.();
       unlistenDismissed?.();
     };
-  }, [wordLookup.reset, wordLookup.start]);
+  }, [extraDicts.handleSelectTab, wordLookup.reset, wordLookup.start]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -100,23 +168,6 @@ export function WordPopover() {
     void invoke("handoff_sentence_to_main", { sentence }).catch(() => {});
   }, []);
 
-  const activeWord = wordLookup.state.kind === "active" ? wordLookup.state.word : null;
-  const activeRequestId = wordLookup.state.kind === "active" ? wordLookup.state.requestId : null;
-
-  const extraDicts = useExtraDictTabs({
-    word: activeWord,
-    theme: "oxford-navy",
-    onNavigateWord: (nextWord) => {
-      void wordLookup.start({
-        word: nextWord,
-        contextSentence: null,
-        sourceApp: null,
-        providerId: null,
-        expectLlm: true,
-      });
-    },
-  });
-
   useEffect(() => {
     if (scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 0;
@@ -138,9 +189,25 @@ export function WordPopover() {
     }
   }, []);
 
-  const handleShellMouseUp = useCallback(() => {
-    const selectedText = window.getSelection()?.toString().trim() ?? "";
-    if (selectedText.length > 0 && isTauriRuntime()) {
+  const handleShellMouseDown = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    if (
+      event.button === 0 &&
+      event.target instanceof Element &&
+      event.target.closest(".mdict-shadow-host")
+    ) {
+      shadowDragStartRef.current = { x: event.clientX, y: event.clientY };
+    } else {
+      shadowDragStartRef.current = null;
+    }
+  }, []);
+
+  const handleShellMouseUp = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const dragStart = shadowDragStartRef.current;
+    shadowDragStartRef.current = null;
+    const draggedInShadow =
+      dragStart !== null &&
+      Math.hypot(event.clientX - dragStart.x, event.clientY - dragStart.y) >= 4;
+    if (isTauriRuntime() && (hasNonEmptySelection(shellRef.current) || draggedInShadow)) {
       void invoke("focus_word_popover").catch(() => {});
     }
   }, []);
@@ -161,7 +228,12 @@ export function WordPopover() {
       : null;
 
   return (
-    <div className="wp-shell" onMouseUp={handleShellMouseUp}>
+    <div
+      ref={shellRef}
+      className="wp-shell"
+      onMouseDown={handleShellMouseDown}
+      onMouseUp={handleShellMouseUp}
+    >
       <div className="wp-resize-inset" />
       <div className="wp-dragbar" onMouseDown={handleDragBarMouseDown}>
         <span className="wp-dragbar-meta">

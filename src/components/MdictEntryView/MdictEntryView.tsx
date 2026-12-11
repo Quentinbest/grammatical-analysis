@@ -35,7 +35,7 @@ export function MdictEntryView({
     const shadow = shadowRef.current;
     const safeHtml = sanitizeMdictHtml(html, dictId);
     const themeCss = buildMdictThemeOverrideCss(theme);
-    shadow.innerHTML = `${safeHtml}<style>${themeCss}</style>`;
+    shadow.innerHTML = `<style>${themeCss}</style>${safeHtml}`;
 
     const handleClick = (event: Event) => {
       const target = event.target;

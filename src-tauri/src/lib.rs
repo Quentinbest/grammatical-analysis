@@ -64,6 +64,53 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+fn neutralize_dark_media_query(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    let needle = "prefers-color-scheme";
+    if !lower.contains(needle) {
+        return css.to_string();
+    }
+    let bytes = css.as_bytes();
+    let lower_bytes = lower.as_bytes();
+    let mut out = String::with_capacity(css.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'(' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if lower_bytes[j..].starts_with(needle.as_bytes()) {
+                j += needle.len();
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b':' {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if lower_bytes[j..].starts_with(b"dark") {
+                        j += 4;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if j < bytes.len() && bytes[j] == b')' {
+                            out.push_str("(max-width: 0px)");
+                            i = j + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        let ch = css[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let migrations = vec![
@@ -108,12 +155,22 @@ pub fn run() {
             }
             let state = ctx.app_handle().state::<AppState>();
             match state.mdict.read_mdd_asset(&dict_id, &asset_path) {
-                Ok(Some((bytes, mime))) => response
-                    .status(200)
-                    .header("Content-Type", mime)
-                    .header("Cache-Control", "public, max-age=3600")
-                    .body(bytes)
-                    .unwrap(),
+                Ok(Some((bytes, mime))) => {
+                    let body = if mime.starts_with("text/css") {
+                        match std::str::from_utf8(&bytes) {
+                            Ok(css) => neutralize_dark_media_query(css).into_bytes(),
+                            Err(_) => bytes,
+                        }
+                    } else {
+                        bytes
+                    };
+                    response
+                        .status(200)
+                        .header("Content-Type", mime)
+                        .header("Cache-Control", "public, max-age=3600")
+                        .body(body)
+                        .unwrap()
+                }
                 _ => response.status(404).body(b"not found".to_vec()).unwrap(),
             }
         })
@@ -313,4 +370,18 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::neutralize_dark_media_query;
+
+    #[test]
+    fn neutralizes_prefers_color_scheme_dark_in_mdd_css_while_keeping_light_rules() {
+        let css = "@media screen and (prefers-color-scheme: dark) { .entry { color: #f0f0f0; } } @media (prefers-color-scheme: light) { .entry { color: #111; } }";
+        let out = neutralize_dark_media_query(css);
+        assert!(!out.contains("prefers-color-scheme: dark"));
+        assert!(out.contains("@media screen and (max-width: 0px)"));
+        assert!(out.contains("@media (prefers-color-scheme: light)"));
+    }
 }
