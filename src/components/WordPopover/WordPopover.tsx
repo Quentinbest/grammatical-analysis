@@ -86,12 +86,6 @@ export function WordPopover() {
   });
 
   useEffect(() => {
-    if (typeof document !== "undefined") {
-      document.documentElement.dataset.runtime = isTauriRuntime() ? "tauri" : "web";
-    }
-  }, []);
-
-  useEffect(() => {
     if (!isTauriRuntime()) {
       return;
     }

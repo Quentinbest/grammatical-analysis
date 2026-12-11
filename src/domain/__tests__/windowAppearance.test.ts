@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CARD_THEMES, DEFAULT_THEME } from "../themes.ts";
+import {
+  THEME_STORAGE_KEY,
+  applyDocumentTheme,
+  readStoredTheme,
+  syncNativeWindowTheme,
+} from "../windowAppearance.ts";
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
+describe("windowAppearance", () => {
+  let originalLocalStorageDescriptor: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    originalLocalStorageDescriptor = Object.getOwnPropertyDescriptor(window, "localStorage");
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      writable: true,
+      value: createMemoryStorage(),
+    });
+    delete document.documentElement.dataset.cardTheme;
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  });
+
+  afterEach(() => {
+    delete document.documentElement.dataset.cardTheme;
+    if (originalLocalStorageDescriptor) {
+      Object.defineProperty(window, "localStorage", originalLocalStorageDescriptor);
+    } else {
+      Reflect.deleteProperty(window, "localStorage");
+    }
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  });
+
+  it("readStoredTheme returns stored valid theme and falls back to default when missing, invalid, or throwing", () => {
+    expect(readStoredTheme()).toBe(DEFAULT_THEME);
+
+    for (const def of CARD_THEMES) {
+      window.localStorage.setItem(THEME_STORAGE_KEY, def.id);
+      expect(readStoredTheme()).toBe(def.id);
+    }
+
+    window.localStorage.setItem(THEME_STORAGE_KEY, "legacy-dark");
+    expect(readStoredTheme()).toBe(DEFAULT_THEME);
+
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("storage blocked");
+      },
+    });
+    expect(readStoredTheme()).toBe(DEFAULT_THEME);
+  });
+
+  it("applyDocumentTheme updates dataset and only persists to localStorage when persist is true", () => {
+    applyDocumentTheme("warm-paper");
+    expect(document.documentElement.dataset.cardTheme).toBe("warm-paper");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+
+    applyDocumentTheme("sage-study", { persist: false });
+    expect(document.documentElement.dataset.cardTheme).toBe("sage-study");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+
+    applyDocumentTheme("editorial-slate", { persist: true });
+    expect(document.documentElement.dataset.cardTheme).toBe("editorial-slate");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("editorial-slate");
+
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("quota exceeded");
+      },
+    });
+    expect(() => applyDocumentTheme("oxford-navy", { persist: true })).not.toThrow();
+    expect(document.documentElement.dataset.cardTheme).toBe("oxford-navy");
+  });
+
+  it("syncNativeWindowTheme no-ops outside Tauri runtime and syncs native theme + background color in Tauri", async () => {
+    const invokeMock = vi.fn();
+
+    expect(() => syncNativeWindowTheme("warm-paper")).not.toThrow();
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    Reflect.set(window, "__TAURI_INTERNALS__", {
+      invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+      metadata: {
+        currentWindow: { label: "settings" },
+      },
+    });
+
+    invokeMock.mockResolvedValue(undefined);
+    for (const def of CARD_THEMES) {
+      syncNativeWindowTheme(def.id);
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_theme", {
+        label: "settings",
+        value: def.nativeTheme,
+      });
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_background_color", {
+        label: "settings",
+        value: def.windowBackground,
+      });
+    }
+
+    invokeMock.mockReset();
+    invokeMock.mockRejectedValue(new Error("ipc rejected"));
+    expect(() => syncNativeWindowTheme("warm-paper")).not.toThrow();
+    await Promise.resolve();
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+  });
+});

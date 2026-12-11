@@ -1,31 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useState } from "react";
 import { buildDefaultProviders } from "../../domain/modelCatalog.ts";
 import {
   type CardTheme,
   type CustomAction,
-  DEFAULT_THEME,
   type ProviderConfig,
-  getThemeDefinition,
   isCardTheme,
 } from "../../domain/types.ts";
+import {
+  THEME_STORAGE_KEY,
+  applyDocumentTheme,
+  readStoredTheme,
+  syncNativeWindowTheme,
+} from "../../domain/windowAppearance.ts";
 import type { WordLookupEntry } from "../../domain/wordLookup.ts";
 import { type HistoryEntry, SettingsDrawer } from "../SettingsDrawer/index.ts";
 import "../../styles/tokens.css";
-
-const THEME_STORAGE_KEY = "ga.cardTheme";
-
-function readStoredTheme(): CardTheme {
-  try {
-    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    return isCardTheme(raw) ? raw : DEFAULT_THEME;
-  } catch {
-    return DEFAULT_THEME;
-  }
-}
 
 export function SettingsWindow() {
   const [theme, setTheme] = useState<CardTheme>(readStoredTheme);
@@ -58,13 +50,8 @@ export function SettingsWindow() {
   }, [loadAll]);
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-card-theme", theme);
-    const def = getThemeDefinition(theme);
-    try {
-      const win = getCurrentWindow();
-      void win.setTheme(def.nativeTheme).catch(() => {});
-      void win.setBackgroundColor(def.windowBackground).catch(() => {});
-    } catch {}
+    applyDocumentTheme(theme);
+    syncNativeWindowTheme(theme);
   }, [theme]);
 
   useEffect(() => {
