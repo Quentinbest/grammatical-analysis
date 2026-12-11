@@ -20,8 +20,12 @@
         "minWidth": 420,
         "minHeight": 340,
         "theme": "Dark",
-        "titleBarStyle": "Transparent",
-        "backgroundColor": "#10192a"
+        "titleBarStyle": "Overlay",
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["popover"],
+          "state": "active"
+        }
       },
       {
         "label": "selection-pill",
@@ -72,8 +76,12 @@
         "visible": false,
         "resizable": true,
         "theme": "Dark",
-        "titleBarStyle": "Transparent",
-        "backgroundColor": "#10192a"
+        "titleBarStyle": "Overlay",
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["popover"],
+          "state": "active"
+        }
       }
     ],
     "security": {

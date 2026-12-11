@@ -20,9 +20,15 @@ import {
   isActionId,
 } from "./domain/types.ts";
 import {
+  WINDOW_MATERIAL_STORAGE_KEY,
+  type WindowMaterial,
   applyDocumentTheme,
+  applyDocumentWindowMaterial,
   isTauriRuntime,
+  isWindowMaterial,
   readStoredTheme,
+  readStoredWindowMaterial,
+  syncNativeWindowMaterial,
   syncNativeWindowTheme,
 } from "./domain/windowAppearance.ts";
 import type {
@@ -107,6 +113,7 @@ function renderCustomHtmlTemplate(
 
 export function App() {
   const [theme, setTheme] = useState<CardTheme>(readStoredTheme);
+  const [windowMaterial, setWindowMaterial] = useState<WindowMaterial>(readStoredWindowMaterial);
   const [activeView, setActiveView] = useState<SelectionMode>("grammar");
   const [sentence, setSentence] = useState("");
   const [wordQuery, setWordQuery] = useState("");
@@ -331,6 +338,21 @@ export function App() {
     applyDocumentTheme(theme, { persist: true });
     syncNativeWindowTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    applyDocumentWindowMaterial(windowMaterial, { persist: true });
+    syncNativeWindowMaterial(windowMaterial);
+  }, [windowMaterial]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === WINDOW_MATERIAL_STORAGE_KEY && isWindowMaterial(event.newValue)) {
+        setWindowMaterial(event.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -649,8 +671,8 @@ export function App() {
 
   return (
     <div className="app-shell" data-card-theme={theme}>
-      <header className="app-topbar">
-        <div className="topbar-mode-row">
+      <header className="app-topbar" data-tauri-drag-region>
+        <div className="topbar-mode-row" data-tauri-drag-region>
           <div className="mode-segmented" role="tablist" aria-label="Workspace mode">
             <button
               type="button"
@@ -989,6 +1011,8 @@ export function App() {
       <SettingsDrawer
         isOpen={drawerOpen}
         theme={theme}
+        windowMaterial={windowMaterial}
+        onChangeWindowMaterial={setWindowMaterial}
         providers={providers}
         configuredKeyRefs={configuredKeyRefs}
         actions={actions}
