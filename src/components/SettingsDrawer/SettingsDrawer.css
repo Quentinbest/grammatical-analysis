@@ -966,6 +966,7 @@
 }
 
 .drawer-panel.is-standalone {
+  box-sizing: border-box;
   width: 100%;
   max-width: none;
   height: 100%;
@@ -973,7 +974,10 @@
   background: var(--glass-chrome-bg);
   border-left: none;
   box-shadow: none;
-  padding-top: 28px;
+}
+
+.drawer-panel.is-standalone .drawer-header {
+  padding-top: 34px;
 }
 
 .drawer-panel.is-standalone .drawer-body {

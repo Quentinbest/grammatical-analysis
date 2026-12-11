@@ -478,7 +478,7 @@ export function SettingsDrawer({
   const panel = (
     <aside className={`drawer-panel${standalone ? " is-standalone" : ""}`}>
       <header className="drawer-header" data-tauri-drag-region={standalone ? "" : undefined}>
-        <h2>Settings &amp; History</h2>
+        <h2 data-tauri-drag-region={standalone ? "" : undefined}>Settings &amp; History</h2>
         {standalone ? null : (
           <button type="button" className="app-btn" onClick={onClose}>
             Close

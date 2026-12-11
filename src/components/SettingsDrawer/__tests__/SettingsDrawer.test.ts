@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { App } from "../../../App.tsx";
 import { SelectionPill } from "../../SelectionPill/index.ts";
+import { SettingsDrawer } from "../SettingsDrawer.tsx";
 
 function setNativeValue(el: HTMLInputElement | HTMLSelectElement, value: string): void {
   const proto =
@@ -558,5 +559,36 @@ describe("SettingsDrawer and App regressions", () => {
       { cmd: "confirm_selection_pill", args: { mode: "grammar" } },
       { cmd: "dismiss_selection_pill", args: undefined },
     ]);
+  });
+
+  it("marks both standalone SettingsDrawer header and h2 title as Tauri Overlay drag regions", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(
+        createElement(SettingsDrawer, {
+          isOpen: true,
+          standalone: true,
+          theme: "oxford-navy",
+          providers: [],
+          configuredKeyRefs: [],
+          actions: [],
+          history: [],
+          onClose: () => {},
+          onSaveProvider: async () => {},
+          onSaveAction: async () => {},
+          onSelectHistory: () => {},
+          onRefreshHistory: async () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const header = container.querySelector<HTMLElement>(".drawer-panel.is-standalone .drawer-header");
+    const heading = container.querySelector<HTMLElement>(
+      ".drawer-panel.is-standalone .drawer-header h2",
+    );
+    expect(header?.hasAttribute("data-tauri-drag-region")).toBe(true);
+    expect(heading?.hasAttribute("data-tauri-drag-region")).toBe(true);
   });
 });
