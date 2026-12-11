@@ -10,21 +10,59 @@ pub const WORD_POPOVER_REQUEST_PREFIX: &str = "wp-req-";
 pub const WORD_POPOVER_DISMISSED_EVENT: &str = "word-popover://dismissed";
 
 #[cfg(target_os = "macos")]
-fn configure_macos_popover_window<R: Runtime>(window: &WebviewWindow<R>) {
-    use std::ffi::{c_char, c_void};
+mod macos_objc {
+    use std::ffi::{c_char, c_void, CStr};
+    use tauri::{Runtime, WebviewWindow};
 
     extern "C" {
         fn sel_registerName(name: *const c_char) -> *const c_void;
         fn objc_msgSend();
     }
 
-    let Ok(ns_win) = window.ns_window() else {
-        return;
-    };
-    if ns_win.is_null() {
-        return;
+    pub fn with_ns_window<R: Runtime>(
+        window: &WebviewWindow<R>,
+        action: unsafe fn(*mut c_void),
+    ) {
+        let Ok(ns_win) = window.ns_window() else {
+            return;
+        };
+        if ns_win.is_null() {
+            return;
+        }
+        unsafe { action(ns_win) };
     }
 
+    pub unsafe fn send_void(ns_win: *mut c_void, selector: &CStr) {
+        let sel = sel_registerName(selector.as_ptr());
+        let func: unsafe extern "C" fn(*mut c_void, *const c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        func(ns_win, sel);
+    }
+
+    pub unsafe fn send_usize(ns_win: *mut c_void, selector: &CStr, arg: usize) {
+        let sel = sel_registerName(selector.as_ptr());
+        let func: unsafe extern "C" fn(*mut c_void, *const c_void, usize) =
+            std::mem::transmute(objc_msgSend as *const ());
+        func(ns_win, sel, arg);
+    }
+
+    pub unsafe fn send_bool(ns_win: *mut c_void, selector: &CStr, arg: bool) {
+        let sel = sel_registerName(selector.as_ptr());
+        let func: unsafe extern "C" fn(*mut c_void, *const c_void, bool) =
+            std::mem::transmute(objc_msgSend as *const ());
+        func(ns_win, sel, arg);
+    }
+
+    pub unsafe fn send_ptr(ns_win: *mut c_void, selector: &CStr, arg: *const c_void) {
+        let sel = sel_registerName(selector.as_ptr());
+        let func: unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        func(ns_win, sel, arg);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn configure_macos_popover_window<R: Runtime>(window: &WebviewWindow<R>) {
     const NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES: usize = 1 << 0;
     const NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE: usize = 1 << 6;
     const NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
@@ -32,70 +70,25 @@ fn configure_macos_popover_window<R: Runtime>(window: &WebviewWindow<R>) {
         | NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE
         | NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY;
 
-    unsafe {
-        let sel_behavior = sel_registerName(c"setCollectionBehavior:".as_ptr());
-        let fn_behavior: unsafe extern "C" fn(*mut c_void, *const c_void, usize) =
-            std::mem::transmute(objc_msgSend as *const ());
-        fn_behavior(ns_win, sel_behavior, COLLECTION_BEHAVIOR);
-
-        let sel_hides = sel_registerName(c"setHidesOnDeactivate:".as_ptr());
-        let fn_hides: unsafe extern "C" fn(*mut c_void, *const c_void, bool) =
-            std::mem::transmute(objc_msgSend as *const ());
-        fn_hides(ns_win, sel_hides, false);
-
-        let sel_order = sel_registerName(c"orderFrontRegardless".as_ptr());
-        let fn_order: unsafe extern "C" fn(*mut c_void, *const c_void) =
-            std::mem::transmute(objc_msgSend as *const ());
-        fn_order(ns_win, sel_order);
-    }
+    macos_objc::with_ns_window(window, |ns_win| unsafe {
+        macos_objc::send_usize(ns_win, c"setCollectionBehavior:", COLLECTION_BEHAVIOR);
+        macos_objc::send_bool(ns_win, c"setHidesOnDeactivate:", false);
+        macos_objc::send_void(ns_win, c"orderFrontRegardless");
+    });
 }
 
 #[cfg(target_os = "macos")]
 pub fn invalidate_macos_window_shadow<R: Runtime>(window: &WebviewWindow<R>) {
-    use std::ffi::{c_char, c_void};
-
-    extern "C" {
-        fn sel_registerName(name: *const c_char) -> *const c_void;
-        fn objc_msgSend();
-    }
-
-    let Ok(ns_win) = window.ns_window() else {
-        return;
-    };
-    if ns_win.is_null() {
-        return;
-    }
-
-    unsafe {
-        let sel_invalidate = sel_registerName(c"invalidateShadow".as_ptr());
-        let fn_invalidate: unsafe extern "C" fn(*mut c_void, *const c_void) =
-            std::mem::transmute(objc_msgSend as *const ());
-        fn_invalidate(ns_win, sel_invalidate);
-    }
+    macos_objc::with_ns_window(window, |ns_win| unsafe {
+        macos_objc::send_void(ns_win, c"invalidateShadow");
+    });
 }
 
 #[cfg(target_os = "macos")]
 fn make_macos_window_key<R: Runtime>(window: &WebviewWindow<R>) {
-    use std::ffi::{c_char, c_void};
-
-    extern "C" {
-        fn sel_registerName(name: *const c_char) -> *const c_void;
-        fn objc_msgSend();
-    }
-
-    let Ok(ns_win) = window.ns_window() else {
-        return;
-    };
-    if ns_win.is_null() {
-        return;
-    }
-
-    unsafe {
-        let sel_make_key = sel_registerName(c"makeKeyAndOrderFront:".as_ptr());
-        let fn_make_key: unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void) =
-            std::mem::transmute(objc_msgSend as *const ());
-        fn_make_key(ns_win, sel_make_key, std::ptr::null());
-    }
+    macos_objc::with_ns_window(window, |ns_win| unsafe {
+        macos_objc::send_ptr(ns_win, c"makeKeyAndOrderFront:", std::ptr::null());
+    });
 }
 
 pub fn show_word_popover_near_cursor<R: Runtime>(

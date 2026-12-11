@@ -1,6 +1,6 @@
 .wp-shell {
   box-sizing: border-box;
-  width: 100vw;
+  width: 100%;
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -132,7 +132,6 @@
   gap: 12px;
 }
 
-/* Headword header — macOS Look Up serif typography */
 .wp-header {
   display: flex;
   flex-direction: column;
@@ -217,7 +216,6 @@
   color: #fbbf24;
 }
 
-/* Whisper context strip */
 .wp-context-strip {
   display: flex;
   flex-direction: column;
@@ -329,7 +327,6 @@
   cursor: not-allowed;
 }
 
-/* Look Up sections with 1px hairline rule */
 .wp-section {
   display: flex;
   flex-direction: column;
@@ -357,7 +354,6 @@
   color: rgba(255, 255, 255, 0.56);
 }
 
-/* LLM contextual explanation */
 .wp-llm-ready {
   display: flex;
   flex-direction: column;
@@ -449,7 +445,6 @@
   color: #fca5a5;
 }
 
-/* Look Up definitions (English & 简体中文) */
 .wp-sense-list {
   display: flex;
   flex-direction: column;
@@ -517,7 +512,6 @@
   text-decoration: underline;
 }
 
-/* Inflections */
 .wp-exchange-strip {
   display: flex;
   flex-wrap: wrap;
@@ -534,7 +528,6 @@
   margin-left: 3px;
 }
 
-/* Offline dictionary download & missing states */
 .wp-dict-box {
   display: flex;
   flex-direction: column;
@@ -577,7 +570,6 @@
   color: rgba(255, 255, 255, 0.64);
 }
 
-/* Extra dictionary body (Wiktionary / MDX) on dark glass */
 .wp-extra-dict {
   color: rgba(255, 255, 255, 0.90);
 }
@@ -627,7 +619,6 @@
   color: rgba(255, 255, 255, 0.68);
 }
 
-/* Fixed bottom segmented dictionary switcher */
 .wp-footer {
   flex-shrink: 0;
   padding: 8px 12px 10px;
