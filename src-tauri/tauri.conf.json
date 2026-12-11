@@ -10,6 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -41,16 +42,24 @@
         "label": "word-popover",
         "title": "Grammatical Analysis Lookup",
         "url": "index.html?view=word-popover",
-        "width": 440,
+        "width": 416,
         "height": 500,
+        "minWidth": 340,
+        "minHeight": 240,
         "visible": false,
         "decorations": false,
+        "transparent": true,
+        "theme": "Dark",
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": true,
         "focus": false,
         "shadow": true,
-        "backgroundColor": "#10192a"
+        "windowEffects": {
+          "effects": ["hudWindow"],
+          "state": "active",
+          "radius": 14
+        }
       },
       {
         "label": "settings",

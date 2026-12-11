@@ -34,7 +34,8 @@ use crate::os::hotkey::{
     SelectionCapturedPayload,
 };
 use crate::os::lookup_popover::{
-    hide_word_popover, show_word_popover_near_cursor, WORD_POPOVER_WINDOW_LABEL,
+    focus_word_popover_window, hide_word_popover, show_word_popover_near_cursor,
+    WORD_POPOVER_WINDOW_LABEL,
 };
 use crate::os::tray::show_and_focus_main;
 pub use crate::os::selection_monitor::SelectionAssistantStatus;
@@ -123,6 +124,29 @@ impl InFlightRegistry {
         if let Ok(mut map) = self.map.lock() {
             map.remove(request_id);
         }
+    }
+
+    pub fn cancel_with_prefix(&self, prefix: &str) -> usize {
+        let mut cancelled = 0;
+        if let Ok(mut map) = self.map.lock() {
+            let matching_keys: Vec<String> = map
+                .iter()
+                .filter_map(|(key, entry)| {
+                    if key.starts_with(prefix) && matches!(entry, InFlightEntry::Active(_)) {
+                        Some(key.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for key in matching_keys {
+                if let Some(InFlightEntry::Active(token)) = map.remove(&key) {
+                    token.cancel();
+                    cancelled += 1;
+                }
+            }
+        }
+        cancelled
     }
 }
 
@@ -235,6 +259,10 @@ impl AppState {
 
     fn cancel_word_in_flight(&self, request_id: &str) -> bool {
         self.word_in_flight.cancel(request_id)
+    }
+
+    pub fn cancel_word_in_flight_prefix(&self, prefix: &str) -> usize {
+        self.word_in_flight.cancel_with_prefix(prefix)
     }
 }
 
@@ -1149,6 +1177,11 @@ pub fn dismiss_word_popover(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn focus_word_popover(app: AppHandle) -> Result<(), String> {
+    focus_word_popover_window(&app)
+}
+
+#[tauri::command]
 pub fn handoff_sentence_to_main(sentence: String, app: AppHandle) -> Result<(), String> {
     hide_word_popover(&app);
     let cleaned = sentence.trim().to_string();
@@ -1381,5 +1414,27 @@ mod tests {
         let _first = state.http_client().expect("first http client init");
         assert!(state.http_client.get().is_some());
         let _second = state.http_client().expect("cached http client reuse");
+    }
+
+    #[test]
+    fn cancel_with_prefix_cancels_matching_active_entries_only() {
+        let storage = Arc::new(Storage::open_in_memory().expect("in-memory db"));
+        let state = AppState::new(storage);
+
+        let wp1 = CancellationToken::new();
+        let wp2 = CancellationToken::new();
+        let other = CancellationToken::new();
+
+        state.register_word_in_flight("wp-req-1", wp1.clone());
+        state.register_word_in_flight("wp-req-2", wp2.clone());
+        state.register_word_in_flight("word-req-1", other.clone());
+
+        let cancelled = state.cancel_word_in_flight_prefix("wp-req-");
+        assert_eq!(cancelled, 2);
+        assert!(wp1.is_cancelled());
+        assert!(wp2.is_cancelled());
+        assert!(!other.is_cancelled());
+
+        assert_eq!(state.cancel_word_in_flight_prefix("wp-req-"), 0);
     }
 }

@@ -98,7 +98,11 @@ export interface UseExtraDictTabsArgs {
   readonly onNavigateWord: (nextWord: string) => void;
 }
 
-export function useExtraDictTabs({ word, theme, onNavigateWord }: UseExtraDictTabsArgs) {
+export function useExtraDictTabs({
+  word,
+  theme,
+  onNavigateWord,
+}: UseExtraDictTabsArgs) {
   const [importedDicts, setImportedDicts] = useState<readonly ImportedDictRecord[]>([]);
   const [kaikkiStatus, setKaikkiStatus] = useState<DictStatus>({ kind: "missing" });
   const [activeTabId, setActiveTabId] = useState("ecdict");

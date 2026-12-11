@@ -1,0 +1,384 @@
+import { type FormEvent, Fragment, type ReactNode, useState } from "react";
+import type { DictStatus } from "../../domain/wordLookup.ts";
+import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
+import type { WordLookupState } from "../../hooks/useWordLookup.ts";
+
+const INITIAL_EN_DEF_LIMIT = 2;
+const INITIAL_ZH_GROUP_LIMIT = 3;
+
+export interface WordPopoverContentProps {
+  readonly state: Extract<WordLookupState, { readonly kind: "active" }>;
+  readonly dictStatus: DictStatus;
+  readonly activeDictTabId: string;
+  readonly onSpeak: (text: string) => void;
+  readonly onRetryLlm: () => void;
+  readonly onDownloadDict: () => void;
+  readonly onAnalyzeContextSentence: (sentence: string) => void;
+  readonly onSubmitManualContext: (sentence: string) => void;
+  readonly onRequestFocus?: () => void;
+  readonly renderExtraDictTab?: (tabId: string) => ReactNode;
+}
+
+function formatBytesMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function WordPopoverContent({
+  state,
+  dictStatus,
+  activeDictTabId,
+  onSpeak,
+  onRetryLlm,
+  onDownloadDict,
+  onAnalyzeContextSentence,
+  onSubmitManualContext,
+  onRequestFocus,
+  renderExtraDictTab,
+}: WordPopoverContentProps) {
+  const [showManualCtx, setShowManualCtx] = useState(false);
+  const [manualCtxDraft, setManualCtxDraft] = useState("");
+  const [enExpanded, setEnExpanded] = useState(false);
+  const [zhExpanded, setZhExpanded] = useState(false);
+
+  const offlineEntry = state.offline?.kind === "hit" ? state.offline.entry : null;
+  const {
+    displayLemma,
+    showLemmaArrow,
+    tags,
+    collinsStars,
+    posGroups,
+    inflections,
+    prevLookupText,
+    contextSegments,
+  } = buildWordLookupViewModel(state);
+
+  const allEnItems = posGroups.flatMap((group) =>
+    group.enDefs.map((def) => ({ pos: group.pos, def })),
+  );
+  const hasMoreEn = allEnItems.length > INITIAL_EN_DEF_LIMIT;
+  const visibleEnItems = enExpanded ? allEnItems : allEnItems.slice(0, INITIAL_EN_DEF_LIMIT);
+
+  const zhGroups = posGroups.filter((group) => group.zhSenses.length > 0);
+  const hasMoreZh = zhGroups.length > INITIAL_ZH_GROUP_LIMIT;
+  const visibleZhGroups = zhExpanded ? zhGroups : zhGroups.slice(0, INITIAL_ZH_GROUP_LIMIT);
+
+  const handleToggleManualCtx = () => {
+    setShowManualCtx((prev) => {
+      const next = !prev;
+      if (next) {
+        onRequestFocus?.();
+      }
+      return next;
+    });
+  };
+
+  const handleManualSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const cleaned = manualCtxDraft.trim();
+    if (!cleaned) {
+      return;
+    }
+    setShowManualCtx(false);
+    setManualCtxDraft("");
+    onSubmitManualContext(cleaned);
+  };
+
+  return (
+    <article className="wp-content" aria-label="Word lookup result">
+      <header className="wp-header">
+        <div className="wp-headword-row">
+          <h1 className="wp-headword">{state.word}</h1>
+          {showLemmaArrow ? <span className="wp-lemma">→ {displayLemma}</span> : null}
+          {offlineEntry?.phonetic ? (
+            <span className="wp-phonetic">/{offlineEntry.phonetic}/</span>
+          ) : null}
+          <button
+            type="button"
+            className="wp-speak-btn"
+            aria-label={`Pronounce ${state.word}`}
+            title="朗读发音"
+            onClick={() => onSpeak(state.word)}
+          >
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            </svg>
+          </button>
+        </div>
+
+        {tags.length > 0 || collinsStars > 0 ? (
+          <div className="wp-meta-row">
+            {tags.map((tag) => (
+              <span key={tag} className="wp-tag">
+                {tag.toUpperCase()}
+              </span>
+            ))}
+            {collinsStars > 0 ? (
+              <span className="wp-tag">
+                Collins <span className="wp-tag-stars">{"★".repeat(collinsStars)}</span>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </header>
+
+      {activeDictTabId !== "ecdict" && renderExtraDictTab ? (
+        <div className="wp-extra-dict">{renderExtraDictTab(activeDictTabId)}</div>
+      ) : (
+        <>
+          <section className="wp-context-strip">
+            {state.contextSentence ? (() => {
+              const ctxSentence = state.contextSentence;
+              return (
+                <>
+                  <p className="wp-context-quote">
+                    {contextSegments.map((seg, idx) =>
+                      seg.highlighted ? (
+                        <mark key={idx} className="wp-ctx-mark">
+                          {seg.text}
+                        </mark>
+                      ) : (
+                        <Fragment key={idx}>{seg.text}</Fragment>
+                      ),
+                    )}
+                  </p>
+                  <div className="wp-context-bar">
+                    <span className="wp-context-meta">
+                      {prevLookupText ?? (state.sourceApp ? `来源：${state.sourceApp}` : "")}
+                    </span>
+                    <button
+                      type="button"
+                      className="wp-link-btn"
+                      onClick={() => onAnalyzeContextSentence(ctxSentence)}
+                    >
+                      句型分析此句
+                    </button>
+                  </div>
+                </>
+              );
+            })() : (
+              <div className="wp-context-bar">
+                <span className="wp-context-meta">
+                  {prevLookupText ?? "未捕获原句，当前展示通用释义"}
+                </span>
+                <button
+                  type="button"
+                  className="wp-link-btn"
+                  onClick={handleToggleManualCtx}
+                >
+                  {showManualCtx ? "收起" : "+ 补充原句"}
+                </button>
+              </div>
+            )}
+
+            {showManualCtx ? (
+              <form className="wp-manual-form" onSubmit={handleManualSubmit}>
+                <input
+                  type="text"
+                  className="wp-manual-input"
+                  value={manualCtxDraft}
+                  onFocus={() => onRequestFocus?.()}
+                  onChange={(e) => setManualCtxDraft(e.target.value)}
+                  placeholder="粘贴包含该词的原句以获得语境精讲..."
+                  autoFocus
+                />
+                <button type="submit" className="wp-submit-btn" disabled={!manualCtxDraft.trim()}>
+                  精讲
+                </button>
+              </form>
+            ) : null}
+          </section>
+
+          <section className="wp-section" aria-live="polite">
+            <div className="wp-section-header">
+              <span className="wp-section-title">
+                语境精讲
+                {state.llm.kind === "ready" && state.llm.modelLabel
+                  ? ` · ${state.llm.modelLabel}`
+                  : ""}
+              </span>
+              {state.llm.kind === "streaming" ? (
+                <span className="wp-section-whisper">生成中…</span>
+              ) : state.llm.kind === "ready" ? (
+                <span className="wp-section-whisper">
+                  {state.llm.cached
+                    ? "本地缓存"
+                    : state.llm.latencyMs > 0
+                      ? `${state.llm.latencyMs} ms`
+                      : ""}
+                </span>
+              ) : null}
+            </div>
+
+            {state.llm.kind === "streaming" ? (
+              <div className="wp-llm-skeleton" aria-busy="true" aria-label="正在生成语境释义">
+                <div className="wp-skel-bar wp-skel-title" />
+                <div className="wp-skel-bar wp-skel-body" />
+                <div className="wp-skel-bar wp-skel-body-short" />
+              </div>
+            ) : null}
+
+            {state.llm.kind === "ready" ? (
+              <div className="wp-llm-ready">
+                <div className="wp-meaning-line">
+                  {state.llm.card.pos ? (
+                    <span className="wp-pos-badge">{state.llm.card.pos}</span>
+                  ) : null}
+                  <strong className="wp-context-meaning">{state.llm.card.contextMeaning}</strong>
+                </div>
+                {state.llm.card.note ? (
+                  <p className="wp-context-note">{state.llm.card.note}</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {state.llm.kind === "fallback" ? (
+              <div className="wp-inline-state">
+                <p className="wp-context-note">{state.llm.card.rawText}</p>
+                <button type="button" className="wp-link-btn" onClick={onRetryLlm}>
+                  重试
+                </button>
+              </div>
+            ) : null}
+
+            {state.llm.kind === "error" ? (
+              <div className="wp-inline-state wp-inline-error" role="alert">
+                <span>
+                  [{state.llm.code}] {state.llm.message}
+                </span>
+                <button type="button" className="wp-link-btn" onClick={onRetryLlm}>
+                  重试
+                </button>
+              </div>
+            ) : null}
+
+            {state.llm.kind === "idle" ? (
+              <div className="wp-inline-state">
+                <span>点击重新精讲可调用当前模型补充语境释义</span>
+                <button type="button" className="wp-link-btn" onClick={onRetryLlm}>
+                  重新精讲
+                </button>
+              </div>
+            ) : null}
+          </section>
+
+          {offlineEntry ? (
+            <>
+              {allEnItems.length > 0 ? (
+                <section className="wp-section">
+                  <div className="wp-section-header">
+                    <span className="wp-section-title">English</span>
+                  </div>
+                  <ul className="wp-en-sense-list">
+                    {visibleEnItems.map((item, idx) => (
+                      <li key={idx} className="wp-en-sense-item">
+                        {item.pos ? <span className="wp-en-pos">{item.pos}</span> : null}
+                        <span>{item.def}</span>
+                        {hasMoreEn && idx === visibleEnItems.length - 1 ? (
+                          <button
+                            type="button"
+                            className="wp-more-btn"
+                            onClick={() => setEnExpanded((v) => !v)}
+                          >
+                            {enExpanded ? "收起" : "more"}
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+
+              {zhGroups.length > 0 ? (
+                <section className="wp-section">
+                  <div className="wp-section-header">
+                    <span className="wp-section-title">简体中文</span>
+                  </div>
+                  <div className="wp-sense-list">
+                    {visibleZhGroups.map((group, idx) => (
+                      <div key={`${group.pos}-${idx}`} className="wp-sense-row">
+                        <span className="wp-sense-pos">{group.pos || "·"}</span>
+                        <span className="wp-sense-text">
+                          {group.zhSenses.join("；")}
+                          {hasMoreZh && idx === visibleZhGroups.length - 1 ? (
+                            <button
+                              type="button"
+                              className="wp-more-btn"
+                              onClick={() => setZhExpanded((v) => !v)}
+                            >
+                              {zhExpanded ? "收起" : "more"}
+                            </button>
+                          ) : null}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
+              {inflections.length > 0 ? (
+                <div className="wp-exchange-strip" aria-label="Word forms">
+                  {inflections.map((inf) => (
+                    <span key={inf.code} className="wp-exchange-item">
+                      {inf.label}
+                      <strong>{inf.value}</strong>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ) : dictStatus.kind === "downloading" ? (
+            <div className="wp-dict-box">
+              <div>
+                正在下载离线词典… {formatBytesMb(dictStatus.downloadedBytes)}
+                {dictStatus.totalBytes ? ` / ${formatBytesMb(dictStatus.totalBytes)}` : ""}
+              </div>
+              <div className="wp-progress-track">
+                <div
+                  className="wp-progress-fill"
+                  style={{
+                    width:
+                      dictStatus.totalBytes && dictStatus.totalBytes > 0
+                        ? `${Math.min(100, Math.round((dictStatus.downloadedBytes * 100) / dictStatus.totalBytes))}%`
+                        : "35%",
+                  }}
+                />
+              </div>
+            </div>
+          ) : state.offline?.kind === "dictionary-not-installed" ||
+            dictStatus.kind === "missing" ? (
+            <div className="wp-dict-box">
+              <span>尚未下载离线词典（约 6.3 MB，下载后支持毫秒级本地释义）</span>
+              <div>
+                <button type="button" className="wp-submit-btn" onClick={onDownloadDict}>
+                  下载离线词典
+                </button>
+              </div>
+            </div>
+          ) : dictStatus.kind === "error" ? (
+            <div className="wp-dict-box">
+              <span>词典下载失败：{dictStatus.message}</span>
+              <div>
+                <button type="button" className="wp-link-btn" onClick={onDownloadDict}>
+                  重试下载
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="wp-empty-text">离线词典未收录该词条，以上由模型语境精讲补充。</p>
+          )}
+        </>
+      )}
+    </article>
+  );
+}

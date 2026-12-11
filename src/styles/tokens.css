@@ -305,14 +305,14 @@
   --font-sent: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
 }
 
-html:not([data-window-view="selection-pill"]) {
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) {
   margin: 0;
   padding: 0;
   background: var(--frame-bg);
   color: var(--text-main);
 }
 
-html:not([data-window-view="selection-pill"]) body {
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) body {
   margin: 0;
   padding: 0;
   min-height: 100vh;
@@ -320,28 +320,36 @@ html:not([data-window-view="selection-pill"]) body {
   color: var(--text-main);
 }
 
-html:not([data-window-view="selection-pill"])::-webkit-scrollbar,
-html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar {
+[data-window-view="word-popover"],
+[data-window-view="word-popover"] body {
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"])::-webkit-scrollbar,
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-html:not([data-window-view="selection-pill"])::-webkit-scrollbar-track,
-html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-track,
-html:not([data-window-view="selection-pill"])::-webkit-scrollbar-corner,
-html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-corner {
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"])::-webkit-scrollbar-track,
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) ::-webkit-scrollbar-track,
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"])::-webkit-scrollbar-corner,
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) ::-webkit-scrollbar-corner {
   background: var(--frame-bg);
 }
 
-html:not([data-window-view="selection-pill"])::-webkit-scrollbar-thumb,
-html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb {
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"])::-webkit-scrollbar-thumb,
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) ::-webkit-scrollbar-thumb {
   background: var(--btn-bd);
   border-radius: 999px;
   border: 2px solid var(--frame-bg);
 }
 
-html:not([data-window-view="selection-pill"])::-webkit-scrollbar-thumb:hover,
-html:not([data-window-view="selection-pill"]) ::-webkit-scrollbar-thumb:hover {
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"])::-webkit-scrollbar-thumb:hover,
+html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) ::-webkit-scrollbar-thumb:hover {
   background: var(--text-sub);
 }
 

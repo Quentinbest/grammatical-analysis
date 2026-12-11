@@ -24,7 +24,9 @@ use crate::os::hotkey::{
     build_selection_error_payload, emit_selection_error, trigger_hotkey_capture, HotkeySpec,
     DEFAULT_HOTKEY, SECONDARY_HOTKEY,
 };
-use crate::os::lookup_popover::WORD_POPOVER_WINDOW_LABEL;
+#[cfg(target_os = "macos")]
+use crate::os::lookup_popover::invalidate_macos_window_shadow;
+use crate::os::lookup_popover::{hide_word_popover, WORD_POPOVER_WINDOW_LABEL};
 use crate::os::selection_monitor::{
     frontmost_app_identity, hide_pill_window, start_selection_monitor, SelectionAssistantState,
 };
@@ -60,6 +62,53 @@ fn hex_val(b: u8) -> Option<u8> {
         b'A'..=b'F' => Some(b - b'A' + 10),
         _ => None,
     }
+}
+
+fn neutralize_dark_media_query(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    let needle = "prefers-color-scheme";
+    if !lower.contains(needle) {
+        return css.to_string();
+    }
+    let bytes = css.as_bytes();
+    let lower_bytes = lower.as_bytes();
+    let mut out = String::with_capacity(css.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'(' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if lower_bytes[j..].starts_with(needle.as_bytes()) {
+                j += needle.len();
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b':' {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if lower_bytes[j..].starts_with(b"dark") {
+                        j += 4;
+                        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if j < bytes.len() && bytes[j] == b')' {
+                            out.push_str("(max-width: 0px)");
+                            i = j + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        let ch = css[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -106,12 +155,22 @@ pub fn run() {
             }
             let state = ctx.app_handle().state::<AppState>();
             match state.mdict.read_mdd_asset(&dict_id, &asset_path) {
-                Ok(Some((bytes, mime))) => response
-                    .status(200)
-                    .header("Content-Type", mime)
-                    .header("Cache-Control", "public, max-age=3600")
-                    .body(bytes)
-                    .unwrap(),
+                Ok(Some((bytes, mime))) => {
+                    let body = if mime.starts_with("text/css") {
+                        match std::str::from_utf8(&bytes) {
+                            Ok(css) => neutralize_dark_media_query(css).into_bytes(),
+                            Err(_) => bytes,
+                        }
+                    } else {
+                        bytes
+                    };
+                    response
+                        .status(200)
+                        .header("Content-Type", mime)
+                        .header("Cache-Control", "public, max-age=3600")
+                        .body(body)
+                        .unwrap()
+                }
                 _ => response.status(404).body(b"not found".to_vec()).unwrap(),
             }
         })
@@ -192,12 +251,14 @@ pub fn run() {
                 })
                 .build(),
         )
-        .on_window_event(move |window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(move |window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 let label = window.label();
-                if (label == "main"
+                if label == WORD_POPOVER_WINDOW_LABEL && !assistant_for_window.is_exiting() {
+                    api.prevent_close();
+                    hide_word_popover(window.app_handle());
+                } else if (label == "main"
                     || label == SELECTION_PILL_WINDOW_LABEL
-                    || label == WORD_POPOVER_WINDOW_LABEL
                     || label == "settings")
                     && !assistant_for_window.is_exiting()
                 {
@@ -205,6 +266,18 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            tauri::WindowEvent::Resized(_) => {
+                #[cfg(target_os = "macos")]
+                if window.label() == WORD_POPOVER_WINDOW_LABEL {
+                    if let Some(popover) = window
+                        .app_handle()
+                        .get_webview_window(WORD_POPOVER_WINDOW_LABEL)
+                    {
+                        invalidate_macos_window_shadow(&popover);
+                    }
+                }
+            }
+            _ => {}
         })
         .setup(move |app| {
             let app_data_dir = app
@@ -277,6 +350,7 @@ pub fn run() {
             commands::lookup_kaikki_word,
             commands::download_kaikki_dictionary,
             commands::dismiss_word_popover,
+            commands::focus_word_popover,
             commands::handoff_sentence_to_main,
             commands::open_settings_window,
             commands::close_settings_window,
@@ -296,4 +370,18 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::neutralize_dark_media_query;
+
+    #[test]
+    fn neutralizes_prefers_color_scheme_dark_in_mdd_css_while_keeping_light_rules() {
+        let css = "@media screen and (prefers-color-scheme: dark) { .entry { color: #f0f0f0; } } @media (prefers-color-scheme: light) { .entry { color: #111; } }";
+        let out = neutralize_dark_media_query(css);
+        assert!(!out.contains("prefers-color-scheme: dark"));
+        assert!(out.contains("@media screen and (max-width: 0px)"));
+        assert!(out.contains("@media (prefers-color-scheme: light)"));
+    }
 }
