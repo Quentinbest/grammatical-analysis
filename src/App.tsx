@@ -649,8 +649,8 @@ export function App() {
 
   return (
     <div className="app-shell" data-card-theme={theme}>
-      <header className="app-topbar">
-        <div className="topbar-mode-row">
+      <header className="app-topbar" data-tauri-drag-region>
+        <div className="topbar-mode-row" data-tauri-drag-region>
           <div className="mode-segmented" role="tablist" aria-label="Workspace mode">
             <button
               type="button"

@@ -72,9 +72,9 @@
   --popover-bg: rgba(18, 29, 48, 0.88);
   --popover-bd: rgba(154, 192, 248, 0.22);
   --popover-shadow: 0 16px 40px rgba(3, 8, 18, 0.60), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
-  --glass-chrome-bg: rgba(16, 25, 42, 0.72);
-  --glass-stage-bg: rgba(12, 19, 32, 0.96);
-  --glass-chrome-rim: rgba(255, 255, 255, 0.12);
+  --glass-chrome-bg: rgba(16, 25, 42, 0.42);
+  --glass-stage-bg: rgba(12, 19, 32, 0.76);
+  --glass-chrome-rim: rgba(255, 255, 255, 0.14);
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
   --font-sent: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
@@ -153,8 +153,8 @@
   --popover-bg: rgba(250, 247, 242, 0.90);
   --popover-bd: rgba(162, 144, 118, 0.48);
   --popover-shadow: 0 14px 32px rgba(64, 48, 28, 0.20), 0 0 0 1px rgba(255, 255, 255, 0.72) inset;
-  --glass-chrome-bg: rgba(243, 238, 229, 0.78);
-  --glass-stage-bg: rgba(236, 230, 220, 0.97);
+  --glass-chrome-bg: rgba(243, 238, 229, 0.56);
+  --glass-stage-bg: rgba(236, 230, 220, 0.86);
   --glass-chrome-rim: rgba(255, 255, 255, 0.72);
   --font-sent: Georgia, "Times New Roman", "Songti SC", serif;
 }
@@ -232,8 +232,8 @@
   --popover-bg: rgba(245, 250, 246, 0.90);
   --popover-bd: rgba(96, 136, 112, 0.44);
   --popover-shadow: 0 14px 32px rgba(20, 48, 34, 0.18), 0 0 0 1px rgba(255, 255, 255, 0.78) inset;
-  --glass-chrome-bg: rgba(235, 242, 237, 0.78);
-  --glass-stage-bg: rgba(228, 237, 231, 0.97);
+  --glass-chrome-bg: rgba(235, 242, 237, 0.56);
+  --glass-stage-bg: rgba(228, 237, 231, 0.86);
   --glass-chrome-rim: rgba(255, 255, 255, 0.74);
   --font-sent: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
 }
@@ -311,8 +311,8 @@
   --popover-bg: rgba(252, 253, 254, 0.90);
   --popover-bd: rgba(130, 148, 172, 0.38);
   --popover-shadow: 0 14px 32px rgba(18, 32, 54, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.80) inset;
-  --glass-chrome-bg: rgba(243, 246, 249, 0.78);
-  --glass-stage-bg: rgba(235, 239, 244, 0.97);
+  --glass-chrome-bg: rgba(243, 246, 249, 0.56);
+  --glass-stage-bg: rgba(235, 239, 244, 0.86);
   --glass-chrome-rim: rgba(255, 255, 255, 0.78);
   --font-sent: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
 }

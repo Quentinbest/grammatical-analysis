@@ -20,11 +20,11 @@
         "minWidth": 420,
         "minHeight": 340,
         "theme": "Dark",
-        "titleBarStyle": "Transparent",
+        "titleBarStyle": "Overlay",
         "transparent": true,
         "windowEffects": {
-          "effects": ["underWindowBackground"],
-          "state": "followsWindowActiveState"
+          "effects": ["popover"],
+          "state": "active"
         }
       },
       {
@@ -76,11 +76,11 @@
         "visible": false,
         "resizable": true,
         "theme": "Dark",
-        "titleBarStyle": "Transparent",
+        "titleBarStyle": "Overlay",
         "transparent": true,
         "windowEffects": {
-          "effects": ["underWindowBackground"],
-          "state": "followsWindowActiveState"
+          "effects": ["popover"],
+          "state": "active"
         }
       }
     ],

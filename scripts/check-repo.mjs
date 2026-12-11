@@ -84,13 +84,13 @@ function checkThemeAndTokenParity() {
     }
     if (win.backgroundColor !== undefined) {
       errors.push(
-        `src-tauri/tauri.conf.json "${label}" window must omit "backgroundColor" (found "${win.backgroundColor}") so native underWindowBackground vibrancy is not painted over.`,
+        `src-tauri/tauri.conf.json "${label}" window must omit "backgroundColor" (found "${win.backgroundColor}") so native popover vibrancy is not painted over.`,
       );
     }
     const effects = win.windowEffects?.effects;
-    if (!Array.isArray(effects) || !effects.includes("underWindowBackground")) {
+    if (!Array.isArray(effects) || !effects.includes("popover")) {
       errors.push(
-        `src-tauri/tauri.conf.json "${label}" window must include "underWindowBackground" in windowEffects.effects.`,
+        `src-tauri/tauri.conf.json "${label}" window must include "popover" in windowEffects.effects.`,
       );
     }
   }

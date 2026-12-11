@@ -16,7 +16,7 @@
   background: var(--glass-chrome-bg);
   box-shadow: inset 0 1px 0 var(--glass-chrome-rim);
   border-bottom: 1px solid var(--frame-bd);
-  padding: 7px 14px 9px;
+  padding: 34px 14px 9px;
   display: flex;
   flex-direction: column;
   gap: 7px;

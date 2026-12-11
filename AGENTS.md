@@ -7,7 +7,7 @@ Run `pnpm check` and `cargo test --offline --manifest-path src-tauri/Cargo.toml`
 | Rule | Enforced by |
 | --- | --- |
 | Keep `version` identical across `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, and `src-tauri/Cargo.lock` | `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
-| Keep `index.html` and `src/styles/tokens.css` synced with `DEFAULT_THEME` and `solidBackground` in `CARD_THEMES` (`src/domain/themes.ts`), and keep `main` and `settings` in `src-tauri/tauri.conf.json` configured with `transparent: true`, no `backgroundColor`, and `windowEffects.effects` containing `"underWindowBackground"` | `checkThemeAndTokenParity` in `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
+| Keep `index.html` and `src/styles/tokens.css` synced with `DEFAULT_THEME` and `solidBackground` in `CARD_THEMES` (`src/domain/themes.ts`), and keep `main` and `settings` in `src-tauri/tauri.conf.json` configured with `transparent: true`, no `backgroundColor`, and `windowEffects.effects` containing `"popover"` | `checkThemeAndTokenParity` in `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
 | Keep `.sent-wrap` `z-index` strictly below sticky `.app-topbar` and preserve chrome stacking order | `checkZIndexLayering` in `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
 | Pair every CSS rule using `var(--btn-active-bg)` with `color: var(--btn-active-fg)` | `checkActiveButtonContrastPairing` in `scripts/check-repo.mjs` (`pnpm check` and `.github/workflows/ci.yml`) |
 | Run TypeScript typechecking, Vite build, and Vitest together on every change | `pnpm check` and `.github/workflows/ci.yml` |
