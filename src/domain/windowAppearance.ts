@@ -48,5 +48,4 @@ export function syncNativeWindowTheme(theme: CardTheme): void {
   }
   const themeDef = getThemeDefinition(theme);
   void appWindow.setTheme(themeDef.nativeTheme).catch(() => {});
-  void appWindow.setBackgroundColor(themeDef.windowBackground).catch(() => {});
 }

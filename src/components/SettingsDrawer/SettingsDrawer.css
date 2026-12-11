@@ -1,7 +1,7 @@
 .app-shell {
   height: 100vh;
   overflow: hidden;
-  background: var(--page-bg);
+  background: transparent;
   color: var(--text-main);
   font-family: var(--font-ui);
   display: flex;
@@ -13,7 +13,8 @@
   position: relative;
   flex-shrink: 0;
   z-index: 10;
-  background: var(--frame-bg);
+  background: var(--glass-chrome-bg);
+  box-shadow: inset 0 1px 0 var(--glass-chrome-rim);
   border-bottom: 1px solid var(--frame-bd);
   padding: 7px 14px 9px;
   display: flex;
@@ -163,7 +164,8 @@
   position: relative;
   flex-shrink: 0;
   z-index: 20;
-  background: var(--frame-bg);
+  background: var(--glass-chrome-bg);
+  box-shadow: inset 0 1px 0 var(--glass-chrome-rim);
   border-top: 1px solid var(--frame-bd);
   padding: 7px 14px;
   display: flex;
@@ -457,6 +459,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  background: var(--glass-stage-bg);
   padding: 12px 16px 18px;
   display: flex;
   flex-direction: column;
@@ -948,7 +951,7 @@
   height: 100vh;
   overflow: hidden;
   width: 100%;
-  background: var(--frame-bg);
+  background: transparent;
   color: var(--text-main);
   font-family: var(--font-ui);
   display: flex;
@@ -960,7 +963,12 @@
   max-width: none;
   height: 100%;
   overflow: hidden;
+  background: var(--glass-chrome-bg);
   border-left: none;
   box-shadow: none;
   padding-top: 28px;
+}
+
+.drawer-panel.is-standalone .drawer-body {
+  background: var(--glass-stage-bg);
 }

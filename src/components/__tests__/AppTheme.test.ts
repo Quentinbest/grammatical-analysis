@@ -184,7 +184,7 @@ describe("App root and window theme synchronization", () => {
     expect(container.querySelector('[role="listbox"][aria-label="Theme"]')).toBeNull();
   });
 
-  it("syncs native Tauri window theme and background color for all 4 themes without throwing on rejected IPC", async () => {
+  it("syncs native Tauri window theme for all 4 themes without setting background color or throwing on rejected IPC", async () => {
     Reflect.set(window, "__TAURI_INTERNALS__", {
       invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
       metadata: {
@@ -197,7 +197,7 @@ describe("App root and window theme synchronization", () => {
       if (cmd === "list_actions") return [];
       if (cmd === "list_history") return [];
       if (cmd === "list_api_key_refs") return [];
-      if (cmd === "plugin:window|set_theme" || cmd === "plugin:window|set_background_color") {
+      if (cmd === "plugin:window|set_theme") {
         return undefined;
       }
       return undefined;
@@ -211,20 +211,15 @@ describe("App root and window theme synchronization", () => {
       label: "main",
       value: "dark",
     });
-    expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_background_color", {
-      label: "main",
-      value: "#10192a",
-    });
 
     const cases = [
-      { id: "warm-paper", nativeTheme: "light", bg: "#f3eee5", reject: true },
-      { id: "sage-study", nativeTheme: "light", bg: "#ebf2ed", reject: false },
-      { id: "editorial-slate", nativeTheme: "light", bg: "#f3f6f9", reject: false },
+      { id: "warm-paper", nativeTheme: "light", reject: true },
+      { id: "sage-study", nativeTheme: "light", reject: false },
+      { id: "editorial-slate", nativeTheme: "light", reject: false },
     ] as const;
 
     for (const item of cases) {
       if (item.reject) {
-        invokeMock.mockRejectedValueOnce(new Error("permission denied"));
         invokeMock.mockRejectedValueOnce(new Error("permission denied"));
       }
 
@@ -240,10 +235,11 @@ describe("App root and window theme synchronization", () => {
         label: "main",
         value: item.nativeTheme,
       });
-      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_background_color", {
-        label: "main",
-        value: item.bg,
-      });
     }
+
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "plugin:window|set_background_color",
+      expect.anything(),
+    );
   });
 });

@@ -21,7 +21,11 @@
         "minHeight": 340,
         "theme": "Dark",
         "titleBarStyle": "Transparent",
-        "backgroundColor": "#10192a"
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["underWindowBackground"],
+          "state": "followsWindowActiveState"
+        }
       },
       {
         "label": "selection-pill",
@@ -73,7 +77,11 @@
         "resizable": true,
         "theme": "Dark",
         "titleBarStyle": "Transparent",
-        "backgroundColor": "#10192a"
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["underWindowBackground"],
+          "state": "followsWindowActiveState"
+        }
       }
     ],
     "security": {

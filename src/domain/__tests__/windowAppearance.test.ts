@@ -99,7 +99,7 @@ describe("windowAppearance", () => {
     expect(document.documentElement.dataset.cardTheme).toBe("oxford-navy");
   });
 
-  it("syncNativeWindowTheme no-ops outside Tauri runtime and syncs native theme + background color in Tauri", async () => {
+  it("syncNativeWindowTheme no-ops outside Tauri runtime and syncs native theme without overriding background color in Tauri", async () => {
     const invokeMock = vi.fn();
 
     expect(() => syncNativeWindowTheme("warm-paper")).not.toThrow();
@@ -119,16 +119,16 @@ describe("windowAppearance", () => {
         label: "settings",
         value: def.nativeTheme,
       });
-      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_background_color", {
-        label: "settings",
-        value: def.windowBackground,
-      });
     }
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "plugin:window|set_background_color",
+      expect.anything(),
+    );
 
     invokeMock.mockReset();
     invokeMock.mockRejectedValue(new Error("ipc rejected"));
     expect(() => syncNativeWindowTheme("warm-paper")).not.toThrow();
     await Promise.resolve();
-    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
   });
 });
