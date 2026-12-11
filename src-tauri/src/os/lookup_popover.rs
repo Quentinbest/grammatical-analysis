@@ -1,10 +1,13 @@
-use tauri::{AppHandle, Manager, PhysicalPosition, Position, Runtime, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Position, Runtime, WebviewWindow};
 
+use crate::commands::AppState;
 use crate::os::floating_window::{
     compute_floating_position, FloatingWindowError, Point, Rect, Size,
 };
 
 pub const WORD_POPOVER_WINDOW_LABEL: &str = "word-popover";
+pub const WORD_POPOVER_REQUEST_PREFIX: &str = "wp-req-";
+pub const WORD_POPOVER_DISMISSED_EVENT: &str = "word-popover://dismissed";
 
 #[cfg(target_os = "macos")]
 fn configure_macos_popover_window<R: Runtime>(window: &WebviewWindow<R>) {
@@ -47,6 +50,54 @@ fn configure_macos_popover_window<R: Runtime>(window: &WebviewWindow<R>) {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub fn invalidate_macos_window_shadow<R: Runtime>(window: &WebviewWindow<R>) {
+    use std::ffi::{c_char, c_void};
+
+    extern "C" {
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+    }
+
+    let Ok(ns_win) = window.ns_window() else {
+        return;
+    };
+    if ns_win.is_null() {
+        return;
+    }
+
+    unsafe {
+        let sel_invalidate = sel_registerName(c"invalidateShadow".as_ptr());
+        let fn_invalidate: unsafe extern "C" fn(*mut c_void, *const c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        fn_invalidate(ns_win, sel_invalidate);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn make_macos_window_key<R: Runtime>(window: &WebviewWindow<R>) {
+    use std::ffi::{c_char, c_void};
+
+    extern "C" {
+        fn sel_registerName(name: *const c_char) -> *const c_void;
+        fn objc_msgSend();
+    }
+
+    let Ok(ns_win) = window.ns_window() else {
+        return;
+    };
+    if ns_win.is_null() {
+        return;
+    }
+
+    unsafe {
+        let sel_make_key = sel_registerName(c"makeKeyAndOrderFront:".as_ptr());
+        let fn_make_key: unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        fn_make_key(ns_win, sel_make_key, std::ptr::null());
+    }
+}
+
 pub fn show_word_popover_near_cursor<R: Runtime>(
     window: &WebviewWindow<R>,
     cursor: Point,
@@ -74,12 +125,28 @@ pub fn show_word_popover_near_cursor<R: Runtime>(
         .show()
         .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
     #[cfg(target_os = "macos")]
-    configure_macos_popover_window(window);
+    {
+        configure_macos_popover_window(window);
+        invalidate_macos_window_shadow(window);
+    }
 
     Ok(position)
 }
 
+pub fn focus_word_popover_window<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {
+        win.set_focus().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        make_macos_window_key(&win);
+    }
+    Ok(())
+}
+
 pub fn hide_word_popover<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.cancel_word_in_flight_prefix(WORD_POPOVER_REQUEST_PREFIX);
+    }
+    let _ = app.emit_to(WORD_POPOVER_WINDOW_LABEL, WORD_POPOVER_DISMISSED_EVENT, ());
     if let Some(win) = app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {
         let _ = win.hide();
     }

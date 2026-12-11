@@ -24,7 +24,9 @@ use crate::os::hotkey::{
     build_selection_error_payload, emit_selection_error, trigger_hotkey_capture, HotkeySpec,
     DEFAULT_HOTKEY, SECONDARY_HOTKEY,
 };
-use crate::os::lookup_popover::WORD_POPOVER_WINDOW_LABEL;
+#[cfg(target_os = "macos")]
+use crate::os::lookup_popover::invalidate_macos_window_shadow;
+use crate::os::lookup_popover::{hide_word_popover, WORD_POPOVER_WINDOW_LABEL};
 use crate::os::selection_monitor::{
     frontmost_app_identity, hide_pill_window, start_selection_monitor, SelectionAssistantState,
 };
@@ -192,12 +194,14 @@ pub fn run() {
                 })
                 .build(),
         )
-        .on_window_event(move |window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(move |window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 let label = window.label();
-                if (label == "main"
+                if label == WORD_POPOVER_WINDOW_LABEL && !assistant_for_window.is_exiting() {
+                    api.prevent_close();
+                    hide_word_popover(window.app_handle());
+                } else if (label == "main"
                     || label == SELECTION_PILL_WINDOW_LABEL
-                    || label == WORD_POPOVER_WINDOW_LABEL
                     || label == "settings")
                     && !assistant_for_window.is_exiting()
                 {
@@ -205,6 +209,18 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            tauri::WindowEvent::Resized(_) => {
+                #[cfg(target_os = "macos")]
+                if window.label() == WORD_POPOVER_WINDOW_LABEL {
+                    if let Some(popover) = window
+                        .app_handle()
+                        .get_webview_window(WORD_POPOVER_WINDOW_LABEL)
+                    {
+                        invalidate_macos_window_shadow(&popover);
+                    }
+                }
+            }
+            _ => {}
         })
         .setup(move |app| {
             let app_data_dir = app
@@ -277,6 +293,7 @@ pub fn run() {
             commands::lookup_kaikki_word,
             commands::download_kaikki_dictionary,
             commands::dismiss_word_popover,
+            commands::focus_word_popover,
             commands::handoff_sentence_to_main,
             commands::open_settings_window,
             commands::close_settings_window,
