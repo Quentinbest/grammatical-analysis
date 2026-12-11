@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { CardTheme } from "../../domain/themes.ts";
+import type { DictSurface } from "../../domain/wordLookupViewModel.ts";
 import {
   buildMdictAssetUrl,
   buildMdictThemeOverrideCss,
@@ -10,6 +11,7 @@ export interface MdictEntryViewProps {
   readonly dictId: string;
   readonly html: string;
   readonly theme: CardTheme;
+  readonly surface?: DictSurface;
   readonly onNavigateEntry?: (headword: string) => void;
 }
 
@@ -17,6 +19,7 @@ export function MdictEntryView({
   dictId,
   html,
   theme,
+  surface = "card",
   onNavigateEntry,
 }: MdictEntryViewProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -33,9 +36,9 @@ export function MdictEntryView({
       shadowRef.current = host.attachShadow({ mode: "open" });
     }
     const shadow = shadowRef.current;
-    const safeHtml = sanitizeMdictHtml(html, dictId);
-    const themeCss = buildMdictThemeOverrideCss(theme);
-    shadow.innerHTML = `<style>${themeCss}</style>${safeHtml}`;
+    const safeHtml = sanitizeMdictHtml(html, dictId, surface);
+    const themeCss = buildMdictThemeOverrideCss(theme, surface);
+    shadow.innerHTML = `${safeHtml}<style>${themeCss}</style>`;
 
     const handleClick = (event: Event) => {
       const target = event.target;
@@ -82,7 +85,7 @@ export function MdictEntryView({
     return () => {
       shadow.removeEventListener("click", handleClick);
     };
-  }, [dictId, html, theme]);
+  }, [dictId, html, surface, theme]);
 
   return <div ref={hostRef} className="mdict-shadow-host" />;
 }

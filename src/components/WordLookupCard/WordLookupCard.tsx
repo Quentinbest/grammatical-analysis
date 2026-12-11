@@ -1,10 +1,6 @@
 import { type FormEvent, Fragment, type ReactNode, useState } from "react";
-import {
-  formatRelativeLookupAge,
-  parseEcdictExchange,
-  parseEcdictPosGroups,
-} from "../../domain/ecdictFormat.ts";
 import type { DictStatus } from "../../domain/wordLookup.ts";
+import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
 import "./WordLookupCard.css";
 
@@ -32,26 +28,6 @@ function formatBytesMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function renderHighlightedSentence(sentence: string, word: string) {
-  const trimmed = word.trim();
-  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (!escaped) {
-    return sentence;
-  }
-  const useWordBoundary = /^[A-Za-z0-9]+$/.test(trimmed);
-  const regex = new RegExp(useWordBoundary ? `(\\b${escaped}\\b)` : `(${escaped})`, "ig");
-  const parts = sentence.split(regex);
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <mark key={idx} className="word-ctx-mark">
-        {part}
-      </mark>
-    ) : (
-      <Fragment key={idx}>{part}</Fragment>
-    ),
-  );
-}
-
 export function WordLookupCard({
   state,
   dictStatus,
@@ -76,39 +52,16 @@ export function WordLookupCard({
   };
 
   const offlineEntry = state.offline?.kind === "hit" ? state.offline.entry : null;
-  const displayLemma =
-    (state.llm.kind === "ready" ? state.llm.card.lemma : null) ||
-    offlineEntry?.matchedLemma ||
-    null;
-  const showLemmaArrow =
-    displayLemma !== null &&
-    displayLemma.trim().length > 0 &&
-    displayLemma.trim().toLowerCase() !== state.word.trim().toLowerCase();
-
-  const tags = offlineEntry?.tag
-    ? offlineEntry.tag
-        .split(/\s+/)
-        .filter((t) => t.length > 0)
-        .slice(0, 4)
-    : [];
-
-  const posGroups = offlineEntry
-    ? parseEcdictPosGroups(offlineEntry.translation, offlineEntry.definition ?? "")
-    : [];
-  const inflections = offlineEntry ? parseEcdictExchange(offlineEntry.exchange ?? "") : [];
-
-  const prevLookupText = (() => {
-    const prev = state.previousLookup;
-    if (!prev) {
-      return null;
-    }
-    const age = formatRelativeLookupAge(prev.lastSeenAt);
-    const appPart = prev.sourceApp.trim() ? `于 ${prev.sourceApp.trim()}` : "";
-    if (!appPart && !age) {
-      return null;
-    }
-    return `上次查${appPart}${appPart && age ? " · " : ""}${age}`;
-  })();
+  const {
+    displayLemma,
+    showLemmaArrow,
+    tags,
+    collinsStars,
+    posGroups,
+    inflections,
+    prevLookupText,
+    contextSegments,
+  } = buildWordLookupViewModel(state);
 
   const handleManualSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -165,15 +118,15 @@ export function WordLookupCard({
           ) : null}
         </div>
 
-        {tags.length > 0 || (offlineEntry && offlineEntry.collins > 0) ? (
+        {tags.length > 0 || collinsStars > 0 ? (
           <div className="word-meta-chips">
             {tags.map((tag) => (
               <span key={tag} className="word-tag-chip">
                 {tag.toUpperCase()}
               </span>
             ))}
-            {offlineEntry && offlineEntry.collins > 0 ? (
-              <span className="word-tag-chip">Collins {"★".repeat(offlineEntry.collins)}</span>
+            {collinsStars > 0 ? (
+              <span className="word-tag-chip">Collins {"★".repeat(collinsStars)}</span>
             ) : null}
           </div>
         ) : null}
@@ -185,7 +138,15 @@ export function WordLookupCard({
           return (
             <>
               <p className="word-context-quote">
-                {renderHighlightedSentence(ctxSentence, state.word)}
+                {contextSegments.map((seg, idx) =>
+                  seg.highlighted ? (
+                    <mark key={idx} className="word-ctx-mark">
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <Fragment key={idx}>{seg.text}</Fragment>
+                  ),
+                )}
               </p>
               <div className="word-context-actions">
                 <span className="word-source-app">

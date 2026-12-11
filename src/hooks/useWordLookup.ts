@@ -78,6 +78,7 @@ export interface StartWordLookupArgs {
 export interface UseWordLookupOptions {
   readonly transport?: WordLookupTransport;
   readonly onLookupRecorded?: () => void;
+  readonly requestIdPrefix?: string;
 }
 
 function isTauriRuntime(): boolean {
@@ -109,6 +110,7 @@ const DEFAULT_WORD_TRANSPORT: WordLookupTransport = {
 
 export function useWordLookup(options: UseWordLookupOptions = {}) {
   const transport = options.transport ?? DEFAULT_WORD_TRANSPORT;
+  const requestIdPrefix = options.requestIdPrefix ?? "word-req-";
   const onRecordedRef = useRef(options.onLookupRecorded);
   onRecordedRef.current = options.onLookupRecorded;
 
@@ -176,7 +178,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
       }
 
       counterRef.current += 1;
-      const requestId = `wl-req-${Date.now()}-${counterRef.current}`;
+      const requestId = `${requestIdPrefix}${counterRef.current}`;
       activeRequestIdRef.current = requestId;
       latestActiveRef.current = { requestId, word: trimmed };
       let receivedOffline = false;
@@ -333,7 +335,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         );
       }
     },
-    [transport],
+    [requestIdPrefix, transport],
   );
 
   const cancel = useCallback(async () => {
@@ -347,6 +349,16 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         await transport.cancelWordLookup(reqId);
       } catch {}
     }
+  }, [transport]);
+
+  const reset = useCallback(() => {
+    const reqId = activeRequestIdRef.current;
+    activeRequestIdRef.current = null;
+    latestActiveRef.current = null;
+    if (reqId !== null) {
+      void transport.cancelWordLookup(reqId).catch(() => {});
+    }
+    setState({ kind: "idle" });
   }, [transport]);
 
   const loadHistoryEntry = useCallback(
@@ -430,6 +442,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
     dictStatus,
     start,
     cancel,
+    reset,
     loadHistoryEntry,
     downloadDictionary,
   };

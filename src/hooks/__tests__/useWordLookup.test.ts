@@ -195,4 +195,67 @@ describe("useWordLookup & WordLookupCard", () => {
       expect(hookApi!.state.llm.kind).toBe("idle");
     }
   });
+
+  it("uses custom requestIdPrefix and reset() cancels active request and returns to idle", async () => {
+    const callbacks = new Map<string, (e: WordLookupStreamEvent) => void>();
+    const cancelledIds: string[] = [];
+
+    const transport: WordLookupTransport = {
+      async runWordLookup(params, onEvent) {
+        callbacks.set(params.requestId, onEvent);
+      },
+      async cancelWordLookup(requestId) {
+        cancelledIds.push(requestId);
+      },
+      async getDictionaryStatus() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+      async lookupOfflineWord() {
+        return { kind: "not-found" };
+      },
+      async downloadDictionary() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+    };
+
+    let hookApi: ReturnType<typeof useWordLookup> | null = null;
+    function Harness() {
+      const api = useWordLookup({ transport, requestIdPrefix: "wp-req-" });
+      hookApi = api;
+      return createElement("div", null, api.state.kind === "active" ? api.state.requestId : "idle");
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      void hookApi!.start({
+        word: "ephemeral",
+        providerId: "prov-fast" as ProviderId,
+      });
+    });
+
+    expect(hookApi!.state.kind).toBe("active");
+    expect(container.textContent).toBe("wp-req-1");
+
+    await act(async () => {
+      hookApi!.reset();
+    });
+
+    expect(cancelledIds).toEqual(["wp-req-1"]);
+    expect(hookApi!.state.kind).toBe("idle");
+    expect(container.textContent).toBe("idle");
+
+    // Late stream events after reset must be ignored
+    await act(async () => {
+      callbacks.get("wp-req-1")?.({
+        kind: "completed",
+        rawJson: '{"word":"ephemeral","lemma":"ephemeral","pos":"adj.","context_meaning":"短暂的","note":""}',
+        latencyMs: 50,
+      });
+    });
+    expect(hookApi!.state.kind).toBe("idle");
+  });
 });
