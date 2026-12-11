@@ -11,8 +11,14 @@ import {
 } from "../../domain/types.ts";
 import {
   THEME_STORAGE_KEY,
+  WINDOW_MATERIAL_STORAGE_KEY,
+  type WindowMaterial,
   applyDocumentTheme,
+  applyDocumentWindowMaterial,
+  isWindowMaterial,
   readStoredTheme,
+  readStoredWindowMaterial,
+  syncNativeWindowMaterial,
   syncNativeWindowTheme,
 } from "../../domain/windowAppearance.ts";
 import type { WordLookupEntry } from "../../domain/wordLookup.ts";
@@ -21,6 +27,7 @@ import "../../styles/tokens.css";
 
 export function SettingsWindow() {
   const [theme, setTheme] = useState<CardTheme>(readStoredTheme);
+  const [windowMaterial, setWindowMaterial] = useState<WindowMaterial>(readStoredWindowMaterial);
   const [providers, setProviders] = useState<readonly ProviderConfig[]>(buildDefaultProviders);
   const [configuredKeyRefs, setConfiguredKeyRefs] = useState<readonly string[]>([]);
   const [actions, setActions] = useState<readonly CustomAction[]>([]);
@@ -55,9 +62,16 @@ export function SettingsWindow() {
   }, [theme]);
 
   useEffect(() => {
+    applyDocumentWindowMaterial(windowMaterial, { persist: true });
+    syncNativeWindowMaterial(windowMaterial);
+  }, [windowMaterial]);
+
+  useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === THEME_STORAGE_KEY && isCardTheme(event.newValue)) {
         setTheme(event.newValue);
+      } else if (event.key === WINDOW_MATERIAL_STORAGE_KEY && isWindowMaterial(event.newValue)) {
+        setWindowMaterial(event.newValue);
       }
     };
     window.addEventListener("storage", onStorage);
@@ -162,6 +176,8 @@ export function SettingsWindow() {
       isOpen={true}
       standalone={true}
       theme={theme}
+      windowMaterial={windowMaterial}
+      onChangeWindowMaterial={setWindowMaterial}
       providers={providers}
       configuredKeyRefs={configuredKeyRefs}
       actions={actions}

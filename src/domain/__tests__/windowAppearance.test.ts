@@ -2,9 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CARD_THEMES, DEFAULT_THEME } from "../themes.ts";
 import {
+  DEFAULT_WINDOW_MATERIAL,
+  GLASS_WINDOW_MATERIALS,
   THEME_STORAGE_KEY,
+  WINDOW_MATERIAL_STORAGE_KEY,
   applyDocumentTheme,
+  applyDocumentWindowMaterial,
   readStoredTheme,
+  readStoredWindowMaterial,
+  syncNativeWindowMaterial,
   syncNativeWindowTheme,
 } from "../windowAppearance.ts";
 
@@ -43,11 +49,13 @@ describe("windowAppearance", () => {
       value: createMemoryStorage(),
     });
     delete document.documentElement.dataset.cardTheme;
+    delete document.documentElement.dataset.windowMaterial;
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   });
 
   afterEach(() => {
     delete document.documentElement.dataset.cardTheme;
+    delete document.documentElement.dataset.windowMaterial;
     if (originalLocalStorageDescriptor) {
       Object.defineProperty(window, "localStorage", originalLocalStorageDescriptor);
     } else {
@@ -130,5 +138,49 @@ describe("windowAppearance", () => {
     expect(() => syncNativeWindowTheme("warm-paper")).not.toThrow();
     await Promise.resolve();
     expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads, applies, and syncs window material including solid mode via setEffects and clearEffects", async () => {
+    expect(readStoredWindowMaterial()).toBe(DEFAULT_WINDOW_MATERIAL);
+
+    window.localStorage.setItem(WINDOW_MATERIAL_STORAGE_KEY, "hudWindow");
+    expect(readStoredWindowMaterial()).toBe("hudWindow");
+
+    window.localStorage.setItem(WINDOW_MATERIAL_STORAGE_KEY, "solid");
+    expect(readStoredWindowMaterial()).toBe("solid");
+
+    window.localStorage.setItem(WINDOW_MATERIAL_STORAGE_KEY, "invalid-material");
+    expect(readStoredWindowMaterial()).toBe(DEFAULT_WINDOW_MATERIAL);
+
+    applyDocumentWindowMaterial("sidebar", { persist: true });
+    expect(document.documentElement.dataset.windowMaterial).toBe("sidebar");
+    expect(window.localStorage.getItem(WINDOW_MATERIAL_STORAGE_KEY)).toBe("sidebar");
+
+    const invokeMock = vi.fn().mockResolvedValue(undefined);
+    Reflect.set(window, "__TAURI_INTERNALS__", {
+      invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+      metadata: {
+        currentWindow: { label: "main" },
+      },
+    });
+
+    for (const entry of GLASS_WINDOW_MATERIALS) {
+      syncNativeWindowMaterial(entry.id);
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+        label: "main",
+        value: {
+          effects: [entry.id],
+          state: "active",
+        },
+      });
+    }
+
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+    syncNativeWindowMaterial("solid");
+    expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+      label: "main",
+      value: null,
+    });
   });
 });

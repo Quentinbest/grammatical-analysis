@@ -665,6 +665,13 @@
   color: var(--text-sub);
 }
 
+.drawer-appearance-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .drawer-backdrop {
   position: fixed;
   inset: 0;

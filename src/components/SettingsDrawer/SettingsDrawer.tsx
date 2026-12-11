@@ -22,6 +22,13 @@ import type { WordLookupEntry } from "../../domain/wordLookup.ts";
 import { VendorIcon } from "../VendorIcon/index.ts";
 import { VocabTab } from "./VocabTab.tsx";
 import { WordSettingsTab } from "./WordSettingsTab.tsx";
+import {
+  DEFAULT_WINDOW_MATERIAL,
+  GLASS_WINDOW_MATERIALS,
+  type GlassWindowMaterial,
+  type WindowMaterial,
+  isWindowMaterial,
+} from "../../domain/windowAppearance.ts";
 import "./SettingsDrawer.css";
 
 export interface HistoryEntry {
@@ -38,6 +45,8 @@ export interface SettingsDrawerProps {
   readonly isOpen: boolean;
   readonly standalone?: boolean;
   readonly theme: CardTheme;
+  readonly windowMaterial?: WindowMaterial;
+  readonly onChangeWindowMaterial?: (material: WindowMaterial) => void;
   readonly providers: readonly ProviderConfig[];
   readonly configuredKeyRefs: readonly string[];
   readonly actions: readonly CustomAction[];
@@ -215,6 +224,8 @@ export function SettingsDrawer({
   isOpen,
   standalone = false,
   theme,
+  windowMaterial = DEFAULT_WINDOW_MATERIAL,
+  onChangeWindowMaterial,
   providers,
   configuredKeyRefs,
   actions,
@@ -243,6 +254,16 @@ export function SettingsDrawer({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [selectionPopupEnabled, setSelectionPopupEnabled] = useState(true);
+  const [lastGlassMaterial, setLastGlassMaterial] = useState<GlassWindowMaterial>(
+    windowMaterial === "solid" ? "popover" : windowMaterial,
+  );
+  const glassEnabled = windowMaterial !== "solid";
+
+  useEffect(() => {
+    if (windowMaterial !== "solid") {
+      setLastGlassMaterial(windowMaterial);
+    }
+  }, [windowMaterial]);
 
   useEffect(() => {
     if (providerDirty) {
@@ -527,6 +548,50 @@ export function SettingsDrawer({
             >
               {selectionPopupEnabled ? "Enabled" : "Paused"}
             </button>
+          </div>
+
+          <div className="drawer-assistant-row">
+            <div className="drawer-assistant-info">
+              <span className="drawer-assistant-title">Frosted Glass Window</span>
+              <span className="drawer-assistant-desc">
+                {glassEnabled
+                  ? GLASS_WINDOW_MATERIALS.find((entry) => entry.id === windowMaterial)?.description ??
+                    "macOS 原生毛玻璃材质"
+                  : "已关闭毛玻璃，使用纯色背景"}
+              </span>
+            </div>
+            <div className="drawer-appearance-controls">
+              {glassEnabled ? (
+                <select
+                  aria-label="Window Material"
+                  className="topbar-select"
+                  value={windowMaterial}
+                  onChange={(event) => {
+                    if (isWindowMaterial(event.target.value)) {
+                      onChangeWindowMaterial?.(event.target.value);
+                    }
+                  }}
+                >
+                  {GLASS_WINDOW_MATERIALS.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={glassEnabled}
+                aria-label="Frosted Glass Window"
+                className={`app-btn${glassEnabled ? " primary" : ""}`}
+                onClick={() =>
+                  onChangeWindowMaterial?.(glassEnabled ? "solid" : lastGlassMaterial)
+                }
+              >
+                {glassEnabled ? "On" : "Off"}
+              </button>
+            </div>
           </div>
 
           {tab === "providers" ? (

@@ -353,6 +353,28 @@ html[data-runtime="web"]:not([data-window-view="selection-pill"]):not([data-wind
   backdrop-filter: blur(24px);
 }
 
+html[data-window-material="solid"]:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) {
+  background: var(--frame-bg);
+}
+
+html[data-window-material="solid"]:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) body {
+  background: var(--page-bg);
+}
+
+html[data-window-material="solid"] .app-topbar,
+html[data-window-material="solid"] .app-footer-bar,
+html[data-window-material="solid"] .drawer-panel.is-standalone {
+  background: var(--frame-bg);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-window-material="solid"] .app-stage,
+html[data-window-material="solid"] .drawer-panel.is-standalone .drawer-body {
+  background: var(--page-bg);
+}
+
 @media (prefers-reduced-transparency: reduce) {
   :root .app-topbar,
   :root .app-footer-bar,
