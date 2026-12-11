@@ -858,6 +858,71 @@ describe("UnifiedCard", () => {
     expect(popover.style.top).toBe("136px");
   });
 
+  it("recomputes Smart Flip placement on non-bubbling scroll events from an ancestor .app-stage container", () => {
+    act(() => {
+      root.render(
+        createElement(
+          "div",
+          { className: "app-shell" },
+          createElement("div", { className: "app-topbar" }),
+          createElement(
+            "div",
+            { className: "app-stage" },
+            createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "sage-study" }),
+          ),
+        ),
+      );
+    });
+
+    const topbar = container.querySelector<HTMLElement>(".app-topbar");
+    const appStage = container.querySelector<HTMLElement>(".app-stage");
+    const sentWrap = container.querySelector<HTMLElement>(".sent-wrap");
+    const t2 = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    expect(topbar).not.toBeNull();
+    expect(appStage).not.toBeNull();
+    expect(sentWrap).not.toBeNull();
+    expect(t2).not.toBeNull();
+    if (!topbar || !appStage || !sentWrap || !t2) {
+      return;
+    }
+
+    const makeRect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) satisfies DOMRect;
+
+    let scrollOffset = 0;
+    topbar.getBoundingClientRect = () => makeRect(0, 0, 520, 80);
+    sentWrap.getBoundingClientRect = () => makeRect(0, 100 - scrollOffset, 520, 220);
+    t2.getBoundingClientRect = () => makeRect(200, 240 - scrollOffset, 60, 26);
+
+    act(() => {
+      t2.click();
+    });
+
+    const popover = container.querySelector<HTMLElement>("[data-constituent-popover]");
+    expect(popover).not.toBeNull();
+    expect(popover?.getAttribute("data-locked")).toBe("true");
+    expect(popover?.getAttribute("data-placement")).toBe("above");
+    expect(popover?.style.top).toBe("44px");
+
+    scrollOffset = 80;
+    act(() => {
+      appStage.dispatchEvent(new Event("scroll"));
+    });
+
+    expect(popover?.getAttribute("data-placement")).toBe("below");
+    expect(popover?.style.top).toBe("176px");
+  });
+
   it("locks a clicked token immediately even when another token is still hovered without mouseout", () => {
     act(() => {
       root.render(createElement(UnifiedCard, { card: SINGLE_GAP_CARD, theme: "oxford-navy" }));
