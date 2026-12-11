@@ -36,7 +36,7 @@ export function MdictEntryView({
       shadowRef.current = host.attachShadow({ mode: "open" });
     }
     const shadow = shadowRef.current;
-    const safeHtml = sanitizeMdictHtml(html, dictId, surface);
+    const safeHtml = sanitizeMdictHtml(html, dictId);
     const themeCss = buildMdictThemeOverrideCss(theme, surface);
     shadow.innerHTML = `${safeHtml}<style>${themeCss}</style>`;
 

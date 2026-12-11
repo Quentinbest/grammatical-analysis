@@ -8,85 +8,12 @@ const EXTERNAL_OR_SPECIAL_URI_RE =
 const ALLOWED_MDICT_URI_RE =
   /^(?:(?:https?|mdict|entry|sound|data|blob|mailto):|#|(?![a-z][a-z0-9+.-]*:))/i;
 
-const MONOCHROME_NAMED_COLORS = new Set([
-  "black",
-  "white",
-  "windowtext",
-  "canvastext",
-  "gray",
-  "grey",
-  "darkgray",
-  "darkgrey",
-  "dimgray",
-  "dimgrey",
-  "lightgray",
-  "lightgrey",
-  "silver",
-  "whitesmoke",
-  "snow",
-  "ivory",
-  "ghostwhite",
-  "gainsboro",
-]);
-
-function parseRgbChannels(rawColor: string): readonly [number, number, number] | null {
-  const normalized = rawColor.trim().toLowerCase();
-  const rgbMatch = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)/.exec(
-    normalized,
-  );
-  if (rgbMatch?.[1] && rgbMatch[2] && rgbMatch[3]) {
-    return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
-  }
-
-  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(normalized);
-  if (!hexMatch?.[1]) {
-    return null;
-  }
-  const hex = hexMatch[1];
-  if (hex.length === 3 || hex.length === 4) {
-    const r = Number.parseInt(hex[0]! + hex[0]!, 16);
-    const g = Number.parseInt(hex[1]! + hex[1]!, 16);
-    const b = Number.parseInt(hex[2]! + hex[2]!, 16);
-    return [r, g, b];
-  }
-  const r = Number.parseInt(hex.slice(0, 2), 16);
-  const g = Number.parseInt(hex.slice(2, 4), 16);
-  const b = Number.parseInt(hex.slice(4, 6), 16);
-  return [r, g, b];
-}
-
-function isNearBlackOrWhiteMonochrome(rawColor: string): boolean {
-  const trimmed = rawColor.trim().toLowerCase();
-  if (!trimmed) {
-    return false;
-  }
-  if (MONOCHROME_NAMED_COLORS.has(trimmed)) {
-    return true;
-  }
-  const channels = parseRgbChannels(trimmed);
-  if (!channels) {
-    return false;
-  }
-  const [r, g, b] = channels;
-  const maxChannel = Math.max(r, g, b);
-  const minChannel = Math.min(r, g, b);
-  if (maxChannel - minChannel > 24) {
-    return false;
-  }
-  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance <= 0.35 || luminance >= 0.78;
-}
-
 export function buildMdictAssetUrl(dictId: string, assetPath: string): string {
   const clean = assetPath.replaceAll("\\", "/").replace(/^(?:\.\/|\/)+/, "");
   return `mdict://localhost/${encodeURIComponent(dictId)}/${clean}`;
 }
 
-export function sanitizeMdictHtml(
-  rawHtml: string,
-  dictId: string,
-  surface: DictSurface = "card",
-): string {
+export function sanitizeMdictHtml(rawHtml: string, dictId: string): string {
   const purified = DOMPurify.sanitize(rawHtml, {
     FORCE_BODY: true,
     ADD_TAGS: ["link"],
@@ -113,25 +40,6 @@ export function sanitizeMdictHtml(
       el.setAttribute(attr, buildMdictAssetUrl(dictId, trimmed));
     }
   }
-
-  if (surface === "glass") {
-    const styledElements = tpl.content.querySelectorAll("[style]");
-    for (const el of styledElements) {
-      if (!(el instanceof HTMLElement)) {
-        continue;
-      }
-      el.style.removeProperty("background");
-      el.style.removeProperty("background-color");
-      const inlineColor = el.style.getPropertyValue("color");
-      if (inlineColor && isNearBlackOrWhiteMonochrome(inlineColor)) {
-        el.style.removeProperty("color");
-      }
-      if ((el.getAttribute("style") ?? "").trim().length === 0) {
-        el.removeAttribute("style");
-      }
-    }
-  }
-
   return tpl.innerHTML;
 }
 
@@ -141,11 +49,10 @@ export function buildMdictThemeOverrideCss(
 ): string {
   if (surface === "glass") {
     return `
-      :host { display: block; background: transparent !important; color: rgba(255, 255, 255, 0.92) !important; color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; font-size: 13px; line-height: 1.55; padding: 4px 0; }
+      :host { display: block; background: rgba(247, 245, 240, 0.96) !important; color: #1f2328 !important; color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; font-size: 13px; line-height: 1.58; padding: 12px 14px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.65); }
       body, html { background: transparent !important; color: inherit !important; margin: 0; padding: 0; }
-      div, section, article, table, tr, td, p, ul, ol, li { background-color: transparent !important; }
-      a { color: #60a5fa !important; }
-      img { max-width: 100%; height: auto; background: rgba(248, 250, 252, 0.90); border-radius: 4px; padding: 2px 4px; }
+      a { color: #1d5a8a; }
+      img { max-width: 100%; height: auto; }
     `;
   }
   if (theme === "oxford-navy") {
