@@ -106,7 +106,6 @@ export function WordPopover() {
   const extraDicts = useExtraDictTabs({
     word: activeWord,
     theme: "oxford-navy",
-    surface: "glass",
     onNavigateWord: (nextWord) => {
       void wordLookup.start({
         word: nextWord,

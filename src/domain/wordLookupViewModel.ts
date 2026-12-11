@@ -7,8 +7,6 @@ import {
 } from "./ecdictFormat.ts";
 import type { WordLookupState } from "../hooks/useWordLookup.ts";
 
-export type DictSurface = "card" | "glass";
-
 export interface ContextSegment {
   readonly text: string;
   readonly highlighted: boolean;

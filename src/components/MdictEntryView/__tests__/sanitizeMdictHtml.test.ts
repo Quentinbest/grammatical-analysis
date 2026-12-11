@@ -85,12 +85,16 @@ describe("sanitizeMdictHtml", () => {
     expect(formatShortDictLabel("Dictionary.mdx", "/tmp/Dictionary.mdx")).toBe("Dictionary");
   });
 
-  it("emits a warm-paper reading inset card on glass surface while preserving publisher HTML", () => {
-    const css = buildMdictThemeOverrideCss("oxford-navy", "glass");
-    expect(css).toContain("background: rgba(247, 245, 240, 0.96) !important");
-    expect(css).toContain("color: #1f2328 !important");
-    expect(css).toContain("color-scheme: light");
-    expect(css).toContain("border-radius: 10px");
+  it("emits a warm-paper reading inset card across dark and light themes while preserving publisher HTML", () => {
+    const darkHostCss = buildMdictThemeOverrideCss("oxford-navy");
+    expect(darkHostCss).toContain("background: rgba(247, 245, 240, 0.96) !important");
+    expect(darkHostCss).toContain("color: #1f2328 !important");
+    expect(darkHostCss).toContain("color-scheme: light");
+    expect(darkHostCss).toContain("border-radius: 10px");
+
+    const lightHostCss = buildMdictThemeOverrideCss("warm-paper");
+    expect(lightHostCss).toContain("background: rgba(247, 245, 240, 0.96) !important");
+    expect(lightHostCss).toContain("color-scheme: light");
 
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -101,7 +105,6 @@ describe("sanitizeMdictHtml", () => {
           dictId: "mdx-1",
           html: '<style>.pos { color: #003366; }</style><div class="pos" style="color: #222222;">Entry</div>',
           theme: "oxford-navy",
-          surface: "glass",
         }),
       );
     });

@@ -5,7 +5,6 @@ import { MdictEntryView } from "../components/MdictEntryView/index.ts";
 import type { WordDictTabItem } from "../components/WordLookupCard/index.ts";
 import type { CardTheme } from "../domain/themes.ts";
 import type { DictStatus } from "../domain/wordLookup.ts";
-import type { DictSurface } from "../domain/wordLookupViewModel.ts";
 
 export interface ImportedDictRecord {
   readonly id: string;
@@ -96,14 +95,12 @@ export function formatShortDictLabel(title: string, mdxPath?: string): string {
 export interface UseExtraDictTabsArgs {
   readonly word: string | null;
   readonly theme: CardTheme;
-  readonly surface?: DictSurface;
   readonly onNavigateWord: (nextWord: string) => void;
 }
 
 export function useExtraDictTabs({
   word,
   theme,
-  surface = "card",
   onNavigateWord,
 }: UseExtraDictTabsArgs) {
   const [importedDicts, setImportedDicts] = useState<readonly ImportedDictRecord[]>([]);
@@ -271,14 +268,13 @@ export function useExtraDictTabs({
             dictId={entry.dictId}
             html={entry.html}
             theme={theme}
-            surface={surface}
             onNavigateEntry={onNavigateWord}
           />
         );
       }
       return null;
     },
-    [kaikkiCache, loadingTabKey, mdxCache, onNavigateWord, surface, theme, word],
+    [kaikkiCache, loadingTabKey, mdxCache, onNavigateWord, theme, word],
   );
 
   return {
