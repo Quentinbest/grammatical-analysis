@@ -591,4 +591,53 @@ describe("SettingsDrawer and App regressions", () => {
     expect(header?.hasAttribute("data-tauri-drag-region")).toBe(true);
     expect(heading?.hasAttribute("data-tauri-drag-region")).toBe(true);
   });
+
+  it("renders all 3 main window size presets, highlights active preset, and invokes set_main_window_size_preset", async () => {
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_main_window_size_preset") return "dual";
+      if (cmd === "set_main_window_size_preset") return args?.preset;
+      return undefined;
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(SettingsDrawer, {
+          isOpen: true,
+          standalone: true,
+          theme: "oxford-navy",
+          providers: [],
+          configuredKeyRefs: [],
+          actions: [],
+          history: [],
+          onClose: () => {},
+          onSaveProvider: async () => {},
+          onSaveAction: async () => {},
+          onSelectHistory: () => {},
+          onRefreshHistory: async () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const group = container.querySelector('[role="group"][aria-label="Main window size preset"]');
+    expect(group).not.toBeNull();
+    const buttons = Array.from(group?.querySelectorAll("button") ?? []);
+    expect(buttons.map((btn) => btn.textContent?.trim())).toEqual([
+      "单栏 (680×540)",
+      "双栏 (860×620)",
+      "最大化 (1040×740)",
+    ]);
+    expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
+    expect(buttons[1]?.getAttribute("aria-pressed")).toBe("true");
+    expect(buttons[2]?.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      buttons[2]?.click();
+    });
+    await flushMicrotasks();
+
+    expect(invokeMock).toHaveBeenCalledWith("set_main_window_size_preset", { preset: "max" });
+    expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
+    expect(buttons[2]?.getAttribute("aria-pressed")).toBe("true");
+  });
 });

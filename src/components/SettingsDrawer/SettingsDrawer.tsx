@@ -26,8 +26,15 @@ import {
   DEFAULT_WINDOW_MATERIAL,
   GLASS_WINDOW_MATERIALS,
   type GlassWindowMaterial,
+  MAIN_WINDOW_SIZE_PRESETS,
+  MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY,
+  type MainWindowSizePreset,
   type WindowMaterial,
+  isMainWindowSizePreset,
+  isTauriRuntime,
   isWindowMaterial,
+  persistStoredMainWindowSizePreset,
+  readStoredMainWindowSizePreset,
 } from "../../domain/windowAppearance.ts";
 import "./SettingsDrawer.css";
 
@@ -88,8 +95,14 @@ interface ActionDraft {
   readonly cssTemplate: string;
 }
 
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+function parsePreferenceUpdate(raw: unknown): { key: string; value: string } | null {
+  if (typeof raw !== "object" || raw === null) {
+    return null;
+  }
+  if ("key" in raw && "value" in raw && typeof raw.key === "string" && typeof raw.value === "string") {
+    return { key: raw.key, value: raw.value };
+  }
+  return null;
 }
 
 function parseSelectionAssistantEnabled(raw: unknown): boolean | null {
@@ -256,6 +269,9 @@ export function SettingsDrawer({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [selectionPopupEnabled, setSelectionPopupEnabled] = useState(true);
+  const [mainWindowSizePreset, setMainWindowSizePreset] = useState<MainWindowSizePreset>(
+    readStoredMainWindowSizePreset,
+  );
   const [lastGlassMaterial, setLastGlassMaterial] = useState<GlassWindowMaterial>(
     windowMaterial === "solid" ? "popover" : windowMaterial,
   );
@@ -296,10 +312,20 @@ export function SettingsDrawer({
     setStatusMessage(null);
     setErrorMessage(null);
     if (!isTauriRuntime()) {
-      return undefined;
+      const onStorage = (event: StorageEvent) => {
+        if (
+          event.key === MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY &&
+          isMainWindowSizePreset(event.newValue)
+        ) {
+          setMainWindowSizePreset(event.newValue);
+        }
+      };
+      window.addEventListener("storage", onStorage);
+      return () => window.removeEventListener("storage", onStorage);
     }
     let active = true;
     let unlistenStatus: (() => void) | null = null;
+    let unlistenPreferences: (() => void) | null = null;
     void invoke<unknown>("get_selection_assistant_status")
       .then((raw) => {
         if (!active) {
@@ -308,6 +334,17 @@ export function SettingsDrawer({
         const parsed = parseSelectionAssistantEnabled(raw);
         if (parsed !== null) {
           setSelectionPopupEnabled(parsed);
+        }
+      })
+      .catch(() => {});
+    void invoke<unknown>("get_main_window_size_preset")
+      .then((raw) => {
+        if (!active) {
+          return;
+        }
+        if (isMainWindowSizePreset(raw)) {
+          setMainWindowSizePreset(raw);
+          persistStoredMainWindowSizePreset(raw);
         }
       })
       .catch(() => {});
@@ -325,9 +362,29 @@ export function SettingsDrawer({
         }
       })
       .catch(() => {});
+    void listen<unknown>("preferences://updated", (event) => {
+      const parsed = parsePreferenceUpdate(event.payload);
+      if (
+        parsed &&
+        parsed.key === "main_window_size_preset" &&
+        isMainWindowSizePreset(parsed.value)
+      ) {
+        setMainWindowSizePreset(parsed.value);
+        persistStoredMainWindowSizePreset(parsed.value);
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlistenPreferences = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
       unlistenStatus?.();
+      unlistenPreferences?.();
     };
   }, [isOpen, tab]);
 
@@ -355,6 +412,24 @@ export function SettingsDrawer({
         await invoke("set_selection_popup_enabled", { enabled: next });
       } catch {
         setSelectionPopupEnabled(!next);
+      }
+    }
+  };
+
+  const handleSelectMainWindowSizePreset = async (preset: MainWindowSizePreset) => {
+    const prev = mainWindowSizePreset;
+    setMainWindowSizePreset(preset);
+    persistStoredMainWindowSizePreset(preset);
+    if (isTauriRuntime()) {
+      try {
+        const saved = await invoke<unknown>("set_main_window_size_preset", { preset });
+        if (isMainWindowSizePreset(saved)) {
+          setMainWindowSizePreset(saved);
+          persistStoredMainWindowSizePreset(saved);
+        }
+      } catch {
+        setMainWindowSizePreset(prev);
+        persistStoredMainWindowSizePreset(prev);
       }
     }
   };
@@ -593,6 +668,36 @@ export function SettingsDrawer({
               >
                 {glassEnabled ? "On" : "Off"}
               </button>
+            </div>
+          </div>
+
+          <div className="drawer-assistant-row">
+            <div className="drawer-assistant-info">
+              <span className="drawer-assistant-title">主窗口默认尺寸</span>
+              <span className="drawer-assistant-desc">
+                {MAIN_WINDOW_SIZE_PRESETS.find((entry) => entry.id === mainWindowSizePreset)
+                  ?.description ?? "每次打开主窗口时恢复此默认尺寸"}
+              </span>
+            </div>
+            <div
+              className="drawer-size-presets"
+              role="group"
+              aria-label="Main window size preset"
+            >
+              {MAIN_WINDOW_SIZE_PRESETS.map((preset) => {
+                const active = mainWindowSizePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`drawer-size-preset-btn${active ? " active" : ""}`}
+                    onClick={() => void handleSelectMainWindowSizePreset(preset.id)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

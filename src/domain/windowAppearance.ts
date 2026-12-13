@@ -3,6 +3,62 @@ import { type CardTheme, DEFAULT_THEME, getThemeDefinition, isCardTheme } from "
 
 export const THEME_STORAGE_KEY = "ga.cardTheme";
 export const WINDOW_MATERIAL_STORAGE_KEY = "ga.windowMaterial";
+export const MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY = "ga.mainWindowSizePreset";
+
+export const MAIN_WINDOW_SIZE_PRESETS = [
+  {
+    id: "single",
+    label: "单栏 (680×540)",
+    width: 680,
+    height: 540,
+    description: "紧凑单栏阅读（默认，底栏不换行）",
+  },
+  {
+    id: "dual",
+    label: "双栏 (860×620)",
+    width: 860,
+    height: 620,
+    description: "左语境右权威词典双栏精读",
+  },
+  {
+    id: "max",
+    label: "最大化 (1040×740)",
+    width: 1040,
+    height: 740,
+    description: "克制宽屏大窗（按屏幕留边自适应）",
+  },
+] as const;
+
+export type MainWindowSizePreset = (typeof MAIN_WINDOW_SIZE_PRESETS)[number]["id"];
+
+export const DEFAULT_MAIN_WINDOW_SIZE_PRESET: MainWindowSizePreset = "single";
+
+export function isMainWindowSizePreset(value: unknown): value is MainWindowSizePreset {
+  return (
+    typeof value === "string" && MAIN_WINDOW_SIZE_PRESETS.some((entry) => entry.id === value)
+  );
+}
+
+export function readStoredMainWindowSizePreset(): MainWindowSizePreset {
+  if (typeof window === "undefined") {
+    return DEFAULT_MAIN_WINDOW_SIZE_PRESET;
+  }
+  try {
+    const stored = window.localStorage.getItem(MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY);
+    return isMainWindowSizePreset(stored) ? stored : DEFAULT_MAIN_WINDOW_SIZE_PRESET;
+  } catch {
+    return DEFAULT_MAIN_WINDOW_SIZE_PRESET;
+  }
+}
+
+export function persistStoredMainWindowSizePreset(preset: MainWindowSizePreset): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY, preset);
+  } catch {}
+}
 
 export const GLASS_WINDOW_MATERIALS = [
   { id: "popover", label: "Popover", description: "强毛玻璃（默认，自适应明暗）" },

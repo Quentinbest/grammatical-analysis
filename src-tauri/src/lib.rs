@@ -18,7 +18,8 @@ use crate::commands::AppState;
 use crate::dict::DEFAULT_DICT_FILENAME;
 use crate::os::clipboard::{SystemClipboard, DEFAULT_POLL_TIMEOUT_MS};
 use crate::os::floating_window::{
-    show_floating_window_near_cursor, Point, DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
+    apply_main_window_default_size, show_floating_window_near_cursor, Point,
+    DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
 };
 use crate::os::hotkey::{
     build_selection_error_payload, emit_selection_error, trigger_hotkey_capture, HotkeySpec,
@@ -306,6 +307,10 @@ pub fn run() {
             ));
             app.manage(Arc::clone(&assistant_for_setup));
 
+            if let Some(main_win) = app.get_webview_window("main") {
+                apply_main_window_default_size(app.handle(), &main_win);
+            }
+
             if let Err(err) = setup_tray(app.handle(), Arc::clone(&assistant_for_setup)) {
                 eprintln!("tray icon setup failed: {err}");
             }
@@ -356,6 +361,8 @@ pub fn run() {
             commands::set_app_preference,
             commands::get_selected_provider_id,
             commands::set_selected_provider_id,
+            commands::get_main_window_size_preset,
+            commands::set_main_window_size_preset,
             commands::get_privacy_blacklist,
             commands::set_privacy_blacklist,
             commands::list_imported_dictionaries,

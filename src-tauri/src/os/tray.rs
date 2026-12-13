@@ -5,6 +5,7 @@ use tauri::menu::{CheckMenuItem, MenuBuilder, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime};
 
+use crate::os::floating_window::apply_main_window_default_size;
 use crate::os::selection_monitor::{apply_popup_enabled, SelectionAssistantState};
 
 const TRAY_ID: &str = "main-tray";
@@ -50,6 +51,7 @@ pub fn build_tray_template_icon() -> Image<'static> {
 pub fn show_and_focus_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
+        apply_main_window_default_size(app, &win);
         let _ = win.show();
         let _ = win.set_focus();
     }

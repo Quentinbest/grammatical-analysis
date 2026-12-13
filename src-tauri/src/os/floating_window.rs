@@ -2,7 +2,9 @@ use std::fmt;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, Position, Runtime, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Position, Runtime, WebviewWindow};
+
+use crate::commands::AppState;
 
 pub const FLOATING_WINDOW_LABEL: &str = "floating-card";
 pub const SELECTION_PILL_WINDOW_LABEL: &str = "selection-pill";
@@ -11,6 +13,95 @@ pub const DEFAULT_CURSOR_OFFSET_X: i32 = 14;
 pub const DEFAULT_CURSOR_OFFSET_Y: i32 = 18;
 pub const DEFAULT_PILL_OFFSET_X: i32 = 10;
 pub const DEFAULT_PILL_GAP_Y: i32 = 6;
+pub const MAIN_WINDOW_MIN_WIDTH: f64 = 420.0;
+pub const MAIN_WINDOW_MIN_HEIGHT: f64 = 340.0;
+pub const MAIN_WINDOW_MONITOR_MARGIN: f64 = 48.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainWindowSizePreset {
+    Single,
+    Dual,
+    Max,
+}
+
+impl MainWindowSizePreset {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Dual => "dual",
+            Self::Max => "max",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "dual" => Self::Dual,
+            "max" => Self::Max,
+            _ => Self::Single,
+        }
+    }
+
+    pub fn logical_size(self) -> (f64, f64) {
+        match self {
+            Self::Single => (680.0, 540.0),
+            Self::Dual => (860.0, 620.0),
+            Self::Max => (1040.0, 740.0),
+        }
+    }
+}
+
+pub fn clamp_logical_size_to_monitor(
+    target: (f64, f64),
+    monitor_logical: (f64, f64),
+    margin: f64,
+) -> (f64, f64) {
+    let safe_margin = margin.max(0.0);
+    let clamp_dim = |desired: f64, monitor_len: f64, min_len: f64| -> f64 {
+        if !monitor_len.is_finite() || monitor_len <= 0.0 {
+            return desired;
+        }
+        let max_padded = (monitor_len - 2.0 * safe_margin).max(0.0);
+        let effective_min = min_len.min(monitor_len);
+        let effective_max = max_padded.max(effective_min).min(monitor_len);
+        desired.clamp(effective_min, effective_max)
+    };
+    (
+        clamp_dim(target.0, monitor_logical.0, MAIN_WINDOW_MIN_WIDTH),
+        clamp_dim(target.1, monitor_logical.1, MAIN_WINDOW_MIN_HEIGHT),
+    )
+}
+
+pub fn apply_main_window_default_size<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
+    let preset = app
+        .try_state::<AppState>()
+        .and_then(|state| state.storage.get_main_window_size_preset().ok())
+        .map(|raw| MainWindowSizePreset::parse(&raw))
+        .unwrap_or(MainWindowSizePreset::Single);
+
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
+
+    let target = preset.logical_size();
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+
+    let (width, height) = if let Some(monitor) = monitor {
+        let scale = monitor.scale_factor().max(1.0);
+        let monitor_logical = (
+            monitor.size().width as f64 / scale,
+            monitor.size().height as f64 / scale,
+        );
+        clamp_logical_size_to_monitor(target, monitor_logical, MAIN_WINDOW_MONITOR_MARGIN)
+    } else {
+        target
+    };
+
+    let _ = window.set_size(tauri::Size::Logical(LogicalSize::new(width, height)));
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Point {
@@ -242,6 +333,10 @@ pub fn show_floating_window_near_cursor<R: Runtime>(
     margin: i32,
     trigger_started: Instant,
 ) -> Result<FloatingWindowMetrics, FloatingWindowError> {
+    if window.label() == "main" {
+        apply_main_window_default_size(window.app_handle(), window);
+    }
+
     let outer = window
         .outer_size()
         .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
@@ -448,6 +543,55 @@ mod tests {
                 x: 400 + DEFAULT_PILL_OFFSET_X,
                 y: 24 + DEFAULT_CURSOR_OFFSET_Y,
             }
+        );
+    }
+
+    #[test]
+    fn parses_main_window_size_presets_and_falls_back_to_single() {
+        assert_eq!(MainWindowSizePreset::parse("single"), MainWindowSizePreset::Single);
+        assert_eq!(MainWindowSizePreset::parse("dual"), MainWindowSizePreset::Dual);
+        assert_eq!(MainWindowSizePreset::parse("max"), MainWindowSizePreset::Max);
+        assert_eq!(MainWindowSizePreset::parse("  DUAL "), MainWindowSizePreset::Dual);
+        assert_eq!(MainWindowSizePreset::parse("unknown"), MainWindowSizePreset::Single);
+        assert_eq!(MainWindowSizePreset::parse(""), MainWindowSizePreset::Single);
+
+        assert_eq!(MainWindowSizePreset::Single.as_str(), "single");
+        assert_eq!(MainWindowSizePreset::Dual.as_str(), "dual");
+        assert_eq!(MainWindowSizePreset::Max.as_str(), "max");
+
+        assert_eq!(MainWindowSizePreset::Single.logical_size(), (680.0, 540.0));
+        assert_eq!(MainWindowSizePreset::Dual.logical_size(), (860.0, 620.0));
+        assert_eq!(MainWindowSizePreset::Max.logical_size(), (1040.0, 740.0));
+    }
+
+    #[test]
+    fn clamps_logical_size_to_monitor_bounds_with_margin() {
+        assert_eq!(
+            clamp_logical_size_to_monitor((680.0, 540.0), (1440.0, 900.0), 48.0),
+            (680.0, 540.0)
+        );
+        assert_eq!(
+            clamp_logical_size_to_monitor((860.0, 620.0), (1440.0, 900.0), 48.0),
+            (860.0, 620.0)
+        );
+        assert_eq!(
+            clamp_logical_size_to_monitor((1040.0, 740.0), (1440.0, 900.0), 48.0),
+            (1040.0, 740.0)
+        );
+
+        assert_eq!(
+            clamp_logical_size_to_monitor((1040.0, 740.0), (1024.0, 768.0), 48.0),
+            (928.0, 672.0)
+        );
+
+        assert_eq!(
+            clamp_logical_size_to_monitor((680.0, 540.0), (500.0, 400.0), 48.0),
+            (420.0, 340.0)
+        );
+
+        assert_eq!(
+            clamp_logical_size_to_monitor((680.0, 540.0), (360.0, 300.0), 48.0),
+            (360.0, 300.0)
         );
     }
 }
