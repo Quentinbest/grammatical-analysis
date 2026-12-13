@@ -5,16 +5,359 @@ use crate::llm::{AnalysisPromptRequest, CancellationToken};
 use crate::storage::{PreviousWordLookup, OFFLINE_ONLY_PROVIDER_SENTINEL};
 
 pub const DICT_DOWNLOAD_PROGRESS_EVENT: &str = "dict://download-progress";
+pub const MAX_DICTIONARY_ANCHOR_CHARS: usize = 600;
 
 pub const WORD_LOOKUP_SYSTEM_PROMPT: &str = r#"You are a concise English-to-Chinese contextual dictionary assistant.
-Return ONLY a single valid JSON object (no markdown fences, no extra prose) with these exact keys:
+Ground your definition in the provided dictionary anchors when available, and match the exact usage of the <<marked>> word in the context sentence.
+Return ONLY a single valid JSON object (no markdown fences, no extra prose) with these keys:
 {
   "word": "<input word or phrase>",
   "lemma": "<base dictionary form>",
   "pos": "<part of speech in this context, e.g. n., v., adj., phr.>",
   "context_meaning": "<precise Chinese meaning for this context, <= 20 Chinese chars>",
-  "note": "<one concise Chinese sentence explaining usage/nuance, <= 45 Chinese chars>"
+  "note": "<one concise Chinese sentence explaining usage/nuance, <= 45 Chinese chars>",
+  "sense_index": "<optional 1-based integer matching the numbered dictionary anchor sense, or null>",
+  "english_hint": "<optional concise English paraphrase in this context, <= 14 words, or null>"
 }"#;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DictionaryAnchors {
+    pub kaikki_senses: Vec<String>,
+    pub mdict_source: Option<String>,
+    pub mdict_text: Option<String>,
+    pub ecdict_senses: Option<String>,
+}
+
+fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    if max_chars == 1 {
+        return "…".to_string();
+    }
+    let mut out: String = text.chars().take(max_chars - 1).collect();
+    out.push('…');
+    out
+}
+
+fn push_anchor_segment(out: &mut String, used: &mut usize, max_chars: usize, segment: &str) -> bool {
+    let trimmed = segment.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let sep_len = usize::from(!out.is_empty());
+    if *used + sep_len >= max_chars {
+        return false;
+    }
+    let avail = max_chars - *used - sep_len;
+    let fitted = truncate_chars_with_ellipsis(trimmed, avail);
+    let fitted_len = fitted.chars().count();
+    if fitted_len == 0 {
+        return false;
+    }
+    if sep_len > 0 {
+        out.push('\n');
+        *used += 1;
+    }
+    out.push_str(&fitted);
+    *used += fitted_len;
+    true
+}
+
+impl DictionaryAnchors {
+    pub fn is_empty(&self) -> bool {
+        self.kaikki_senses.iter().all(|s| s.trim().is_empty())
+            && self
+                .mdict_text
+                .as_deref()
+                .map(str::trim)
+                .map(str::is_empty)
+                .unwrap_or(true)
+            && self
+                .ecdict_senses
+                .as_deref()
+                .map(str::trim)
+                .map(str::is_empty)
+                .unwrap_or(true)
+    }
+
+    pub fn format_for_prompt(&self, max_chars: usize) -> Option<String> {
+        if max_chars == 0 || self.is_empty() {
+            return None;
+        }
+        let mut out = String::new();
+        let mut used = 0usize;
+
+        let mut sense_num = 0usize;
+        for sense in &self.kaikki_senses {
+            let trimmed = sense.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            sense_num += 1;
+            let line = format!("{sense_num}. {trimmed}");
+            if used + usize::from(!out.is_empty()) + 12 > max_chars && sense_num > 1 {
+                break;
+            }
+            if !push_anchor_segment(&mut out, &mut used, max_chars, &line) {
+                break;
+            }
+        }
+
+        if let Some(mdict) = self.mdict_text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let label = self
+                .mdict_source
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("MDict");
+            let prefix = format!("[{label}] ");
+            if used + usize::from(!out.is_empty()) + prefix.chars().count() + 12 <= max_chars {
+                let line = format!("{prefix}{mdict}");
+                let _ = push_anchor_segment(&mut out, &mut used, max_chars, &line);
+            }
+        }
+
+        if let Some(ecdict) = self
+            .ecdict_senses
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let prefix = "[ECDICT] ";
+            if used + usize::from(!out.is_empty()) + prefix.chars().count() + 8 <= max_chars {
+                let compact: String = ecdict
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let line = format!("{prefix}{compact}");
+                let _ = push_anchor_segment(&mut out, &mut used, max_chars, &line);
+            }
+        }
+
+        if out.is_empty() {
+            None
+        } else {
+            Some(out)
+        }
+    }
+}
+
+pub fn derive_domain_hint(source_app: Option<&str>) -> Option<String> {
+    let app = source_app.map(str::trim).filter(|s| !s.is_empty())?;
+    let lower = app.to_ascii_lowercase();
+    let domain = if [
+        "xcode",
+        "code",
+        "cursor",
+        "zed",
+        "terminal",
+        "iterm",
+        "warp",
+        "intellij",
+        "pycharm",
+        "rustrover",
+        "goland",
+        "webstorm",
+        "alacritty",
+        "ghostty",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+    {
+        "software engineering / technical"
+    } else if ["preview", "pdf", "zotero", "kindle", "books", "readwise", "skim", "marginnote"]
+        .iter()
+        .any(|kw| lower.contains(kw))
+    {
+        "academic / reading"
+    } else if ["safari", "chrome", "arc", "firefox", "edge", "brave"]
+        .iter()
+        .any(|kw| lower.contains(kw))
+    {
+        "web article / general"
+    } else if ["mail", "slack", "discord", "notion", "obsidian", "notes", "linear", "figma"]
+        .iter()
+        .any(|kw| lower.contains(kw))
+    {
+        "workplace / notes"
+    } else {
+        return Some(format!("general ({app})"));
+    };
+    Some(format!("{domain} ({app})"))
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'\''
+}
+
+fn is_boundary(bytes: &[u8], start: usize, end: usize, allow_hyphen_inside: bool) -> bool {
+    let left_ok = start == 0
+        || (!is_word_byte(bytes[start - 1])
+            && (allow_hyphen_inside || bytes[start - 1] != b'-'));
+    let right_ok = end >= bytes.len()
+        || (!is_word_byte(bytes[end]) && (allow_hyphen_inside || bytes[end] != b'-'));
+    left_ok && right_ok
+}
+
+fn find_exact_phrase_span(sentence: &str, needle: &str, allow_hyphen_inside: bool) -> Option<(usize, usize)> {
+    let needle_trimmed = needle.trim();
+    if needle_trimmed.is_empty() {
+        return None;
+    }
+    let s_lower = sentence.to_ascii_lowercase();
+    let n_lower = needle_trimmed.to_ascii_lowercase();
+    let s_bytes = s_lower.as_bytes();
+    let n_bytes = n_lower.as_bytes();
+
+    if n_bytes.len() > s_bytes.len() {
+        return None;
+    }
+
+    let mut search_from = 0;
+    while search_from + n_bytes.len() <= s_bytes.len() {
+        if let Some(rel) = s_lower[search_from..].find(&n_lower) {
+            let start = search_from + rel;
+            let end = start + n_bytes.len();
+            if sentence.is_char_boundary(start)
+                && sentence.is_char_boundary(end)
+                && is_boundary(s_bytes, start, end, allow_hyphen_inside)
+            {
+                return Some((start, end));
+            }
+            search_from = start + 1;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+fn inflection_stems(term: &str) -> Vec<String> {
+    let lower = term.trim().to_ascii_lowercase();
+    let mut stems = Vec::new();
+    if lower.len() < 3 {
+        return stems;
+    }
+    stems.push(lower.clone());
+    if let Some(base) = lower.strip_suffix("ied").filter(|s| s.len() >= 2) {
+        stems.push(format!("{base}y"));
+        stems.push(base.to_string());
+    }
+    if let Some(base) = lower.strip_suffix("ies").filter(|s| s.len() >= 2) {
+        stems.push(format!("{base}y"));
+        stems.push(base.to_string());
+    }
+    for suffix in ["ing", "ed", "es", "er", "est", "ly", "s"] {
+        if let Some(base) = lower.strip_suffix(suffix).filter(|s| s.len() >= 3) {
+            stems.push(base.to_string());
+            if base.len() >= 3 && base.as_bytes()[base.len() - 1] == base.as_bytes()[base.len() - 2]
+            {
+                stems.push(base[..base.len() - 1].to_string());
+            }
+        }
+    }
+    if let Some(base) = lower.strip_suffix('e').filter(|s| s.len() >= 3) {
+        stems.push(base.to_string());
+    }
+    stems.sort_by(|a, b| b.len().cmp(&a.len()));
+    stems.dedup();
+    stems
+}
+
+fn find_inflection_span(sentence: &str, candidates: &[&str]) -> Option<(usize, usize)> {
+    let mut stems = Vec::new();
+    for cand in candidates {
+        if cand.contains(char::is_whitespace) {
+            continue;
+        }
+        stems.extend(inflection_stems(cand));
+    }
+    if stems.is_empty() {
+        return None;
+    }
+
+    let bytes = sentence.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_alphabetic() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'\'') {
+            i += 1;
+        }
+        let end = i;
+        let token_lower = sentence[start..end].to_ascii_lowercase();
+        for stem in &stems {
+            if token_lower == *stem {
+                return Some((start, end));
+            }
+            if let Some(rest) = token_lower.strip_prefix(stem.as_str()) {
+                if matches!(
+                    rest,
+                    "s" | "es" | "ed" | "d" | "ing" | "er" | "est" | "ly" | "ies" | "ied" | "ying"
+                ) {
+                    return Some((start, end));
+                }
+                if rest.len() >= 3
+                    && stem.as_bytes().last() == rest.as_bytes().first()
+                    && matches!(&rest[1..], "ed" | "ing" | "er" | "est")
+                {
+                    return Some((start, end));
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn mark_target_word_in_sentence(sentence: &str, word: &str, lemma: Option<&str>) -> String {
+    let target = word.trim();
+    if sentence.is_empty() || target.is_empty() {
+        return sentence.to_string();
+    }
+
+    let has_hyphen = target.contains('-');
+    let lemma_trimmed = lemma.map(str::trim).filter(|s| !s.is_empty());
+
+    let span = find_exact_phrase_span(sentence, target, false)
+        .or_else(|| lemma_trimmed.and_then(|l| find_exact_phrase_span(sentence, l, false)))
+        .or_else(|| {
+            if has_hyphen {
+                find_exact_phrase_span(sentence, target, true)
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            let mut cands = vec![target];
+            if let Some(l) = lemma_trimmed {
+                cands.push(l);
+            }
+            find_inflection_span(sentence, &cands)
+        })
+        .or_else(|| find_exact_phrase_span(sentence, target, true));
+
+    let Some((start, end)) = span else {
+        return sentence.to_string();
+    };
+
+    let mut out = String::with_capacity(sentence.len() + 4);
+    out.push_str(&sentence[..start]);
+    out.push_str("<<");
+    out.push_str(&sentence[start..end]);
+    out.push_str(">>");
+    out.push_str(&sentence[end..]);
+    out
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,18 +421,29 @@ pub fn resolve_word_lookup_provider_id(
 pub fn build_word_lookup_prompt(
     word: &str,
     context_sentence: Option<&str>,
-    offline_translation: Option<&str>,
+    lemma: Option<&str>,
+    source_app: Option<&str>,
+    anchors: &DictionaryAnchors,
     cancel: CancellationToken,
 ) -> AnalysisPromptRequest {
-    let ctx = context_sentence
+    let trimmed_word = word.trim();
+    let marked_ctx = context_sentence
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("(none)");
-    let mut user_prompt = format!("Word/Phrase: {}\nContext sentence: {ctx}", word.trim());
-    if let Some(hint) = offline_translation.map(str::trim).filter(|s| !s.is_empty()) {
-        let compact_hint: String = hint.chars().take(180).collect();
-        user_prompt.push_str(&format!("\nDictionary senses hint: {compact_hint}"));
+        .map(|s| mark_target_word_in_sentence(s, trimmed_word, lemma));
+    let ctx_display = marked_ctx.as_deref().unwrap_or("(none)");
+
+    let mut user_prompt = String::new();
+    if let Some(domain) = derive_domain_hint(source_app) {
+        user_prompt.push_str(&format!("DOMAIN: {domain}\n"));
     }
+    user_prompt.push_str(&format!(
+        "Word/Phrase: {trimmed_word}\nContext sentence: {ctx_display}"
+    ));
+    if let Some(anchor_block) = anchors.format_for_prompt(MAX_DICTIONARY_ANCHOR_CHARS) {
+        user_prompt.push_str(&format!("\nDictionary anchors:\n{anchor_block}"));
+    }
+
     let mut req = AnalysisPromptRequest::new(WORD_LOOKUP_SYSTEM_PROMPT.to_string(), user_prompt);
     req.cancel = cancel;
     req
@@ -137,30 +491,161 @@ pub fn extract_note_and_lemma_from_json(raw_json: &str) -> Option<(String, Strin
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+    use crate::dict::mdict::strip_mdict_html_to_plain_text;
 
     #[test]
-    fn builds_compact_prompt_without_bm25_and_extracts_note_and_lemma() {
+    fn builds_compact_prompt_with_anchors_domain_and_inline_marker() {
+        let anchors = DictionaryAnchors {
+            kaikki_senses: vec![
+                "(v.) To give official approval or permission for.".into(),
+                "(v.) To impose a penalty on.".into(),
+            ],
+            mdict_source: Some("OALD 10".into()),
+            mdict_text: Some("formal to give official permission".into()),
+            ecdict_senses: Some("v. 批准；制裁".into()),
+        };
         let req = build_word_lookup_prompt(
             "sanction",
             Some("The board refused to sanction the overrun."),
-            Some("v. 批准；制裁"),
+            Some("sanction"),
+            Some("Preview"),
+            &anchors,
             CancellationToken::new(),
         );
+        assert!(req.user_prompt.contains("DOMAIN: academic / reading (Preview)"));
         assert!(req.user_prompt.contains("Word/Phrase: sanction"));
         assert!(req
             .user_prompt
-            .contains("Context sentence: The board refused to sanction the overrun."));
-        assert!(req.user_prompt.contains("Dictionary senses hint: v. 批准；制裁"));
+            .contains("Context sentence: The board refused to <<sanction>> the overrun."));
+        assert!(req.user_prompt.contains("1. (v.) To give official approval"));
+        assert!(req.user_prompt.contains("[OALD 10]"));
+        assert!(req.user_prompt.contains("[ECDICT] v. 批准；制裁"));
+        assert!(req.system_prompt.contains("sense_index"));
+        assert!(req.system_prompt.contains("english_hint"));
 
         let parsed = extract_note_and_lemma_from_json(
             r#"```json
-            {"word":"sanction","lemma":"sanction","pos":"v.","context_meaning":"批准；认可","note":"表示正式许可。"}
+            {"word":"sanction","lemma":"sanction","pos":"v.","context_meaning":"批准；认可","note":"表示正式许可。","sense_index":1,"english_hint":"officially approve"}
             ```"#,
         )
         .expect("extract note");
         assert_eq!(parsed.0, "sanction");
         assert_eq!(parsed.1, "批准；认可 — 表示正式许可。");
+    }
+
+    #[test]
+    fn marks_target_word_for_exact_inflection_phrase_compound_and_absent_lemma() {
+        assert_eq!(
+            mark_target_word_in_sentence(
+                "The board refused to sanction the overrun.",
+                "sanction",
+                Some("sanction")
+            ),
+            "The board refused to <<sanction>> the overrun."
+        );
+
+        assert_eq!(
+            mark_target_word_in_sentence(
+                "Regulators sanctioned the bank immediately.",
+                "sanction",
+                Some("sanction")
+            ),
+            "Regulators <<sanctioned>> the bank immediately."
+        );
+
+        assert_eq!(
+            mark_target_word_in_sentence(
+                "We should not try to boil the ocean in v1.",
+                "boil the ocean",
+                None
+            ),
+            "We should not try to <<boil the ocean>> in v1."
+        );
+
+        assert_eq!(
+            mark_target_word_in_sentence(
+                "She built a state-of-the-art parser.",
+                "state-of-the-art",
+                None
+            ),
+            "She built a <<state-of-the-art>> parser."
+        );
+
+        let unchanged = "The sky turned amber before dusk.";
+        assert_eq!(
+            mark_target_word_in_sentence(unchanged, "ephemeral", None),
+            unchanged
+        );
+    }
+
+    #[test]
+    fn enforces_strict_600_char_priority_budget_for_dictionary_anchors() {
+        let anchors = DictionaryAnchors {
+            kaikki_senses: (1..=10)
+                .map(|i| format!("(n.) Sense {i}: {}", "authoritative gloss ".repeat(5)))
+                .collect(),
+            mdict_source: Some("OALD 10".into()),
+            mdict_text: Some("MDict detailed definition ".repeat(30)),
+            ecdict_senses: Some("n. 释义 ".repeat(40)),
+        };
+
+        let formatted = anchors
+            .format_for_prompt(MAX_DICTIONARY_ANCHOR_CHARS)
+            .expect("formatted anchors");
+        assert!(
+            formatted.chars().count() <= MAX_DICTIONARY_ANCHOR_CHARS,
+            "anchors exceeded 600-char budget: {}",
+            formatted.chars().count()
+        );
+        assert!(formatted.starts_with("1. (n.) Sense 1:"));
+        assert!(!formatted.contains("[ECDICT]"));
+
+        let mdict_over_ecdict = DictionaryAnchors {
+            kaikki_senses: Vec::new(),
+            mdict_source: Some("LDOCE".into()),
+            mdict_text: Some("Longman entry ".repeat(50)),
+            ecdict_senses: Some("n. 简明释义".into()),
+        };
+        let formatted_mdict = mdict_over_ecdict
+            .format_for_prompt(MAX_DICTIONARY_ANCHOR_CHARS)
+            .expect("mdict anchors");
+        assert!(formatted_mdict.chars().count() <= MAX_DICTIONARY_ANCHOR_CHARS);
+        assert!(formatted_mdict.starts_with("[LDOCE] "));
+    }
+
+    #[test]
+    fn anchor_extraction_and_html_strip_stay_well_under_5ms() {
+        let html = format!(
+            "<style>.hw {{ color: red; }}</style><script>alert(1)</script>\
+             <div class=\"entry\"><b>sanction</b> /ˈsæŋkʃn/ \
+             <a href=\"sound://sanction.mp3\">Play</a>\
+             <p>1. official permission or approval for an action &amp; policy.</p>\
+             <p>2. a threatened penalty for disobeying a law.</p>{}</div>",
+            "<span class=\"ex\">Example sentence for stress testing.</span>".repeat(20)
+        );
+        let start = Instant::now();
+        let mut last_len = 0usize;
+        for _ in 0..100 {
+            let plain = strip_mdict_html_to_plain_text(&html, Some("sanction"));
+            let anchors = DictionaryAnchors {
+                kaikki_senses: vec!["(v.) official approval".into()],
+                mdict_source: Some("OALD".into()),
+                mdict_text: Some(plain),
+                ecdict_senses: Some("v. 批准；制裁".into()),
+            };
+            let formatted = anchors.format_for_prompt(MAX_DICTIONARY_ANCHOR_CHARS).unwrap();
+            last_len = formatted.chars().count();
+        }
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let per_call_ms = elapsed_ms / 100.0;
+        assert!(last_len > 0 && last_len <= MAX_DICTIONARY_ANCHOR_CHARS);
+        assert!(
+            per_call_ms < 5.0,
+            "anchor extraction + HTML strip too slow: {per_call_ms:.3} ms/call"
+        );
     }
 
     #[test]

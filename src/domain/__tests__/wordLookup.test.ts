@@ -31,6 +31,90 @@ describe("parseWordContextCard", () => {
       expect(missing.parseError).toContain("context_meaning");
     }
   });
+
+  it("treats JSON null as omitted on sense_index and english_hint while accepting valid values", () => {
+    const withNulls = parseWordContextCard(
+      JSON.stringify({
+        word: "sanction",
+        lemma: "sanction",
+        pos: "v.",
+        context_meaning: "批准；认可",
+        note: "正式场合表示批准。",
+        sense_index: null,
+        english_hint: null,
+      }),
+      "sanction",
+    );
+    expect(withNulls).toEqual({
+      kind: "structured",
+      word: "sanction",
+      lemma: "sanction",
+      pos: "v.",
+      contextMeaning: "批准；认可",
+      note: "正式场合表示批准。",
+    });
+
+    const withValues = parseWordContextCard(
+      JSON.stringify({
+        word: "sanction",
+        lemma: "sanction",
+        pos: "v.",
+        context_meaning: "批准；认可",
+        note: "正式场合表示批准。",
+        sense_index: 2,
+        english_hint: "give official approval",
+      }),
+      "sanction",
+    );
+    expect(withValues).toEqual({
+      kind: "structured",
+      word: "sanction",
+      lemma: "sanction",
+      pos: "v.",
+      contextMeaning: "批准；认可",
+      note: "正式场合表示批准。",
+      senseIndex: 2,
+      englishHint: "give official approval",
+    });
+  });
+
+  it("rejects non-null invalid types for sense_index and english_hint", () => {
+    const badSenseType = parseWordContextCard(
+      JSON.stringify({
+        word: "sanction",
+        context_meaning: "批准",
+        sense_index: "2",
+      }),
+      "sanction",
+    );
+    expect(badSenseType.kind).toBe("fallback");
+    if (badSenseType.kind === "fallback") {
+      expect(badSenseType.parseError).toContain("sense_index");
+    }
+
+    const zeroSense = parseWordContextCard(
+      JSON.stringify({
+        word: "sanction",
+        context_meaning: "批准",
+        sense_index: 0,
+      }),
+      "sanction",
+    );
+    expect(zeroSense.kind).toBe("fallback");
+
+    const badHintType = parseWordContextCard(
+      JSON.stringify({
+        word: "sanction",
+        context_meaning: "批准",
+        english_hint: 42,
+      }),
+      "sanction",
+    );
+    expect(badHintType.kind).toBe("fallback");
+    if (badHintType.kind === "fallback") {
+      expect(badHintType.parseError).toContain("english_hint");
+    }
+  });
 });
 
 describe("exportWordLookups", () => {

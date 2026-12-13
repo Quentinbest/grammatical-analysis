@@ -53,6 +53,8 @@ export interface WordContextCard {
   readonly pos: string;
   readonly contextMeaning: string;
   readonly note: string;
+  readonly senseIndex?: number;
+  readonly englishHint?: string;
 }
 
 export interface FallbackWordContextCard {
@@ -125,6 +127,47 @@ function readOptionalTrimmedString(obj: Record<string, unknown>, key: string): s
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function readOptionalPositiveIntField(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false } {
+  for (const key of keys) {
+    if (!(key in obj)) {
+      continue;
+    }
+    const raw = obj[key];
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: undefined };
+    }
+    if (typeof raw === "number" && Number.isInteger(raw) && raw >= 1) {
+      return { ok: true, value: raw };
+    }
+    return { ok: false };
+  }
+  return { ok: true, value: undefined };
+}
+
+function readOptionalStrictStringField(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false } {
+  for (const key of keys) {
+    if (!(key in obj)) {
+      continue;
+    }
+    const raw = obj[key];
+    if (raw === undefined || raw === null) {
+      return { ok: true, value: undefined };
+    }
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      return { ok: true, value: trimmed.length > 0 ? trimmed : undefined };
+    }
+    return { ok: false };
+  }
+  return { ok: true, value: undefined };
+}
+
 export function parseWordContextCard(rawJson: string, fallbackWord: string): ParsedWordContextCard {
   const cleaned = stripMarkdownFences(rawJson);
   let parsed: unknown;
@@ -162,6 +205,26 @@ export function parseWordContextCard(rawJson: string, fallbackWord: string): Par
     };
   }
 
+  const senseIndexResult = readOptionalPositiveIntField(parsed, ["sense_index", "senseIndex"]);
+  if (!senseIndexResult.ok) {
+    return {
+      kind: "fallback",
+      word: fallbackWord.trim(),
+      rawText: rawJson,
+      parseError: "invalid sense_index",
+    };
+  }
+
+  const englishHintResult = readOptionalStrictStringField(parsed, ["english_hint", "englishHint"]);
+  if (!englishHintResult.ok) {
+    return {
+      kind: "fallback",
+      word: fallbackWord.trim(),
+      rawText: rawJson,
+      parseError: "invalid english_hint",
+    };
+  }
+
   const word = readOptionalTrimmedString(parsed, "word") ?? fallbackWord.trim();
   const lemma = readOptionalTrimmedString(parsed, "lemma") ?? word.toLowerCase();
   const pos = readOptionalTrimmedString(parsed, "pos") ?? "";
@@ -173,5 +236,7 @@ export function parseWordContextCard(rawJson: string, fallbackWord: string): Par
     pos,
     contextMeaning,
     note: note ?? "",
+    ...(senseIndexResult.value !== undefined ? { senseIndex: senseIndexResult.value } : {}),
+    ...(englishHintResult.value !== undefined ? { englishHint: englishHintResult.value } : {}),
   };
 }

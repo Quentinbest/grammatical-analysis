@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::domain::types::{CustomAction, ProviderConfig};
 use crate::os::selection_monitor::SelectionAssistantState;
@@ -20,6 +20,7 @@ pub fn get_app_preferences(
 pub fn set_app_preference(
     key: String,
     value: String,
+    app: AppHandle,
     state: State<'_, AppState>,
     assistant: State<'_, Arc<SelectionAssistantState>>,
 ) -> Result<(), String> {
@@ -32,6 +33,10 @@ pub fn set_app_preference(
             assistant.set_privacy_blacklist(&apps);
         }
     }
+    let _ = app.emit(
+        "preferences://updated",
+        serde_json::json!({ "key": key, "value": value }),
+    );
     Ok(())
 }
 

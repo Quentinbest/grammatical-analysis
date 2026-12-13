@@ -23,6 +23,7 @@ import type { SelectionMode, WordLookupEntry } from "./domain/wordLookup.ts";
 import { useAnalysisStream } from "./hooks/useAnalysisStream.ts";
 import { useAppDataSync } from "./hooks/useAppDataSync.ts";
 import { useExtraDictTabs } from "./hooks/useExtraDictTabs.tsx";
+import { useHeuristicGlossMode } from "./hooks/useHeuristicGlossMode.ts";
 import { useMdxDragDrop } from "./hooks/useMdxDragDrop.ts";
 import { type SelectionErrorEvent, useSelectionEvents } from "./hooks/useSelectionEvents.ts";
 import { useWordLookup } from "./hooks/useWordLookup.ts";
@@ -47,6 +48,7 @@ export function App() {
   const [captureError, setCaptureError] = useState<SelectionErrorEvent | null>(null);
 
   const { isDragOver, globalImportProgress } = useMdxDragDrop();
+  const { enabled: heuristicGlossMode } = useHeuristicGlossMode();
   const data = useAppDataSync({ onHistoryLoadError: setCaptureError });
 
   const { state, start, cancel, loadSnapshot } = useAnalysisStream({
@@ -253,6 +255,7 @@ export function App() {
               key={wordLookup.state.requestId}
               state={wordLookup.state}
               dictStatus={wordLookup.dictStatus}
+              heuristicGlossMode={heuristicGlossMode}
               onSpeak={speakText}
               onRetryLlm={() => {
                 if (wordLookup.state.kind === "active") {

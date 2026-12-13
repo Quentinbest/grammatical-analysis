@@ -10,7 +10,7 @@ use crate::os::selection_monitor::SelectionAssistantState;
 use crate::storage::{WordLookupContextEntry, WordLookupEntry, WordLookupInput};
 use crate::word_lookup::{
     build_word_lookup_prompt, extract_note_and_lemma_from_json, resolve_word_lookup_provider_id,
-    RunWordLookupInput, WordLookupStreamEvent,
+    DictionaryAnchors, RunWordLookupInput, WordLookupStreamEvent, MAX_DICTIONARY_ANCHOR_CHARS,
 };
 
 use super::state::{provider_model_name, resolve_api_key, AppState, InFlightGuard};
@@ -83,7 +83,7 @@ pub async fn run_word_lookup(
         .storage
         .record_word_lookup(&WordLookupInput {
             word: word.to_string(),
-            lemma: offline_lemma,
+            lemma: offline_lemma.clone(),
             context_note: String::new(),
             source_sentence: request.context_sentence.clone(),
             source_app: request.source_app.clone().unwrap_or_default(),
@@ -185,10 +185,67 @@ pub async fn run_word_lookup(
         msg
     })?;
 
+    let lemma_opt = (!offline_lemma.is_empty()).then_some(offline_lemma.as_str());
+    let kaikki_entry = state
+        .kaikki
+        .lookup(word)
+        .ok()
+        .flatten()
+        .or_else(|| lemma_opt.and_then(|l| state.kaikki.lookup(l).ok().flatten()));
+    let kaikki_senses = kaikki_entry
+        .map(|entry| {
+            entry
+                .senses
+                .into_iter()
+                .take(8)
+                .filter_map(|sense| {
+                    let gloss = sense.gloss.trim();
+                    if gloss.is_empty() {
+                        return None;
+                    }
+                    let pos = sense.pos.trim();
+                    if pos.is_empty() {
+                        Some(gloss.to_string())
+                    } else {
+                        Some(format!("({pos}) {gloss}"))
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let mdict_anchor = state
+        .mdict
+        .lookup_first_enabled_plain_text(word, MAX_DICTIONARY_ANCHOR_CHARS)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            lemma_opt.and_then(|l| {
+                state
+                    .mdict
+                    .lookup_first_enabled_plain_text(l, MAX_DICTIONARY_ANCHOR_CHARS)
+                    .ok()
+                    .flatten()
+            })
+        });
+    let (mdict_source, mdict_text) = match mdict_anchor {
+        Some((source, text)) => (Some(source), Some(text)),
+        None => (None, None),
+    };
+
+    let anchors = DictionaryAnchors {
+        kaikki_senses,
+        mdict_source,
+        mdict_text,
+        ecdict_senses: offline_hint,
+    };
+
     let prompt_req = build_word_lookup_prompt(
         word,
         request.context_sentence.as_deref(),
-        offline_hint.as_deref(),
+        lemma_opt,
+        request.source_app.as_deref(),
+        &anchors,
         cancel.clone(),
     );
 

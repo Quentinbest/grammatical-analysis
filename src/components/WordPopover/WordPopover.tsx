@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useCallback, useEffect, useRef } from "react";
 import type { WordLookupTriggerEvent } from "../../domain/wordLookup.ts";
 import { useExtraDictTabs } from "../../hooks/useExtraDictTabs.tsx";
+import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
 import { useWordLookup } from "../../hooks/useWordLookup.ts";
 import type { WordDictTabItem } from "../WordLookupCard/index.ts";
 import { WordPopoverContent } from "./WordPopoverContent.tsx";
@@ -67,6 +68,7 @@ export function WordPopover() {
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const shadowDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const wordLookup = useWordLookup({ requestIdPrefix: "wp-req-" });
+  const { enabled: heuristicGlossMode } = useHeuristicGlossMode();
 
   const activeWord = wordLookup.state.kind === "active" ? wordLookup.state.word : null;
   const activeRequestId = wordLookup.state.kind === "active" ? wordLookup.state.requestId : null;
@@ -252,6 +254,7 @@ export function WordPopover() {
             state={wordLookup.state}
             dictStatus={wordLookup.dictStatus}
             activeDictTabId={effectiveTabId}
+            heuristicGlossMode={heuristicGlossMode}
             onSpeak={handleSpeak}
             onRetryLlm={() => {
               if (wordLookup.state.kind === "active") {

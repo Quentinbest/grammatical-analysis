@@ -13,6 +13,7 @@ export interface WordDictTabItem {
 export interface WordLookupCardProps {
   readonly state: Extract<WordLookupState, { readonly kind: "active" }>;
   readonly dictStatus: DictStatus;
+  readonly heuristicGlossMode?: boolean;
   readonly onSpeak: (text: string) => void;
   readonly onRetryLlm: () => void;
   readonly onDownloadDict: () => void;
@@ -31,6 +32,7 @@ function formatBytesMb(bytes: number): string {
 export function WordLookupCard({
   state,
   dictStatus,
+  heuristicGlossMode = false,
   onSpeak,
   onRetryLlm,
   onDownloadDict,
@@ -44,6 +46,7 @@ export function WordLookupCard({
   const [showManualCtx, setShowManualCtx] = useState(false);
   const [manualCtxDraft, setManualCtxDraft] = useState("");
   const [localTabId, setLocalTabId] = useState("ecdict");
+  const [glossRevealed, setGlossRevealed] = useState(false);
 
   const resolvedTabId = activeDictTabId ?? localTabId;
   const handleTabSelect = (tabId: string) => {
@@ -63,6 +66,10 @@ export function WordLookupCard({
     contextSegments,
   } = buildWordLookupViewModel(state);
 
+  const firstEnDef = posGroups.flatMap((g) => g.enDefs)[0];
+  const hideChineseGloss = heuristicGlossMode && !glossRevealed;
+  const fallbackEnglishHint = firstEnDef ?? "先结合语境回忆该词含义，再点击揭晓中文释义";
+
   const handleManualSubmit = (event: FormEvent) => {
     event.preventDefault();
     const cleaned = manualCtxDraft.trim();
@@ -81,7 +88,7 @@ export function WordLookupCard({
   const effectiveTabId = allTabs.some((t) => t.id === resolvedTabId) ? resolvedTabId : "ecdict";
 
   return (
-    <article className="card word-lookup-card" aria-label="Word lookup result">
+    <article className="card word-lookup-card word-variant-d" aria-label="Word lookup result">
       <header className="word-card-header">
         <div className="word-card-header-top">
           <div className="word-card-title-row">
@@ -132,221 +139,262 @@ export function WordLookupCard({
         ) : null}
       </header>
 
-      <section className="word-context-strip">
-        {state.contextSentence ? (() => {
-          const ctxSentence = state.contextSentence;
-          return (
-            <>
-              <p className="word-context-quote">
-                {contextSegments.map((seg, idx) =>
-                  seg.highlighted ? (
-                    <mark key={idx} className="word-ctx-mark">
-                      {seg.text}
-                    </mark>
-                  ) : (
-                    <Fragment key={idx}>{seg.text}</Fragment>
-                  ),
-                )}
-              </p>
-              <div className="word-context-actions">
-                <span className="word-source-app">
-                  {prevLookupText ?? (state.sourceApp ? `来源：${state.sourceApp}` : "")}
-                </span>
+      <div className="word-editorial-grid">
+        <div className="word-col-primary">
+          <section className="word-context-strip">
+            {state.contextSentence ? (
+              (() => {
+                const ctxSentence = state.contextSentence;
+                return (
+                  <>
+                    <p className="word-context-quote">
+                      {contextSegments.map((seg, idx) =>
+                        seg.highlighted ? (
+                          <mark key={idx} className="word-ctx-mark">
+                            {seg.text}
+                          </mark>
+                        ) : (
+                          <Fragment key={idx}>{seg.text}</Fragment>
+                        ),
+                      )}
+                    </p>
+                    <div className="word-context-actions">
+                      <span className="word-source-app">
+                        {prevLookupText ?? (state.sourceApp ? `来源：${state.sourceApp}` : "")}
+                      </span>
+                      <button
+                        type="button"
+                        className="word-inline-btn"
+                        onClick={() => onAnalyzeContextSentence(ctxSentence)}
+                      >
+                        句型分析此句
+                      </button>
+                    </div>
+                  </>
+                );
+              })()
+            ) : (
+              <div className="word-context-missing">
+                <span>{prevLookupText ?? "未捕获原句，当前展示通用释义"}</span>
                 <button
                   type="button"
                   className="word-inline-btn"
-                  onClick={() => onAnalyzeContextSentence(ctxSentence)}
+                  onClick={() => setShowManualCtx((v) => !v)}
                 >
-                  句型分析此句
+                  {showManualCtx ? "收起" : "补充原句"}
                 </button>
               </div>
-            </>
-          );
-        })() : (
-          <div className="word-context-missing">
-            <span>{prevLookupText ?? "未捕获原句，当前展示通用释义"}</span>
-            <button
-              type="button"
-              className="word-inline-btn"
-              onClick={() => setShowManualCtx((v) => !v)}
-            >
-              {showManualCtx ? "收起" : "补充原句"}
-            </button>
-          </div>
-        )}
-        {showManualCtx ? (
-          <form className="word-manual-ctx-form" onSubmit={handleManualSubmit}>
-            <input
-              type="text"
-              className="sentence-input"
-              value={manualCtxDraft}
-              onChange={(e) => setManualCtxDraft(e.target.value)}
-              placeholder="粘贴包含该词的原句以获得语境精讲..."
-            />
-            <button type="submit" className="app-btn primary" disabled={!manualCtxDraft.trim()}>
-              精讲
-            </button>
-          </form>
-        ) : null}
-      </section>
+            )}
+            {showManualCtx ? (
+              <form className="word-manual-ctx-form" onSubmit={handleManualSubmit}>
+                <input
+                  type="text"
+                  className="sentence-input"
+                  value={manualCtxDraft}
+                  onChange={(e) => setManualCtxDraft(e.target.value)}
+                  placeholder="粘贴包含该词的原句以获得语境精讲..."
+                />
+                <button type="submit" className="app-btn primary" disabled={!manualCtxDraft.trim()}>
+                  精讲
+                </button>
+              </form>
+            ) : null}
+          </section>
 
-      <section className="word-llm-panel" aria-live="polite">
-        <div className="word-section-label">
-          <span>
-            语境精讲
-            {state.llm.kind === "ready" && state.llm.modelLabel
-              ? ` · ${state.llm.modelLabel}`
-              : ""}
-          </span>
-          {state.llm.kind === "streaming" ? (
-            <span className="word-latency">快模型生成中…</span>
-          ) : state.llm.kind === "ready" ? (
-            <span className="word-latency">
-              {state.llm.cached
-                ? "本地缓存"
-                : state.llm.latencyMs > 0
-                  ? `${state.llm.latencyMs} ms`
+          <section className="word-llm-panel" aria-live="polite">
+            <div className="word-section-label">
+              <span>
+                语境精讲
+                {state.llm.kind === "ready" && state.llm.modelLabel
+                  ? ` · ${state.llm.modelLabel}`
                   : ""}
-            </span>
-          ) : null}
-        </div>
-
-        {state.llm.kind === "streaming" ? (
-          <div className="word-llm-skeleton" aria-busy="true" aria-label="正在生成语境释义">
-            <div className="word-skel-bar word-skel-title" />
-            <div className="word-skel-bar word-skel-body" />
-            <div className="word-skel-bar word-skel-body-short" />
-          </div>
-        ) : null}
-
-        {state.llm.kind === "ready" ? (
-          <div className="word-llm-ready">
-            <div className="word-meaning-line">
-              {state.llm.card.pos ? <span className="word-pos-chip">{state.llm.card.pos}</span> : null}
-              <strong className="word-context-meaning">{state.llm.card.contextMeaning}</strong>
-            </div>
-            {state.llm.card.note ? <p className="word-context-note">{state.llm.card.note}</p> : null}
-          </div>
-        ) : null}
-
-        {state.llm.kind === "fallback" ? (
-          <div className="word-llm-fallback">
-            <p className="word-context-note">{state.llm.card.rawText}</p>
-            <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
-              重试
-            </button>
-          </div>
-        ) : null}
-
-        {state.llm.kind === "error" ? (
-          <div className="word-llm-error" role="alert">
-            <span>
-              [{state.llm.code}] {state.llm.message}
-            </span>
-            <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
-              重试
-            </button>
-          </div>
-        ) : null}
-
-        {state.llm.kind === "idle" ? (
-          <div className="word-llm-idle">
-            <span>点击重新精讲可调用当前模型补充语境释义</span>
-            <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
-              重新精讲
-            </button>
-          </div>
-        ) : null}
-      </section>
-
-      <section className="word-offline-panel">
-        <div className="word-dict-tabs" role="tablist" aria-label="Dictionary sources">
-          {allTabs.map((tab) => {
-            const active = tab.id === effectiveTabId;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`word-dict-tab${active ? " is-active" : ""}`}
-                onClick={() => handleTabSelect(tab.id)}
-              >
-                <span>{tab.label}</span>
-                {tab.badge ? <span className="word-dict-tab-badge">{tab.badge}</span> : null}
-              </button>
-            );
-          })}
-        </div>
-
-        {effectiveTabId !== "ecdict" && renderExtraDictTab ? (
-          <div className="word-extra-dict-body">{renderExtraDictTab(effectiveTabId)}</div>
-        ) : offlineEntry ? (
-          <div className="word-ecdict-body">
-            <div className="word-pos-table">
-              {posGroups.map((group, idx) => (
-                <div key={`${group.pos}-${idx}`} className="word-pos-row">
-                  <span className="word-pos-col">{group.pos || "·"}</span>{" "}
-                  <div className="word-pos-content">
-                    <div className="word-pos-senses">{group.zhSenses.join("；")}</div>
-                    {group.enDefs.length > 0 ? (
-                      <ul className="word-en-def-list">
-                        {group.enDefs.map((def, defIdx) => (
-                          <li key={defIdx}>{def}</li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {inflections.length > 0 ? (
-              <div className="word-exchange-strip" aria-label="Word forms">
-                {inflections.map((inf) => (
-                  <span key={inf.code} className="word-exchange-item">
-                    {inf.label}
-                    <strong>{inf.value}</strong>
+              </span>
+              <span className="word-section-meta">
+                {state.llm.kind === "ready" && state.llm.card.senseIndex !== undefined ? (
+                  <span className="word-sense-idx-chip">义项 #{state.llm.card.senseIndex}</span>
+                ) : null}
+                {state.llm.kind === "streaming" ? (
+                  <span className="word-latency">快模型生成中…</span>
+                ) : state.llm.kind === "ready" ? (
+                  <span className="word-latency">
+                    {state.llm.cached
+                      ? "本地缓存"
+                      : state.llm.latencyMs > 0
+                        ? `${state.llm.latencyMs} ms`
+                        : ""}
                   </span>
-                ))}
+                ) : null}
+              </span>
+            </div>
+
+            {state.llm.kind === "streaming" ? (
+              <div className="word-llm-skeleton" aria-busy="true" aria-label="正在生成语境释义">
+                <div className="word-skel-bar word-skel-title" />
+                <div className="word-skel-bar word-skel-body" />
+                <div className="word-skel-bar word-skel-body-short" />
               </div>
             ) : null}
+
+            {state.llm.kind === "ready" ? (
+              hideChineseGloss ? (
+                <div className="word-heuristic-panel">
+                  <div className="word-meaning-line">
+                    {state.llm.card.pos ? (
+                      <span className="word-pos-chip">{state.llm.card.pos}</span>
+                    ) : null}
+                    <span className="word-english-hint">
+                      {state.llm.card.englishHint ?? fallbackEnglishHint}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="word-reveal-btn"
+                    data-testid="reveal-chinese-gloss"
+                    onClick={() => setGlossRevealed(true)}
+                  >
+                    显示中文释义
+                  </button>
+                </div>
+              ) : (
+                <div className="word-llm-ready">
+                  <div className="word-meaning-line">
+                    {state.llm.card.pos ? (
+                      <span className="word-pos-chip">{state.llm.card.pos}</span>
+                    ) : null}
+                    <strong className="word-context-meaning">
+                      {state.llm.card.contextMeaning}
+                    </strong>
+                  </div>
+                  {state.llm.card.englishHint ? (
+                    <p className="word-english-hint-sub">{state.llm.card.englishHint}</p>
+                  ) : null}
+                  {state.llm.card.note ? (
+                    <p className="word-context-note">{state.llm.card.note}</p>
+                  ) : null}
+                </div>
+              )
+            ) : null}
+
+            {state.llm.kind === "fallback" ? (
+              <div className="word-llm-fallback">
+                <p className="word-context-note">{state.llm.card.rawText}</p>
+                <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
+                  重试
+                </button>
+              </div>
+            ) : null}
+
+            {state.llm.kind === "error" ? (
+              <div className="word-llm-error" role="alert">
+                <span>
+                  [{state.llm.code}] {state.llm.message}
+                </span>
+                <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
+                  重试
+                </button>
+              </div>
+            ) : null}
+
+            {state.llm.kind === "idle" ? (
+              <div className="word-llm-idle">
+                <span>点击重新精讲可调用当前模型补充语境释义</span>
+                <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
+                  重新精讲
+                </button>
+              </div>
+            ) : null}
+          </section>
+        </div>
+
+        <section className="word-col-reference word-offline-panel">
+          <div className="word-dict-tabs" role="tablist" aria-label="Dictionary sources">
+            {allTabs.map((tab) => {
+              const active = tab.id === effectiveTabId;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`word-dict-tab${active ? " is-active" : ""}`}
+                  onClick={() => handleTabSelect(tab.id)}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge ? <span className="word-dict-tab-badge">{tab.badge}</span> : null}
+                </button>
+              );
+            })}
           </div>
-        ) : dictStatus.kind === "downloading" ? (
-          <div className="word-dict-download">
-            <div className="word-dict-download-text">
-              正在下载离线词典… {formatBytesMb(dictStatus.downloadedBytes)}
-              {dictStatus.totalBytes ? ` / ${formatBytesMb(dictStatus.totalBytes)}` : ""}
+
+          {effectiveTabId !== "ecdict" && renderExtraDictTab ? (
+            <div className="word-extra-dict-body">{renderExtraDictTab(effectiveTabId)}</div>
+          ) : offlineEntry ? (
+            <div className="word-ecdict-body">
+              <div className="word-pos-table">
+                {posGroups.map((group, idx) => (
+                  <div key={`${group.pos}-${idx}`} className="word-pos-row">
+                    <span className="word-pos-col">{group.pos || "·"}</span>{" "}
+                    <div className="word-pos-content">
+                      <div className="word-pos-senses">{group.zhSenses.join("；")}</div>
+                      {group.enDefs.length > 0 ? (
+                        <ul className="word-en-def-list">
+                          {group.enDefs.map((def, defIdx) => (
+                            <li key={defIdx}>{def}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {inflections.length > 0 ? (
+                <div className="word-exchange-strip" aria-label="Word forms">
+                  {inflections.map((inf) => (
+                    <span key={inf.code} className="word-exchange-item">
+                      {inf.label}
+                      <strong>{inf.value}</strong>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
-            <div className="word-dict-progress-track">
-              <div
-                className="word-dict-progress-fill"
-                style={{
-                  width:
-                    dictStatus.totalBytes && dictStatus.totalBytes > 0
-                      ? `${Math.min(100, Math.round((dictStatus.downloadedBytes * 100) / dictStatus.totalBytes))}%`
-                      : "35%",
-                }}
-              />
+          ) : dictStatus.kind === "downloading" ? (
+            <div className="word-dict-download">
+              <div className="word-dict-download-text">
+                正在下载离线词典… {formatBytesMb(dictStatus.downloadedBytes)}
+                {dictStatus.totalBytes ? ` / ${formatBytesMb(dictStatus.totalBytes)}` : ""}
+              </div>
+              <div className="word-dict-progress-track">
+                <div
+                  className="word-dict-progress-fill"
+                  style={{
+                    width:
+                      dictStatus.totalBytes && dictStatus.totalBytes > 0
+                        ? `${Math.min(100, Math.round((dictStatus.downloadedBytes * 100) / dictStatus.totalBytes))}%`
+                        : "35%",
+                  }}
+                />
+              </div>
             </div>
-          </div>
-        ) : state.offline?.kind === "dictionary-not-installed" || dictStatus.kind === "missing" ? (
-          <div className="word-dict-missing">
-            <span>尚未下载离线词典（约 6.3 MB，下载后支持毫秒级本地释义）</span>
-            <button type="button" className="app-btn primary" onClick={onDownloadDict}>
-              下载离线词典
-            </button>
-          </div>
-        ) : dictStatus.kind === "error" ? (
-          <div className="word-dict-missing">
-            <span>词典下载失败：{dictStatus.message}</span>
-            <button type="button" className="app-btn" onClick={onDownloadDict}>
-              重试下载
-            </button>
-          </div>
-        ) : (
-          <p className="word-offline-empty">离线词典未收录该词条，以上由模型语境精讲补充。</p>
-        )}
-      </section>
+          ) : state.offline?.kind === "dictionary-not-installed" || dictStatus.kind === "missing" ? (
+            <div className="word-dict-missing">
+              <span>尚未下载离线词典（约 6.3 MB，下载后支持毫秒级本地释义）</span>
+              <button type="button" className="app-btn primary" onClick={onDownloadDict}>
+                下载离线词典
+              </button>
+            </div>
+          ) : dictStatus.kind === "error" ? (
+            <div className="word-dict-missing">
+              <span>词典下载失败：{dictStatus.message}</span>
+              <button type="button" className="app-btn" onClick={onDownloadDict}>
+                重试下载
+              </button>
+            </div>
+          ) : (
+            <p className="word-offline-empty">离线词典未收录该词条，以上由模型语境精讲补充。</p>
+          )}
+        </section>
+      </div>
     </article>
   );
 }
