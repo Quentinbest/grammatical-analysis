@@ -1,0 +1,293 @@
+use std::sync::Arc;
+
+use tauri::ipc::Channel;
+use tauri::State;
+
+use crate::dict::{DictStatus, OfflineLookupOutcome};
+use crate::domain::types::{AnalysisStreamEvent, ProviderConfig};
+use crate::llm::{create_provider_with_client, CancellationToken, LlmProvider};
+use crate::os::selection_monitor::SelectionAssistantState;
+use crate::storage::{WordLookupContextEntry, WordLookupEntry, WordLookupInput};
+use crate::word_lookup::{
+    build_word_lookup_prompt, extract_note_and_lemma_from_json, resolve_word_lookup_provider_id,
+    RunWordLookupInput, WordLookupStreamEvent,
+};
+
+use super::state::{provider_model_name, resolve_api_key, AppState, InFlightGuard};
+
+#[tauri::command]
+pub async fn run_word_lookup(
+    request: RunWordLookupInput,
+    channel: Channel<WordLookupStreamEvent>,
+    state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<(), String> {
+    let word = request.word.trim();
+    if word.is_empty() {
+        let msg = "word cannot be empty".to_string();
+        let _ = channel.send(WordLookupStreamEvent::Failed {
+            code: "invalid-input".into(),
+            message: msg.clone(),
+        });
+        return Err(msg);
+    }
+
+    if assistant.is_app_blacklisted(request.source_app.as_deref(), None) {
+        let msg = "lookup skipped for privacy-blacklisted application".to_string();
+        let _ = channel.send(WordLookupStreamEvent::Failed {
+            code: "privacy-blocked".into(),
+            message: msg.clone(),
+        });
+        return Ok(());
+    }
+
+    let cancel = CancellationToken::new();
+    state.register_word_in_flight(&request.request_id, cancel.clone());
+    let _guard = InFlightGuard {
+        registry: &state.word_in_flight,
+        request_id: request.request_id.clone(),
+    };
+
+    if cancel.is_cancelled() {
+        let _ = channel.send(WordLookupStreamEvent::Failed {
+            code: "cancelled".into(),
+            message: "word lookup cancelled".into(),
+        });
+        return Ok(());
+    }
+
+    let previous_lookup = state.storage.get_previous_word_lookup(word).ok().flatten();
+
+    let (outcome, dict_status) = match state.dict.lookup(word) {
+        Ok(outcome) => (outcome, state.dict.status()),
+        Err(err) => (
+            OfflineLookupOutcome::DictionaryNotInstalled,
+            DictStatus::Error {
+                message: err.to_string(),
+            },
+        ),
+    };
+
+    let (offline_lemma, offline_hint) = match &outcome {
+        OfflineLookupOutcome::Hit { entry } => (
+            entry
+                .matched_lemma
+                .clone()
+                .unwrap_or_else(|| entry.word.to_ascii_lowercase()),
+            Some(entry.translation.clone()),
+        ),
+        _ => (String::new(), None),
+    };
+
+    let saved_count = state
+        .storage
+        .record_word_lookup(&WordLookupInput {
+            word: word.to_string(),
+            lemma: offline_lemma,
+            context_note: String::new(),
+            source_sentence: request.context_sentence.clone(),
+            source_app: request.source_app.clone().unwrap_or_default(),
+        })
+        .ok()
+        .map(|row| row.lookup_count);
+
+    let dedicated_word_provider = state
+        .storage
+        .get_word_lookup_provider_id()
+        .ok()
+        .flatten();
+    let default_fallback = if request.provider_id.is_none() && dedicated_word_provider.is_none() {
+        state
+            .storage
+            .list_providers()
+            .ok()
+            .and_then(|list| list.into_iter().next())
+            .map(|p| match p {
+                ProviderConfig::Ollama { id, .. }
+                | ProviderConfig::OpenaiCompatible { id, .. }
+                | ProviderConfig::Anthropic { id, .. } => id,
+            })
+    } else {
+        None
+    };
+    let effective_fallback = request
+        .provider_id
+        .as_deref()
+        .or(default_fallback.as_deref());
+    let resolved_provider_id = resolve_word_lookup_provider_id(
+        dedicated_word_provider.as_deref(),
+        effective_fallback,
+    );
+
+    let _ = channel.send(WordLookupStreamEvent::OfflineReady {
+        outcome,
+        dict_status,
+        lookup_count: saved_count,
+        previous_lookup,
+        llm_skipped: resolved_provider_id.is_none(),
+    });
+
+    let Some(provider_id) = resolved_provider_id else {
+        return Ok(());
+    };
+
+    if !request.force_refresh {
+        if let Ok(Some(cached_entry)) = state
+            .storage
+            .get_word_lookup_cache(word, request.context_sentence.as_deref())
+        {
+            if cached_entry.provider_id == provider_id {
+                if let Some((lemma, note)) = extract_note_and_lemma_from_json(&cached_entry.raw_json)
+                {
+                    let _ = state.storage.update_word_lookup_context(
+                        word,
+                        &lemma,
+                        &note,
+                        request.context_sentence.as_deref(),
+                    );
+                }
+                let _ = channel.send(WordLookupStreamEvent::Completed {
+                    raw_json: cached_entry.raw_json,
+                    latency_ms: 0,
+                    cached: true,
+                    model_label: cached_entry.model,
+                });
+                return Ok(());
+            }
+        }
+    }
+
+    let provider = match state.storage.get_provider(&provider_id) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            let msg = format!("provider not found: {provider_id}");
+            let _ = channel.send(WordLookupStreamEvent::Failed {
+                code: "provider-not-found".into(),
+                message: msg.clone(),
+            });
+            return Err(msg);
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            let _ = channel.send(WordLookupStreamEvent::Failed {
+                code: "storage".into(),
+                message: msg.clone(),
+            });
+            return Err(msg);
+        }
+    };
+    let model_label = provider_model_name(&provider).to_string();
+    let api_key = resolve_api_key(&state.storage, &provider).map_err(|msg| {
+        let _ = channel.send(WordLookupStreamEvent::Failed {
+            code: "api-key".into(),
+            message: msg.clone(),
+        });
+        msg
+    })?;
+
+    let prompt_req = build_word_lookup_prompt(
+        word,
+        request.context_sentence.as_deref(),
+        offline_hint.as_deref(),
+        cancel.clone(),
+    );
+
+    let http_client = state.http_client().map_err(|err| {
+        let _ = channel.send(WordLookupStreamEvent::Failed {
+            code: "http-client".into(),
+            message: err.to_string(),
+        });
+        err.to_string()
+    })?;
+    let client = create_provider_with_client(http_client, &provider, api_key).map_err(|err| {
+        let _ = channel.send(WordLookupStreamEvent::Failed {
+            code: "provider-init".into(),
+            message: err.to_string(),
+        });
+        err.to_string()
+    })?;
+
+    let storage_for_cb = Arc::clone(&state.storage);
+    let cancel_for_cb = cancel.clone();
+    let word_for_cb = word.to_string();
+    let sentence_for_cb = request.context_sentence.clone();
+    let provider_id_for_cb = provider_id.clone();
+    let model_for_cb = model_label.clone();
+    client
+        .stream_analysis(prompt_req, |event| match event {
+            AnalysisStreamEvent::RetrievalReady { .. } => {}
+            AnalysisStreamEvent::TokenDelta { chunk } => {
+                let _ = channel.send(WordLookupStreamEvent::TokenDelta { chunk });
+            }
+            AnalysisStreamEvent::Completed {
+                raw_json,
+                latency_ms,
+            } => {
+                if !cancel_for_cb.is_cancelled() {
+                    if let Some((lemma, note)) = extract_note_and_lemma_from_json(&raw_json) {
+                        let _ = storage_for_cb.update_word_lookup_context(
+                            &word_for_cb,
+                            &lemma,
+                            &note,
+                            sentence_for_cb.as_deref(),
+                        );
+                        let _ = storage_for_cb.put_word_lookup_cache(
+                            &word_for_cb,
+                            sentence_for_cb.as_deref(),
+                            &provider_id_for_cb,
+                            &model_for_cb,
+                            &raw_json,
+                        );
+                    }
+                }
+                let _ = channel.send(WordLookupStreamEvent::Completed {
+                    raw_json,
+                    latency_ms,
+                    cached: false,
+                    model_label: model_for_cb.clone(),
+                });
+            }
+            AnalysisStreamEvent::Failed { code, message } => {
+                let _ = channel.send(WordLookupStreamEvent::Failed { code, message });
+            }
+        })
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn cancel_word_lookup(request_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let _ = state.cancel_word_in_flight(&request_id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_word_lookups(
+    limit: u32,
+    offset: u32,
+    state: State<'_, AppState>,
+) -> Result<Vec<WordLookupEntry>, String> {
+    state
+        .storage
+        .list_word_lookups(limit, offset)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_word_lookup(id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    state
+        .storage
+        .delete_word_lookup(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_word_lookup_contexts(
+    word: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<WordLookupContextEntry>, String> {
+    state
+        .storage
+        .list_word_lookup_contexts(&word)
+        .map_err(|e| e.to_string())
+}

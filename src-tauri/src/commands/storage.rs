@@ -1,0 +1,124 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use tauri::State;
+
+use crate::domain::types::{CustomAction, ProviderConfig};
+use crate::os::selection_monitor::SelectionAssistantState;
+use crate::storage::{HistoryEntry, HistoryEntryInput, PREF_PRIVACY_BLACKLIST_APPS};
+
+use super::state::AppState;
+
+#[tauri::command]
+pub fn get_app_preferences(
+    state: State<'_, AppState>,
+) -> Result<HashMap<String, String>, String> {
+    state.storage.list_preferences().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_app_preference(
+    key: String,
+    value: String,
+    state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<(), String> {
+    state
+        .storage
+        .set_preference(&key, &value)
+        .map_err(|e| e.to_string())?;
+    if key.trim() == PREF_PRIVACY_BLACKLIST_APPS {
+        if let Ok(apps) = serde_json::from_str::<Vec<String>>(&value) {
+            assistant.set_privacy_blacklist(&apps);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_privacy_blacklist(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state
+        .storage
+        .get_privacy_blacklist()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_privacy_blacklist(
+    apps: Vec<String>,
+    state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<Vec<String>, String> {
+    let saved = state
+        .storage
+        .set_privacy_blacklist(&apps)
+        .map_err(|e| e.to_string())?;
+    assistant.set_privacy_blacklist(&saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn list_providers(state: State<'_, AppState>) -> Result<Vec<ProviderConfig>, String> {
+    state.storage.list_providers().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_provider(config: ProviderConfig, state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .storage
+        .upsert_provider(&config)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_api_key(
+    key_ref: String,
+    secret_value: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .storage
+        .set_api_key(&key_ref, &secret_value)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_api_key_refs(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.storage.list_api_key_refs().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_actions(state: State<'_, AppState>) -> Result<Vec<CustomAction>, String> {
+    state.storage.list_actions().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_action(action: CustomAction, state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .storage
+        .upsert_action(&action)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn save_history(
+    entry: HistoryEntryInput,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    state
+        .storage
+        .save_history(&entry)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_history(
+    limit: u32,
+    offset: u32,
+    state: State<'_, AppState>,
+) -> Result<Vec<HistoryEntry>, String> {
+    state
+        .storage
+        .list_history(limit, offset)
+        .map_err(|e| e.to_string())
+}
