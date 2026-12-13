@@ -46,6 +46,12 @@ export type OfflineLookupOutcome =
   | { readonly kind: "not-found" }
   | { readonly kind: "dictionary-not-installed" };
 
+export type EscalateReason =
+  | "NONE"
+  | "MISSING_SENSE"
+  | "IDIOM_METAPHOR"
+  | "COMPLEX_SYNTAX";
+
 export interface WordContextCard {
   readonly kind: "structured";
   readonly word: string;
@@ -55,6 +61,7 @@ export interface WordContextCard {
   readonly note: string;
   readonly senseIndex?: number;
   readonly englishHint?: string;
+  readonly escalate?: EscalateReason;
 }
 
 export interface FallbackWordContextCard {
@@ -82,8 +89,54 @@ export type WordLookupStreamEvent =
       readonly latencyMs: number;
       readonly cached?: boolean;
       readonly modelLabel?: string;
+      readonly escalationAvailable?: boolean;
+      readonly l2ProviderId?: string | null;
     }
   | { readonly kind: "failed"; readonly code: string; readonly message: string };
+
+export interface RunWordEscalationInput {
+  readonly requestId: string;
+  readonly word: string;
+  readonly contextSentence: string | null;
+  readonly sourceApp: string | null;
+  readonly lemma: string | null;
+  readonly l2RawJson: string | null;
+  readonly l2ProviderId: string | null;
+  readonly l2ModelLabel: string | null;
+  readonly mainProviderId: string | null;
+  readonly escalateReason: EscalateReason | null;
+}
+
+export type WordEscalationStreamEvent =
+  | { readonly kind: "token-delta"; readonly chunk: string }
+  | {
+      readonly kind: "completed";
+      readonly rawJson: string;
+      readonly latencyMs: number;
+      readonly modelLabel?: string;
+    }
+  | { readonly kind: "failed"; readonly code: string; readonly message: string };
+
+export function isEscalatedModelLabel(modelLabel?: string | null): boolean {
+  return Boolean(modelLabel && modelLabel.includes(" -> "));
+}
+
+export function isEscalatableReason(reason?: EscalateReason | null): boolean {
+  return reason !== undefined && reason !== null && reason !== "NONE";
+}
+
+export function formatEscalateReasonLabel(reason?: EscalateReason | null): string {
+  switch (reason) {
+    case "MISSING_SENSE":
+      return "词典缺义项";
+    case "IDIOM_METAPHOR":
+      return "习语 / 隐喻";
+    case "COMPLEX_SYNTAX":
+      return "复杂句法";
+    default:
+      return "深度辨析";
+  }
+}
 
 export interface RunWordFollowupInput {
   readonly requestId: string;
@@ -212,6 +265,23 @@ function readOptionalStrictStringField(
   return { ok: true, value: undefined };
 }
 
+function readOptionalEscalateReason(obj: Record<string, unknown>): EscalateReason | undefined {
+  const raw = obj.escalate;
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const normalized = raw.trim().toUpperCase();
+  if (
+    normalized === "NONE" ||
+    normalized === "MISSING_SENSE" ||
+    normalized === "IDIOM_METAPHOR" ||
+    normalized === "COMPLEX_SYNTAX"
+  ) {
+    return normalized;
+  }
+  return undefined;
+}
+
 export function parseWordContextCard(rawJson: string, fallbackWord: string): ParsedWordContextCard {
   const cleaned = stripMarkdownFences(rawJson);
   let parsed: unknown;
@@ -272,6 +342,7 @@ export function parseWordContextCard(rawJson: string, fallbackWord: string): Par
   const word = readOptionalTrimmedString(parsed, "word") ?? fallbackWord.trim();
   const lemma = readOptionalTrimmedString(parsed, "lemma") ?? word.toLowerCase();
   const pos = readOptionalTrimmedString(parsed, "pos") ?? "";
+  const escalate = readOptionalEscalateReason(parsed);
 
   return {
     kind: "structured",
@@ -282,5 +353,6 @@ export function parseWordContextCard(rawJson: string, fallbackWord: string): Par
     note: note ?? "",
     ...(senseIndexResult.value !== undefined ? { senseIndex: senseIndexResult.value } : {}),
     ...(englishHintResult.value !== undefined ? { englishHint: englishHintResult.value } : {}),
+    ...(escalate !== undefined ? { escalate } : {}),
   };
 }

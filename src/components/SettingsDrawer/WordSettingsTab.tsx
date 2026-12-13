@@ -7,7 +7,9 @@ import { formatShortDictLabel, type ImportedDictRecord } from "../../hooks/useEx
 import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
 
 const PREF_WORD_LOOKUP_PROVIDER_ID = "word_lookup_provider_id";
+const PREF_WORD_ESCALATION_PROVIDER_ID = "word_escalation_provider_id";
 const OFFLINE_ONLY_SENTINEL = "__offline_only__";
+const ESCALATION_DISABLED_SENTINEL = "__disabled__";
 
 export interface MdxImportProgress {
   readonly stage: string;
@@ -33,6 +35,7 @@ export function WordSettingsTab({
   onDictionariesChanged,
 }: WordSettingsTabProps) {
   const [wordProviderId, setWordProviderId] = useState("");
+  const [escalationProviderId, setEscalationProviderId] = useState("");
   const { enabled: heuristicGlossMode, setEnabled: setHeuristicGlossMode } =
     useHeuristicGlossMode();
   const [blacklistText, setBlacklistText] = useState("");
@@ -55,6 +58,7 @@ export function WordSettingsTab({
         invoke<DictStatus>("get_kaikki_status"),
       ]);
       setWordProviderId(prefs[PREF_WORD_LOOKUP_PROVIDER_ID] ?? "");
+      setEscalationProviderId(prefs[PREF_WORD_ESCALATION_PROVIDER_ID] ?? "");
       setBlacklistText(bl.join("\n"));
       setDicts(imported);
       setKaikkiStatus(kStatus);
@@ -133,6 +137,24 @@ export function WordSettingsTab({
         value: nextId,
       });
       setStatus("查词独立快模型已保存");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSaveEscalationProvider = async (nextId: string) => {
+    setEscalationProviderId(nextId);
+    setStatus(null);
+    setError(null);
+    if (!isTauriRuntime()) {
+      return;
+    }
+    try {
+      await invoke("set_app_preference", {
+        key: PREF_WORD_ESCALATION_PROVIDER_ID,
+        value: nextId,
+      });
+      setStatus("深度辨析强模型已保存");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -245,6 +267,23 @@ export function WordSettingsTab({
         >
           <option value="">跟随句型分析当前模型</option>
           <option value={OFFLINE_ONLY_SENTINEL}>仅使用离线词典（不调用大模型）</option>
+          {providers.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name} ({p.model})
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="drawer-field">
+        <span>深度辨析强模型（遇到习语 / 隐喻 / 复杂句法时手动点击升级）</span>
+        <select
+          aria-label="Word escalation deep model"
+          value={escalationProviderId}
+          onChange={(e) => void handleSaveEscalationProvider(e.target.value)}
+        >
+          <option value="">跟随句型分析强模型（默认）</option>
+          <option value={ESCALATION_DISABLED_SENTINEL}>关闭深度辨析升级</option>
           {providers.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} ({p.model})

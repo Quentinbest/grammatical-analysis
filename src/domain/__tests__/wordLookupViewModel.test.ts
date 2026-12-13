@@ -79,6 +79,7 @@ describe("buildWordLookupViewModel", () => {
         rawJson: "{}",
         latencyMs: 210,
       },
+      escalation: { kind: "idle" },
     };
 
     const vm = buildWordLookupViewModel(state);
@@ -127,6 +128,7 @@ describe("buildWordLookupViewModel", () => {
         rawJson: "{}",
         latencyMs: 150,
       },
+      escalation: { kind: "idle" },
     };
 
     const vm = buildWordLookupViewModel(state);

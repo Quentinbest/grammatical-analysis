@@ -315,6 +315,8 @@ export function WordPopover() {
               }
             }}
             onDownloadDict={() => void wordLookup.downloadDictionary()}
+            onEscalate={() => void wordLookup.escalate()}
+            onCancelEscalation={() => void wordLookup.cancelEscalation()}
             onAnalyzeContextSentence={handleAnalyzeSentence}
             onSubmitManualContext={(manualSentence) => {
               if (wordLookup.state.kind === "active") {

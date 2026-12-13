@@ -4,7 +4,9 @@ use crate::commands::AppState;
 use crate::os::floating_window::{
     compute_floating_position, FloatingWindowError, Point, Rect, Size,
 };
-use crate::word_lookup::WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX;
+use crate::word_lookup::{
+    WORD_ESCALATION_POPOVER_REQUEST_PREFIX, WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX,
+};
 
 pub const WORD_POPOVER_WINDOW_LABEL: &str = "word-popover";
 pub const WORD_POPOVER_REQUEST_PREFIX: &str = "wp-req-";
@@ -140,6 +142,7 @@ pub fn hide_word_popover<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<AppState>() {
         state.cancel_word_in_flight_prefix(WORD_POPOVER_REQUEST_PREFIX);
         state.cancel_word_in_flight_prefix(WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX);
+        state.cancel_word_in_flight_prefix(WORD_ESCALATION_POPOVER_REQUEST_PREFIX);
     }
     let _ = app.emit_to(WORD_POPOVER_WINDOW_LABEL, WORD_POPOVER_DISMISSED_EVENT, ());
     if let Some(win) = app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {

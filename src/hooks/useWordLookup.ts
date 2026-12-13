@@ -7,9 +7,12 @@ import {
   type FallbackWordContextCard,
   type OfflineLookupOutcome,
   type PreviousWordLookup,
+  type RunWordEscalationInput,
   type WordContextCard,
+  type WordEscalationStreamEvent,
   type WordLookupEntry,
   type WordLookupStreamEvent,
+  isEscalatedModelLabel,
   parseWordContextCard,
 } from "../domain/wordLookup.ts";
 
@@ -28,10 +31,20 @@ export interface WordLookupTransport {
     onEvent: (event: WordLookupStreamEvent) => void,
   ) => Promise<void>;
   readonly cancelWordLookup: (requestId: string) => Promise<void>;
+  readonly runWordEscalation?: (
+    params: RunWordEscalationInput,
+    onEvent: (event: WordEscalationStreamEvent) => void,
+  ) => Promise<void>;
+  readonly cancelWordEscalation?: (requestId: string) => Promise<void>;
   readonly getDictionaryStatus: () => Promise<DictStatus>;
   readonly lookupOfflineWord: (word: string) => Promise<OfflineLookupOutcome>;
   readonly downloadDictionary: () => Promise<DictStatus>;
 }
+
+export type WordEscalationState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "streaming"; readonly requestId: string; readonly streamedText: string }
+  | { readonly kind: "error"; readonly code: string; readonly message: string };
 
 export type WordLlmState =
   | { readonly kind: "idle" }
@@ -43,6 +56,9 @@ export type WordLlmState =
       readonly latencyMs: number;
       readonly cached?: boolean;
       readonly modelLabel?: string;
+      readonly escalationAvailable?: boolean;
+      readonly l2ProviderId?: string | null;
+      readonly escalated?: boolean;
     }
   | {
       readonly kind: "fallback";
@@ -64,7 +80,12 @@ export type WordLookupState =
       readonly lookupCount: number | null;
       readonly previousLookup: PreviousWordLookup | null;
       readonly llm: WordLlmState;
+      readonly escalation: WordEscalationState;
     };
+
+export interface EscalateWordLookupArgs {
+  readonly mainProviderId?: ProviderId | null;
+}
 
 export interface StartWordLookupArgs {
   readonly word: string;
@@ -97,6 +118,17 @@ const DEFAULT_WORD_TRANSPORT: WordLookupTransport = {
   async cancelWordLookup(requestId) {
     await invoke("cancel_word_lookup", { requestId });
   },
+  async runWordEscalation(params, onEvent) {
+    const channel = new Channel<WordEscalationStreamEvent>();
+    channel.onmessage = onEvent;
+    await invoke("run_word_escalation", {
+      request: params,
+      channel,
+    });
+  },
+  async cancelWordEscalation(requestId) {
+    await invoke("cancel_word_escalation", { requestId });
+  },
   async getDictionaryStatus() {
     return invoke<DictStatus>("get_dictionary_status");
   },
@@ -108,17 +140,43 @@ const DEFAULT_WORD_TRANSPORT: WordLookupTransport = {
   },
 };
 
+let nextEscalationSeq = 0;
+
 export function useWordLookup(options: UseWordLookupOptions = {}) {
   const transport = options.transport ?? DEFAULT_WORD_TRANSPORT;
   const requestIdPrefix = options.requestIdPrefix ?? "word-req-";
+  const escalationPrefix = requestIdPrefix.startsWith("wp-") ? "word-esc-wp-" : "word-esc-main-";
   const onRecordedRef = useRef(options.onLookupRecorded);
   onRecordedRef.current = options.onLookupRecorded;
 
   const [state, setState] = useState<WordLookupState>({ kind: "idle" });
   const [dictStatus, setDictStatus] = useState<DictStatus>({ kind: "missing" });
+  const stateRef = useRef<WordLookupState>(state);
+  stateRef.current = state;
   const activeRequestIdRef = useRef<string | null>(null);
+  const activeEscalationIdRef = useRef<string | null>(null);
   const latestActiveRef = useRef<{ requestId: string; word: string } | null>(null);
   const counterRef = useRef(0);
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
+
+  const cancelActiveEscalation = useCallback(() => {
+    const escId = activeEscalationIdRef.current;
+    if (escId !== null) {
+      activeEscalationIdRef.current = null;
+      const cancelFn =
+        transportRef.current.cancelWordEscalation ?? DEFAULT_WORD_TRANSPORT.cancelWordEscalation;
+      if (cancelFn) {
+        void cancelFn(escId).catch(() => {});
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelActiveEscalation();
+    };
+  }, [cancelActiveEscalation]);
 
   useEffect(() => {
     if (!isTauriRuntime() && !options.transport) {
@@ -176,6 +234,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         activeRequestIdRef.current = null;
         void transport.cancelWordLookup(prevId).catch(() => {});
       }
+      cancelActiveEscalation();
 
       counterRef.current += 1;
       const requestId = `${requestIdPrefix}${counterRef.current}`;
@@ -196,6 +255,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         llm: (expectLlm ?? Boolean(providerId))
           ? { kind: "streaming", streamedText: "" }
           : { kind: "idle" },
+        escalation: { kind: "idle" },
       });
 
       const handleEvent = (event: WordLookupStreamEvent) => {
@@ -260,6 +320,9 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
                         latencyMs: event.latencyMs,
                         cached: event.cached,
                         modelLabel: event.modelLabel,
+                        escalationAvailable: event.escalationAvailable,
+                        l2ProviderId: event.l2ProviderId ?? null,
+                        escalated: isEscalatedModelLabel(event.modelLabel),
                       }
                     : {
                         kind: "fallback",
@@ -335,8 +398,179 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         );
       }
     },
-    [requestIdPrefix, transport],
+    [cancelActiveEscalation, requestIdPrefix, transport],
   );
+
+  const escalate = useCallback(
+    async ({ mainProviderId = null }: EscalateWordLookupArgs = {}) => {
+      const current = stateRef.current;
+      if (current.kind !== "active" || current.llm.kind !== "ready") {
+        return;
+      }
+      const runEscalation =
+        transportRef.current.runWordEscalation ?? DEFAULT_WORD_TRANSPORT.runWordEscalation;
+      if (!runEscalation) {
+        return;
+      }
+
+      cancelActiveEscalation();
+
+      nextEscalationSeq += 1;
+      const escRequestId = `${escalationPrefix}${nextEscalationSeq}`;
+      activeEscalationIdRef.current = escRequestId;
+      const targetLookupId = current.requestId;
+      const targetWord = current.word;
+      const l2Ready = current.llm;
+      let receivedTerminal = false;
+
+      setState((prev) =>
+        prev.kind === "active" && prev.requestId === targetLookupId
+          ? {
+              ...prev,
+              escalation: { kind: "streaming", requestId: escRequestId, streamedText: "" },
+            }
+          : prev,
+      );
+
+      const handleEvent = (event: WordEscalationStreamEvent) => {
+        if (activeEscalationIdRef.current !== escRequestId) {
+          return;
+        }
+        switch (event.kind) {
+          case "token-delta": {
+            setState((prev) => {
+              if (
+                prev.kind !== "active" ||
+                prev.requestId !== targetLookupId ||
+                prev.escalation.kind !== "streaming" ||
+                prev.escalation.requestId !== escRequestId
+              ) {
+                return prev;
+              }
+              return {
+                ...prev,
+                escalation: {
+                  ...prev.escalation,
+                  streamedText: prev.escalation.streamedText + event.chunk,
+                },
+              };
+            });
+            break;
+          }
+          case "completed": {
+            receivedTerminal = true;
+            activeEscalationIdRef.current = null;
+            const parsed = parseWordContextCard(event.rawJson, targetWord);
+            setState((prev) => {
+              if (prev.kind !== "active" || prev.requestId !== targetLookupId) {
+                return prev;
+              }
+              if (parsed.kind !== "structured") {
+                return {
+                  ...prev,
+                  escalation: {
+                    kind: "error",
+                    code: "parse-error",
+                    message: parsed.parseError,
+                  },
+                };
+              }
+              return {
+                ...prev,
+                llm: {
+                  kind: "ready",
+                  card: parsed,
+                  rawJson: event.rawJson,
+                  latencyMs: event.latencyMs,
+                  cached: false,
+                  modelLabel: event.modelLabel ?? l2Ready.modelLabel,
+                  escalationAvailable: false,
+                  l2ProviderId: l2Ready.l2ProviderId ?? null,
+                  escalated: true,
+                },
+                escalation: { kind: "idle" },
+              };
+            });
+            if (parsed.kind === "structured") {
+              onRecordedRef.current?.();
+            }
+            break;
+          }
+          case "failed": {
+            receivedTerminal = true;
+            activeEscalationIdRef.current = null;
+            setState((prev) => {
+              if (prev.kind !== "active" || prev.requestId !== targetLookupId) {
+                return prev;
+              }
+              return {
+                ...prev,
+                escalation:
+                  event.code === "cancelled"
+                    ? { kind: "idle" }
+                    : { kind: "error", code: event.code, message: event.message },
+              };
+            });
+            break;
+          }
+          default: {
+            const _exhaustive: never = event;
+            return _exhaustive;
+          }
+        }
+      };
+
+      try {
+        await runEscalation(
+          {
+            requestId: escRequestId,
+            word: targetWord,
+            contextSentence: current.contextSentence,
+            sourceApp: current.sourceApp,
+            lemma: l2Ready.card.lemma || null,
+            l2RawJson: l2Ready.rawJson || null,
+            l2ProviderId: l2Ready.l2ProviderId ?? null,
+            l2ModelLabel: l2Ready.modelLabel ?? null,
+            mainProviderId,
+            escalateReason: l2Ready.card.escalate ?? null,
+          },
+          handleEvent,
+        );
+      } catch (err) {
+        if (activeEscalationIdRef.current !== escRequestId || receivedTerminal) {
+          return;
+        }
+        activeEscalationIdRef.current = null;
+        const message = err instanceof Error ? err.message : String(err);
+        setState((prev) =>
+          prev.kind === "active" && prev.requestId === targetLookupId
+            ? {
+                ...prev,
+                escalation: { kind: "error", code: "transport", message },
+              }
+            : prev,
+        );
+      }
+    },
+    [cancelActiveEscalation, escalationPrefix],
+  );
+
+  const cancelEscalation = useCallback(async () => {
+    const escId = activeEscalationIdRef.current;
+    activeEscalationIdRef.current = null;
+    setState((prev) =>
+      prev.kind === "active" ? { ...prev, escalation: { kind: "idle" } } : prev,
+    );
+    if (escId !== null) {
+      const cancelFn =
+        transportRef.current.cancelWordEscalation ?? DEFAULT_WORD_TRANSPORT.cancelWordEscalation;
+      if (cancelFn) {
+        try {
+          await cancelFn(escId);
+        } catch {}
+      }
+    }
+  }, []);
 
   const cancel = useCallback(async () => {
     const reqId = activeRequestIdRef.current;
@@ -358,8 +592,9 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
     if (reqId !== null) {
       void transport.cancelWordLookup(reqId).catch(() => {});
     }
+    cancelActiveEscalation();
     setState({ kind: "idle" });
-  }, [transport]);
+  }, [cancelActiveEscalation, transport]);
 
   const loadHistoryEntry = useCallback(
     async (entry: WordLookupEntry) => {
@@ -368,6 +603,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         activeRequestIdRef.current = null;
         void transport.cancelWordLookup(prevId).catch(() => {});
       }
+      cancelActiveEscalation();
       counterRef.current += 1;
       const snapshotId = `wl-snap-${entry.id}-${counterRef.current}`;
       latestActiveRef.current = { requestId: snapshotId, word: entry.word };
@@ -397,6 +633,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         lookupCount: entry.lookupCount,
         previousLookup: null,
         llm: llmState,
+        escalation: { kind: "idle" },
       });
 
       if (isTauriRuntime() || options.transport) {
@@ -410,7 +647,7 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         } catch {}
       }
     },
-    [options.transport, transport],
+    [cancelActiveEscalation, options.transport, transport],
   );
 
   const downloadDictionary = useCallback(async () => {
@@ -442,6 +679,8 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
     dictStatus,
     start,
     cancel,
+    escalate,
+    cancelEscalation,
     reset,
     loadHistoryEntry,
     downloadDictionary,

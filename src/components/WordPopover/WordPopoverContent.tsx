@@ -1,5 +1,11 @@
 import { type FormEvent, Fragment, type ReactNode, useState } from "react";
-import { type DictStatus, WORD_FOLLOWUP_PRESETS } from "../../domain/wordLookup.ts";
+import {
+  type DictStatus,
+  WORD_FOLLOWUP_PRESETS,
+  formatEscalateReasonLabel,
+  isEscalatableReason,
+  isEscalatedModelLabel,
+} from "../../domain/wordLookup.ts";
 import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
 import { type WordFollowupTransport, useWordFollowup } from "../../hooks/useWordFollowup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
@@ -17,6 +23,8 @@ export interface WordPopoverContentProps {
   readonly onSpeak: (text: string) => void;
   readonly onRetryLlm: () => void;
   readonly onDownloadDict: () => void;
+  readonly onEscalate?: () => void;
+  readonly onCancelEscalation?: () => void;
   readonly onAnalyzeContextSentence: (sentence: string) => void;
   readonly onSubmitManualContext: (sentence: string) => void;
   readonly onRequestFocus?: () => void;
@@ -37,6 +45,8 @@ export function WordPopoverContent({
   onSpeak,
   onRetryLlm,
   onDownloadDict,
+  onEscalate,
+  onCancelEscalation,
   onAnalyzeContextSentence,
   onSubmitManualContext,
   onRequestFocus,
@@ -107,6 +117,16 @@ export function WordPopoverContent({
   };
 
   const currentMeaning = state.llm.kind === "ready" ? state.llm.card.contextMeaning : null;
+  const isEscalating = state.escalation.kind === "streaming";
+  const canEscalate =
+    state.llm.kind === "ready" &&
+    !state.llm.escalated &&
+    !isEscalatedModelLabel(state.llm.modelLabel) &&
+    state.llm.escalationAvailable !== false &&
+    isEscalatableReason(state.llm.card.escalate) &&
+    Boolean(onEscalate);
+  const escalateReasonLabel =
+    state.llm.kind === "ready" ? formatEscalateReasonLabel(state.llm.card.escalate) : "";
 
   const triggerFollowup = (question: string) => {
     setFollowupOpen(true);
@@ -185,13 +205,31 @@ export function WordPopoverContent({
         <>
           <section className="wp-micro-gloss" aria-live="polite">
             <div className="wp-section-header">
-              <span className="wp-section-title">
+              <span
+                className="wp-section-title"
+                title={
+                  state.llm.kind === "ready" && state.llm.modelLabel
+                    ? `语境精讲 · ${state.llm.modelLabel}`
+                    : "语境精讲"
+                }
+              >
                 语境精讲
                 {state.llm.kind === "ready" && state.llm.modelLabel
                   ? ` · ${state.llm.modelLabel}`
                   : ""}
               </span>
               <span className="wp-header-right">
+                {canEscalate && !isEscalating ? (
+                  <button
+                    type="button"
+                    className="wp-escalate-pill"
+                    data-testid="word-escalate-btn"
+                    title={`强模型深度辨析（${escalateReasonLabel}）`}
+                    onClick={() => onEscalate?.()}
+                  >
+                    深度辨析
+                  </button>
+                ) : null}
                 {state.llm.kind === "ready" && state.llm.card.senseIndex !== undefined ? (
                   <span className="wp-sense-idx" title="匹配词典义项序号">
                     义项 #{state.llm.card.senseIndex}
@@ -199,6 +237,8 @@ export function WordPopoverContent({
                 ) : null}
                 {state.llm.kind === "streaming" ? (
                   <span className="wp-section-whisper">生成中…</span>
+                ) : isEscalating ? (
+                  <span className="wp-section-whisper">深度辨析中…</span>
                 ) : state.llm.kind === "ready" ? (
                   <span className="wp-section-whisper">
                     {state.llm.cached
@@ -283,6 +323,34 @@ export function WordPopoverContent({
                 <button type="button" className="wp-link-btn" onClick={onRetryLlm}>
                   重新精讲
                 </button>
+              </div>
+            ) : null}
+
+            {state.escalation.kind === "streaming" ? (
+              <div className="wp-escalation-bar" aria-busy="true">
+                <span className="wp-escalation-status">强模型深度辨析中…</span>
+                {onCancelEscalation ? (
+                  <button
+                    type="button"
+                    className="wp-link-btn"
+                    onClick={() => onCancelEscalation()}
+                  >
+                    取消
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {state.escalation.kind === "error" ? (
+              <div className="wp-inline-state wp-inline-error" role="alert">
+                <span>
+                  深度辨析失败 [{state.escalation.code}] {state.escalation.message}
+                </span>
+                {onEscalate ? (
+                  <button type="button" className="wp-link-btn" onClick={() => onEscalate()}>
+                    重试
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </section>

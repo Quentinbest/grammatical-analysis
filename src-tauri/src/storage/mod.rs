@@ -17,9 +17,11 @@ pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/defau
 
 pub const PREF_WORD_LOOKUP_PROVIDER_ID: &str = "word_lookup_provider_id";
 pub const PREF_SELECTED_PROVIDER_ID: &str = "selected_provider_id";
+pub const PREF_WORD_ESCALATION_PROVIDER_ID: &str = "word_escalation_provider_id";
 pub const PREF_PRIVACY_BLACKLIST_APPS: &str = "privacy_blacklist_apps";
 pub const PREF_HEURISTIC_GLOSS_MODE: &str = "heuristic_gloss_mode";
 pub const OFFLINE_ONLY_PROVIDER_SENTINEL: &str = "__offline_only__";
+pub const ESCALATION_DISABLED_SENTINEL: &str = "__disabled__";
 pub const DEFAULT_MAX_WORD_CONTEXTS: usize = 5;
 pub const MAX_WORD_CACHE_ROWS: usize = 5_000;
 
@@ -1043,6 +1045,21 @@ impl Storage {
         Ok(cleaned)
     }
 
+    pub fn get_word_escalation_provider_id(&self) -> Result<Option<String>, StorageError> {
+        Ok(self
+            .get_preference(PREF_WORD_ESCALATION_PROVIDER_ID)?
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty()))
+    }
+
+    pub fn set_word_escalation_provider_id(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let value = provider_id.map(str::trim).unwrap_or("");
+        self.set_preference(PREF_WORD_ESCALATION_PROVIDER_ID, value)
+    }
+
     pub fn get_heuristic_gloss_mode(&self) -> Result<bool, StorageError> {
         Ok(self
             .get_preference(PREF_HEURISTIC_GLOSS_MODE)?
@@ -1119,6 +1136,49 @@ impl Storage {
                raw_json = excluded.raw_json,
                last_hit_at = excluded.last_hit_at",
             params![word_lower, context_hash, provider_id, model, raw_json, now],
+        )?;
+        conn.execute(
+            "DELETE FROM word_lookup_cache
+             WHERE (word_lower, context_hash) IN (
+                 SELECT word_lower, context_hash FROM word_lookup_cache
+                 ORDER BY last_hit_at DESC
+                 LIMIT -1 OFFSET ?1
+             )",
+            params![MAX_WORD_CACHE_ROWS as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn upgrade_word_lookup_cache(
+        &self,
+        word: &str,
+        context_sentence: Option<&str>,
+        l2_provider_id: &str,
+        upgraded_model: &str,
+        upgraded_raw_json: &str,
+    ) -> Result<(), StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() || upgraded_raw_json.trim().is_empty() {
+            return Ok(());
+        }
+        let context_hash = compute_context_hash(context_sentence);
+        let now = unix_timestamp_millis();
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO word_lookup_cache (word_lower, context_hash, provider_id, model, raw_json, created_at, last_hit_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT(word_lower, context_hash) DO UPDATE SET
+               model = excluded.model,
+               raw_json = excluded.raw_json,
+               last_hit_at = excluded.last_hit_at",
+            params![
+                word_lower,
+                context_hash,
+                l2_provider_id,
+                upgraded_model,
+                upgraded_raw_json,
+                now
+            ],
         )?;
         conn.execute(
             "DELETE FROM word_lookup_cache

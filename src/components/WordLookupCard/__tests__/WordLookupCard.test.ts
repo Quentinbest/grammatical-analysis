@@ -62,6 +62,7 @@ const SAMPLE_STATE: Extract<WordLookupState, { readonly kind: "active" }> = {
     cached: false,
     modelLabel: "gpt-4.1-mini",
   },
+  escalation: { kind: "idle" },
 };
 
 const READY_DICT = { kind: "ready" as const, entryCount: 80000, sizeBytes: 6_500_000 };
