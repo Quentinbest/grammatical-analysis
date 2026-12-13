@@ -1,5 +1,6 @@
 mod analysis;
 mod dict;
+mod review;
 mod state;
 mod storage;
 mod window;
@@ -8,6 +9,7 @@ mod word;
 pub use crate::os::selection_monitor::SelectionAssistantStatus;
 pub use analysis::*;
 pub use dict::*;
+pub use review::*;
 pub use state::AppState;
 pub use storage::*;
 pub use window::*;

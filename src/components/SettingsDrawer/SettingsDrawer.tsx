@@ -48,6 +48,7 @@ export interface SettingsDrawerProps {
   readonly windowMaterial?: WindowMaterial;
   readonly onChangeWindowMaterial?: (material: WindowMaterial) => void;
   readonly providers: readonly ProviderConfig[];
+  readonly selectedProviderId?: ProviderId | null;
   readonly configuredKeyRefs: readonly string[];
   readonly actions: readonly CustomAction[];
   readonly history: readonly HistoryEntry[];
@@ -227,6 +228,7 @@ export function SettingsDrawer({
   windowMaterial = DEFAULT_WINDOW_MATERIAL,
   onChangeWindowMaterial,
   providers,
+  selectedProviderId = null,
   configuredKeyRefs,
   actions,
   history,
@@ -962,6 +964,8 @@ export function SettingsDrawer({
           {tab === "vocab" ? (
             <VocabTab
               wordLookups={wordLookups}
+              providers={providers}
+              selectedProviderId={selectedProviderId}
               formatTimestamp={formatTimestamp}
               onSelectWordLookup={onSelectWordLookup}
               onDeleteWordLookup={onDeleteWordLookup}

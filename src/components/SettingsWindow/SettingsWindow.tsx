@@ -179,6 +179,7 @@ export function SettingsWindow() {
       windowMaterial={windowMaterial}
       onChangeWindowMaterial={setWindowMaterial}
       providers={providers}
+      selectedProviderId={providers[0]?.id ?? null}
       configuredKeyRefs={configuredKeyRefs}
       actions={actions}
       history={history}
