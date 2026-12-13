@@ -332,6 +332,8 @@ pub fn run() {
             commands::download_dictionary,
             commands::run_word_lookup,
             commands::cancel_word_lookup,
+            commands::run_word_followup,
+            commands::cancel_word_followup,
             commands::list_word_lookups,
             commands::delete_word_lookup,
             commands::list_word_lookup_contexts,

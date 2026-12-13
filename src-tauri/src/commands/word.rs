@@ -9,8 +9,10 @@ use crate::llm::{create_provider_with_client, CancellationToken, LlmProvider};
 use crate::os::selection_monitor::SelectionAssistantState;
 use crate::storage::{WordLookupContextEntry, WordLookupEntry, WordLookupInput};
 use crate::word_lookup::{
-    build_word_lookup_prompt, extract_note_and_lemma_from_json, resolve_word_lookup_provider_id,
-    DictionaryAnchors, RunWordLookupInput, WordLookupStreamEvent, MAX_DICTIONARY_ANCHOR_CHARS,
+    build_word_followup_prompt, build_word_lookup_prompt, extract_note_and_lemma_from_json,
+    resolve_word_followup_provider_id, resolve_word_lookup_provider_id, DictionaryAnchors,
+    RunWordFollowupInput, RunWordLookupInput, WordFollowupStreamEvent, WordLookupStreamEvent,
+    MAX_DICTIONARY_ANCHOR_CHARS, WORD_FOLLOWUP_REQUEST_PREFIX,
 };
 
 use super::state::{provider_model_name, resolve_api_key, AppState, InFlightGuard};
@@ -315,6 +317,172 @@ pub async fn run_word_lookup(
 #[tauri::command]
 pub fn cancel_word_lookup(request_id: String, state: State<'_, AppState>) -> Result<(), String> {
     let _ = state.cancel_word_in_flight(&request_id);
+    Ok(())
+}
+
+pub(crate) fn normalize_followup_request_id(request_id: &str) -> String {
+    let trimmed = request_id.trim();
+    if trimmed.starts_with(WORD_FOLLOWUP_REQUEST_PREFIX) {
+        trimmed.to_string()
+    } else {
+        format!("{WORD_FOLLOWUP_REQUEST_PREFIX}{trimmed}")
+    }
+}
+
+pub(crate) fn register_word_followup_token(
+    state: &AppState,
+    raw_request_id: &str,
+) -> (String, CancellationToken) {
+    let request_id = normalize_followup_request_id(raw_request_id);
+    state.cancel_word_in_flight_prefix(WORD_FOLLOWUP_REQUEST_PREFIX);
+    let cancel = CancellationToken::new();
+    state.register_word_in_flight(&request_id, cancel.clone());
+    (request_id, cancel)
+}
+
+#[tauri::command]
+pub async fn run_word_followup(
+    request: RunWordFollowupInput,
+    channel: Channel<WordFollowupStreamEvent>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let word = request.word.trim();
+    if word.is_empty() {
+        let msg = "word cannot be empty".to_string();
+        let _ = channel.send(WordFollowupStreamEvent::Failed {
+            code: "invalid-input".into(),
+            message: msg.clone(),
+        });
+        return Err(msg);
+    }
+
+    let question = request.question.trim();
+    if question.is_empty() {
+        let msg = "question cannot be empty".to_string();
+        let _ = channel.send(WordFollowupStreamEvent::Failed {
+            code: "invalid-input".into(),
+            message: msg.clone(),
+        });
+        return Err(msg);
+    }
+
+    let (request_id, cancel) = register_word_followup_token(&state, &request.request_id);
+    let _guard = InFlightGuard {
+        registry: &state.word_in_flight,
+        request_id,
+    };
+
+    if cancel.is_cancelled() {
+        let _ = channel.send(WordFollowupStreamEvent::Failed {
+            code: "cancelled".into(),
+            message: "word followup cancelled".into(),
+        });
+        return Ok(());
+    }
+
+    let default_provider_id = state
+        .storage
+        .list_providers()
+        .ok()
+        .and_then(|list| list.into_iter().next())
+        .map(|p| match p {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id,
+        });
+    let Some(provider_id) = resolve_word_followup_provider_id(
+        request.provider_id.as_deref(),
+        default_provider_id.as_deref(),
+    ) else {
+        let msg = "no LLM provider configured for follow-up".to_string();
+        let _ = channel.send(WordFollowupStreamEvent::Failed {
+            code: "provider-not-found".into(),
+            message: msg.clone(),
+        });
+        return Err(msg);
+    };
+
+    let provider = match state.storage.get_provider(&provider_id) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            let msg = format!("provider not found: {provider_id}");
+            let _ = channel.send(WordFollowupStreamEvent::Failed {
+                code: "provider-not-found".into(),
+                message: msg.clone(),
+            });
+            return Err(msg);
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            let _ = channel.send(WordFollowupStreamEvent::Failed {
+                code: "storage".into(),
+                message: msg.clone(),
+            });
+            return Err(msg);
+        }
+    };
+    let model_label = provider_model_name(&provider).to_string();
+    let api_key = resolve_api_key(&state.storage, &provider).map_err(|msg| {
+        let _ = channel.send(WordFollowupStreamEvent::Failed {
+            code: "api-key".into(),
+            message: msg.clone(),
+        });
+        msg
+    })?;
+
+    let prompt_req = build_word_followup_prompt(
+        word,
+        request.context_sentence.as_deref(),
+        request.lemma.as_deref(),
+        request.current_meaning.as_deref(),
+        question,
+        cancel,
+    );
+
+    let http_client = state.http_client().map_err(|err| {
+        let _ = channel.send(WordFollowupStreamEvent::Failed {
+            code: "http-client".into(),
+            message: err.to_string(),
+        });
+        err.to_string()
+    })?;
+    let client = create_provider_with_client(http_client, &provider, api_key).map_err(|err| {
+        let _ = channel.send(WordFollowupStreamEvent::Failed {
+            code: "provider-init".into(),
+            message: err.to_string(),
+        });
+        err.to_string()
+    })?;
+
+    let model_for_cb = model_label.clone();
+    client
+        .stream_analysis(prompt_req, |event| match event {
+            AnalysisStreamEvent::RetrievalReady { .. } => {}
+            AnalysisStreamEvent::TokenDelta { chunk } => {
+                let _ = channel.send(WordFollowupStreamEvent::TokenDelta { chunk });
+            }
+            AnalysisStreamEvent::Completed {
+                raw_json,
+                latency_ms,
+            } => {
+                let _ = channel.send(WordFollowupStreamEvent::Completed {
+                    answer: raw_json,
+                    latency_ms,
+                    model_label: model_for_cb.clone(),
+                });
+            }
+            AnalysisStreamEvent::Failed { code, message } => {
+                let _ = channel.send(WordFollowupStreamEvent::Failed { code, message });
+            }
+        })
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn cancel_word_followup(request_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let normalized = normalize_followup_request_id(&request_id);
+    let _ = state.cancel_word_in_flight(&normalized);
     Ok(())
 }
 

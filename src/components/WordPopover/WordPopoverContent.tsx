@@ -1,6 +1,7 @@
 import { type FormEvent, Fragment, type ReactNode, useState } from "react";
-import type { DictStatus } from "../../domain/wordLookup.ts";
+import { type DictStatus, WORD_FOLLOWUP_PRESETS } from "../../domain/wordLookup.ts";
 import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
+import { type WordFollowupTransport, useWordFollowup } from "../../hooks/useWordFollowup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
 
 const INITIAL_EN_DEF_LIMIT = 2;
@@ -11,6 +12,8 @@ export interface WordPopoverContentProps {
   readonly dictStatus: DictStatus;
   readonly activeDictTabId: string;
   readonly heuristicGlossMode?: boolean;
+  readonly providerId?: string | null;
+  readonly followupTransport?: WordFollowupTransport;
   readonly onSpeak: (text: string) => void;
   readonly onRetryLlm: () => void;
   readonly onDownloadDict: () => void;
@@ -29,6 +32,8 @@ export function WordPopoverContent({
   dictStatus,
   activeDictTabId,
   heuristicGlossMode = false,
+  providerId = null,
+  followupTransport,
   onSpeak,
   onRetryLlm,
   onDownloadDict,
@@ -43,6 +48,13 @@ export function WordPopoverContent({
   const [zhExpanded, setZhExpanded] = useState(false);
   const [glossRevealed, setGlossRevealed] = useState(false);
   const [dictDrawerToggled, setDictDrawerToggled] = useState<boolean | null>(null);
+  const [followupOpen, setFollowupOpen] = useState(false);
+  const [followupDraft, setFollowupDraft] = useState("");
+  const followup = useWordFollowup({
+    scopeKey: state.requestId,
+    requestIdPrefix: "word-fu-wp-",
+    transport: followupTransport,
+  });
 
   const offlineEntry = state.offline?.kind === "hit" ? state.offline.entry : null;
   const {
@@ -92,6 +104,30 @@ export function WordPopoverContent({
     setShowManualCtx(false);
     setManualCtxDraft("");
     onSubmitManualContext(cleaned);
+  };
+
+  const currentMeaning = state.llm.kind === "ready" ? state.llm.card.contextMeaning : null;
+
+  const triggerFollowup = (question: string) => {
+    setFollowupOpen(true);
+    void followup.ask({
+      word: state.word,
+      contextSentence: state.contextSentence,
+      lemma: displayLemma,
+      currentMeaning,
+      question,
+      providerId,
+    });
+  };
+
+  const handleFollowupSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const cleaned = followupDraft.trim();
+    if (!cleaned) {
+      return;
+    }
+    setFollowupDraft("");
+    triggerFollowup(cleaned);
   };
 
   return (
@@ -436,6 +472,128 @@ export function WordPopoverContent({
           ) : (
             <p className="wp-empty-text">离线词典未收录该词条，以上由模型语境精讲补充。</p>
           )}
+
+          <section className="wp-drawer wp-followup-drawer" aria-label="Word follow-up">
+            <button
+              type="button"
+              className={`wp-drawer-toggle${followupOpen ? " is-open" : ""}`}
+              aria-expanded={followupOpen}
+              data-testid="wp-followup-toggle"
+              onClick={() => setFollowupOpen((prev) => !prev)}
+            >
+              <span className="wp-drawer-label">
+                追问
+                {followup.state.kind === "streaming" ? (
+                  <span className="wp-drawer-count">生成中…</span>
+                ) : followup.state.kind === "ready" ? (
+                  <span className="wp-drawer-count">已回复</span>
+                ) : null}
+              </span>
+              <span className="wp-drawer-chevron" aria-hidden="true">
+                {followupOpen ? "收起 ▴" : "展开 ▾"}
+              </span>
+            </button>
+
+            {followupOpen ? (
+              <div className="wp-drawer-body wp-followup-body">
+                <div className="wp-followup-chips" role="group" aria-label="Preset follow-up questions">
+                  {WORD_FOLLOWUP_PRESETS.map((preset) => {
+                    const isActive =
+                      followup.state.kind !== "idle" &&
+                      followup.state.question === preset.question;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`wp-followup-chip${isActive ? " is-active" : ""}`}
+                        onClick={() => triggerFollowup(preset.question)}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <form className="wp-manual-form" onSubmit={handleFollowupSubmit}>
+                  <input
+                    type="text"
+                    className="wp-manual-input"
+                    value={followupDraft}
+                    onFocus={() => onRequestFocus?.()}
+                    onChange={(e) => setFollowupDraft(e.target.value)}
+                    placeholder="输入追问，如用法或近义词区别..."
+                    aria-label="Custom follow-up question"
+                  />
+                  {followup.state.kind === "streaming" ? (
+                    <button
+                      type="button"
+                      className="wp-followup-cancel-btn"
+                      onClick={() => void followup.cancel()}
+                    >
+                      停止
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="wp-submit-btn"
+                      disabled={!followupDraft.trim()}
+                    >
+                      提问
+                    </button>
+                  )}
+                </form>
+
+                {followup.state.kind !== "idle" ? (
+                  <div className="wp-followup-output" aria-live="polite">
+                    {followup.state.kind === "streaming" ? (
+                      followup.state.streamedText ? (
+                        <p className="wp-followup-answer">{followup.state.streamedText}</p>
+                      ) : (
+                        <div className="wp-llm-skeleton" aria-busy="true" aria-label="正在生成追问回答">
+                          <div className="wp-skel-bar wp-skel-body" />
+                          <div className="wp-skel-bar wp-skel-body-short" />
+                        </div>
+                      )
+                    ) : null}
+
+                    {followup.state.kind === "ready" ? (
+                      <>
+                        {followup.state.modelLabel || followup.state.latencyMs > 0 ? (
+                          <div className="wp-followup-meta">
+                            <span>{followup.state.modelLabel ?? ""}</span>
+                            {followup.state.latencyMs > 0 ? (
+                              <span>{followup.state.latencyMs} ms</span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <p className="wp-followup-answer">{followup.state.answer}</p>
+                      </>
+                    ) : null}
+
+                    {followup.state.kind === "error" ? (
+                      (() => {
+                        const retryQuestion = followup.state.question;
+                        return (
+                          <div className="wp-inline-state wp-inline-error" role="alert">
+                            <span>
+                              [{followup.state.code}] {followup.state.message}
+                            </span>
+                            <button
+                              type="button"
+                              className="wp-link-btn"
+                              onClick={() => triggerFollowup(retryQuestion)}
+                            >
+                              重试
+                            </button>
+                          </div>
+                        );
+                      })()
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
         </>
       )}
     </article>

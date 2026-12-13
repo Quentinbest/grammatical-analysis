@@ -123,4 +123,62 @@ mod tests {
 
         assert_eq!(state.cancel_word_in_flight_prefix("wp-req-"), 0);
     }
+
+    #[test]
+    fn word_followup_pre_cancel_and_prefix_isolation_leave_word_lookups_and_storage_untouched() {
+        let storage = Arc::new(Storage::open_in_memory().expect("in-memory db"));
+        storage
+            .record_word_lookup(&crate::storage::WordLookupInput {
+                word: "sanction".into(),
+                lemma: "sanction".into(),
+                context_note: "批准".into(),
+                source_sentence: Some("The board refused to sanction the overrun.".into()),
+                source_app: "Preview".into(),
+            })
+            .expect("seed word lookup");
+        storage
+            .put_word_lookup_cache(
+                "sanction",
+                Some("The board refused to sanction the overrun."),
+                "prov-fast",
+                "gpt-4.1-mini",
+                r#"{"word":"sanction","context_meaning":"批准"}"#,
+            )
+            .expect("seed cache");
+
+        let state = AppState::new(Arc::clone(&storage));
+
+        let lookup_wp = CancellationToken::new();
+        let lookup_main = CancellationToken::new();
+        state.register_word_in_flight("wp-req-1", lookup_wp.clone());
+        state.register_word_in_flight("word-req-1", lookup_main.clone());
+
+        let (fu1_id, fu1_token) = super::word::register_word_followup_token(&state, "word-fu-1");
+        assert_eq!(fu1_id, "word-fu-1");
+        assert!(!fu1_token.is_cancelled());
+
+        assert!(state.cancel_word_in_flight("word-fu-2"));
+        let (fu2_id, fu2_token) = super::word::register_word_followup_token(&state, "word-fu-2");
+        assert_eq!(fu2_id, "word-fu-2");
+        assert!(fu1_token.is_cancelled());
+        assert!(fu2_token.is_cancelled());
+        assert!(!lookup_wp.is_cancelled());
+        assert!(!lookup_main.is_cancelled());
+
+        let lookups = storage.list_word_lookups(10, 0).expect("list lookups");
+        assert_eq!(lookups.len(), 1);
+        assert_eq!(lookups[0].lookup_count, 1);
+        let cached = storage
+            .get_word_lookup_cache(
+                "sanction",
+                Some("The board refused to sanction the overrun."),
+            )
+            .expect("get cache")
+            .expect("cache entry still present");
+        assert_eq!(cached.provider_id, "prov-fast");
+        assert_eq!(
+            cached.raw_json,
+            r#"{"word":"sanction","context_meaning":"批准"}"#
+        );
+    }
 }
