@@ -1,7 +1,34 @@
-import { type Window, getCurrentWindow } from "@tauri-apps/api/window";
+import { Effect, EffectState, type Window, getCurrentWindow } from "@tauri-apps/api/window";
 import { type CardTheme, DEFAULT_THEME, getThemeDefinition, isCardTheme } from "./themes.ts";
 
 export const THEME_STORAGE_KEY = "ga.cardTheme";
+export const WINDOW_MATERIAL_STORAGE_KEY = "ga.windowMaterial";
+
+export const GLASS_WINDOW_MATERIALS = [
+  { id: "popover", label: "Popover", description: "强毛玻璃（默认，自适应明暗）" },
+  { id: "hudWindow", label: "HUD Window", description: "深邃浮窗玻璃（与划词浮窗一致）" },
+  { id: "sidebar", label: "Sidebar", description: "柔和侧栏磨砂" },
+  { id: "underWindowBackground", label: "Under Window", description: "沉稳微透底板" },
+] as const;
+
+export type GlassWindowMaterial = (typeof GLASS_WINDOW_MATERIALS)[number]["id"];
+export type WindowMaterial = GlassWindowMaterial | "solid";
+
+export const DEFAULT_WINDOW_MATERIAL: WindowMaterial = "popover";
+
+const GLASS_EFFECT_BY_MATERIAL: Readonly<Record<GlassWindowMaterial, Effect>> = {
+  popover: Effect.Popover,
+  hudWindow: Effect.HudWindow,
+  sidebar: Effect.Sidebar,
+  underWindowBackground: Effect.UnderWindowBackground,
+};
+
+export function isWindowMaterial(value: unknown): value is WindowMaterial {
+  return (
+    value === "solid" ||
+    (typeof value === "string" && GLASS_WINDOW_MATERIALS.some((entry) => entry.id === value))
+  );
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -30,6 +57,18 @@ export function readStoredTheme(): CardTheme {
   }
 }
 
+export function readStoredWindowMaterial(): WindowMaterial {
+  if (typeof window === "undefined") {
+    return DEFAULT_WINDOW_MATERIAL;
+  }
+  try {
+    const stored = window.localStorage.getItem(WINDOW_MATERIAL_STORAGE_KEY);
+    return isWindowMaterial(stored) ? stored : DEFAULT_WINDOW_MATERIAL;
+  } catch {
+    return DEFAULT_WINDOW_MATERIAL;
+  }
+}
+
 export function applyDocumentTheme(theme: CardTheme, options?: { persist?: boolean }): void {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.cardTheme = theme;
@@ -41,6 +80,20 @@ export function applyDocumentTheme(theme: CardTheme, options?: { persist?: boole
   }
 }
 
+export function applyDocumentWindowMaterial(
+  material: WindowMaterial,
+  options?: { persist?: boolean },
+): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.windowMaterial = material;
+  }
+  if (options?.persist && typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(WINDOW_MATERIAL_STORAGE_KEY, material);
+    } catch {}
+  }
+}
+
 export function syncNativeWindowTheme(theme: CardTheme): void {
   const appWindow = currentTauriWindow();
   if (!appWindow) {
@@ -48,5 +101,21 @@ export function syncNativeWindowTheme(theme: CardTheme): void {
   }
   const themeDef = getThemeDefinition(theme);
   void appWindow.setTheme(themeDef.nativeTheme).catch(() => {});
-  void appWindow.setBackgroundColor(themeDef.windowBackground).catch(() => {});
+}
+
+export function syncNativeWindowMaterial(material: WindowMaterial): void {
+  const appWindow = currentTauriWindow();
+  if (!appWindow) {
+    return;
+  }
+  if (material === "solid") {
+    void appWindow.clearEffects().catch(() => {});
+    return;
+  }
+  void appWindow
+    .setEffects({
+      effects: [GLASS_EFFECT_BY_MATERIAL[material]],
+      state: EffectState.Active,
+    })
+    .catch(() => {});
 }

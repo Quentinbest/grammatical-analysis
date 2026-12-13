@@ -47,9 +47,9 @@ function checkThemeAndTokenParity() {
   }
 
   const themeEntries = [];
-  const entryRegex = /\{\s*id:\s*"([^"]+)"[\s\S]*?windowBackground:\s*"([^"]+)"[\s\S]*?\}/g;
+  const entryRegex = /\{\s*id:\s*"([^"]+)"[\s\S]*?solidBackground:\s*"([^"]+)"[\s\S]*?\}/g;
   for (const match of themesSrc.matchAll(entryRegex)) {
-    themeEntries.push({ id: match[1], windowBackground: match[2] });
+    themeEntries.push({ id: match[1], solidBackground: match[2] });
   }
   if (themeEntries.length === 0) {
     errors.push("Could not parse CARD_THEMES entries from src/domain/themes.ts.");
@@ -71,11 +71,28 @@ function checkThemeAndTokenParity() {
   }
 
   const tauriConf = JSON.parse(readText("src-tauri/tauri.conf.json"));
-  const mainWindow = tauriConf.app?.windows?.find((win) => win.label === "main");
-  if (mainWindow?.backgroundColor !== defaultDef.windowBackground) {
-    errors.push(
-      `src-tauri/tauri.conf.json main window backgroundColor="${mainWindow?.backgroundColor ?? "<missing>"}" does not match DEFAULT_THEME windowBackground="${defaultDef.windowBackground}" in src/domain/themes.ts.`,
-    );
+  for (const label of ["main", "settings"]) {
+    const win = tauriConf.app?.windows?.find((entry) => entry.label === label);
+    if (!win) {
+      errors.push(`src-tauri/tauri.conf.json is missing the "${label}" window definition.`);
+      continue;
+    }
+    if (win.transparent !== true) {
+      errors.push(
+        `src-tauri/tauri.conf.json "${label}" window must set "transparent": true for frosted glass chrome.`,
+      );
+    }
+    if (win.backgroundColor !== undefined) {
+      errors.push(
+        `src-tauri/tauri.conf.json "${label}" window must omit "backgroundColor" (found "${win.backgroundColor}") so native popover vibrancy is not painted over.`,
+      );
+    }
+    const effects = win.windowEffects?.effects;
+    if (!Array.isArray(effects) || !effects.includes("popover")) {
+      errors.push(
+        `src-tauri/tauri.conf.json "${label}" window must include "popover" in windowEffects.effects.`,
+      );
+    }
   }
 
   const tokensCss = readText("src/styles/tokens.css");
@@ -104,9 +121,9 @@ function checkThemeAndTokenParity() {
     const block = tokensCss.slice(openBrace + 1, closeBrace);
     const frameBgMatch = /--frame-bg\s*:\s*([^;]+);/.exec(block);
     const frameBg = frameBgMatch?.[1]?.trim();
-    if (frameBg !== theme.windowBackground) {
+    if (frameBg !== theme.solidBackground) {
       errors.push(
-        `Theme "${theme.id}" --frame-bg="${frameBg ?? "<missing>"}" in src/styles/tokens.css does not match windowBackground="${theme.windowBackground}" in src/domain/themes.ts.`,
+        `Theme "${theme.id}" --frame-bg="${frameBg ?? "<missing>"}" in src/styles/tokens.css does not match solidBackground="${theme.solidBackground}" in src/domain/themes.ts.`,
       );
     }
 
