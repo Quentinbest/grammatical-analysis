@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::domain::types::{CustomAction, ProviderConfig};
+use crate::os::floating_window::{apply_main_window_default_size, MainWindowSizePreset};
 use crate::os::selection_monitor::SelectionAssistantState;
 use crate::storage::{
-    HistoryEntry, HistoryEntryInput, PREF_PRIVACY_BLACKLIST_APPS, PREF_SELECTED_PROVIDER_ID,
+    HistoryEntry, HistoryEntryInput, PREF_MAIN_WINDOW_SIZE_PRESET, PREF_PRIVACY_BLACKLIST_APPS,
+    PREF_SELECTED_PROVIDER_ID,
 };
 
 use super::state::AppState;
@@ -68,6 +70,38 @@ pub fn set_selected_provider_id(
         }),
     );
     Ok(saved)
+}
+
+#[tauri::command]
+pub fn get_main_window_size_preset(state: State<'_, AppState>) -> Result<String, String> {
+    state
+        .storage
+        .get_main_window_size_preset()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_main_window_size_preset(
+    preset: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let normalized = MainWindowSizePreset::parse(&preset).as_str().to_string();
+    state
+        .storage
+        .set_main_window_size_preset(&normalized)
+        .map_err(|e| e.to_string())?;
+    if let Some(main_win) = app.get_webview_window("main") {
+        apply_main_window_default_size(&app, &main_win);
+    }
+    let _ = app.emit(
+        "preferences://updated",
+        serde_json::json!({
+            "key": PREF_MAIN_WINDOW_SIZE_PRESET,
+            "value": normalized,
+        }),
+    );
+    Ok(normalized)
 }
 
 #[tauri::command]

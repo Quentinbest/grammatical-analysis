@@ -25,6 +25,7 @@ pub const PREF_SELECTED_PROVIDER_ID: &str = "selected_provider_id";
 pub const PREF_WORD_ESCALATION_PROVIDER_ID: &str = "word_escalation_provider_id";
 pub const PREF_PRIVACY_BLACKLIST_APPS: &str = "privacy_blacklist_apps";
 pub const PREF_HEURISTIC_GLOSS_MODE: &str = "heuristic_gloss_mode";
+pub const PREF_MAIN_WINDOW_SIZE_PRESET: &str = "main_window_size_preset";
 pub const OFFLINE_ONLY_PROVIDER_SENTINEL: &str = "__offline_only__";
 pub const ESCALATION_DISABLED_SENTINEL: &str = "__disabled__";
 pub const DEFAULT_MAX_WORD_CONTEXTS: usize = 5;
@@ -1346,6 +1347,20 @@ impl Storage {
         self.set_preference(PREF_HEURISTIC_GLOSS_MODE, if enabled { "true" } else { "false" })
     }
 
+    pub fn get_main_window_size_preset(&self) -> Result<String, StorageError> {
+        let raw = self.get_preference(PREF_MAIN_WINDOW_SIZE_PRESET)?;
+        let preset = raw
+            .as_deref()
+            .map(crate::os::floating_window::MainWindowSizePreset::parse)
+            .unwrap_or(crate::os::floating_window::MainWindowSizePreset::Single);
+        Ok(preset.as_str().to_string())
+    }
+
+    pub fn set_main_window_size_preset(&self, preset: &str) -> Result<(), StorageError> {
+        let normalized = crate::os::floating_window::MainWindowSizePreset::parse(preset).as_str();
+        self.set_preference(PREF_MAIN_WINDOW_SIZE_PRESET, normalized)
+    }
+
     pub fn get_word_lookup_cache(
         &self,
         word: &str,
@@ -2526,5 +2541,35 @@ mod tests {
             due_p99_ms <= 10.0,
             "list_due_review_words p99 {due_p99_ms:.3}ms exceeded 10ms"
         );
+    }
+
+    #[test]
+    fn main_window_size_preset_defaults_to_single_and_persists_across_reopen() {
+        let db_path = std::env::temp_dir().join(format!(
+            "ga-main-window-size-preset-{}.db",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+
+        {
+            let storage = Storage::open(&db_path).expect("open db");
+            assert_eq!(storage.get_main_window_size_preset().unwrap(), "single");
+
+            storage.set_main_window_size_preset("dual").unwrap();
+            assert_eq!(storage.get_main_window_size_preset().unwrap(), "dual");
+
+            storage.set_main_window_size_preset("invalid-preset").unwrap();
+            assert_eq!(storage.get_main_window_size_preset().unwrap(), "single");
+
+            storage.set_main_window_size_preset("max").unwrap();
+            assert_eq!(storage.get_main_window_size_preset().unwrap(), "max");
+        }
+
+        {
+            let reopened = Storage::open(&db_path).expect("reopen db");
+            assert_eq!(reopened.get_main_window_size_preset().unwrap(), "max");
+        }
+
+        let _ = std::fs::remove_file(&db_path);
     }
 }

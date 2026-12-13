@@ -2,12 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CARD_THEMES, DEFAULT_THEME } from "../themes.ts";
 import {
+  DEFAULT_MAIN_WINDOW_SIZE_PRESET,
   DEFAULT_WINDOW_MATERIAL,
   GLASS_WINDOW_MATERIALS,
+  MAIN_WINDOW_SIZE_PRESETS,
+  MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY,
   THEME_STORAGE_KEY,
   WINDOW_MATERIAL_STORAGE_KEY,
   applyDocumentTheme,
   applyDocumentWindowMaterial,
+  isMainWindowSizePreset,
+  persistStoredMainWindowSizePreset,
+  readStoredMainWindowSizePreset,
   readStoredTheme,
   readStoredWindowMaterial,
   syncNativeWindowMaterial,
@@ -182,5 +188,35 @@ describe("windowAppearance", () => {
       label: "main",
       value: null,
     });
+  });
+
+  it("validates, persists, and reads main window size presets with single default fallback", () => {
+    expect(readStoredMainWindowSizePreset()).toBe(DEFAULT_MAIN_WINDOW_SIZE_PRESET);
+    expect(MAIN_WINDOW_SIZE_PRESETS.map((p) => [p.id, p.width, p.height])).toEqual([
+      ["single", 680, 540],
+      ["dual", 860, 620],
+      ["max", 1040, 740],
+    ]);
+
+    for (const preset of MAIN_WINDOW_SIZE_PRESETS) {
+      expect(isMainWindowSizePreset(preset.id)).toBe(true);
+      persistStoredMainWindowSizePreset(preset.id);
+      expect(window.localStorage.getItem(MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY)).toBe(preset.id);
+      expect(readStoredMainWindowSizePreset()).toBe(preset.id);
+    }
+
+    expect(isMainWindowSizePreset("wide")).toBe(false);
+    expect(isMainWindowSizePreset(null)).toBe(false);
+    window.localStorage.setItem(MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY, "wide");
+    expect(readStoredMainWindowSizePreset()).toBe("single");
+
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("storage blocked");
+      },
+    });
+    expect(readStoredMainWindowSizePreset()).toBe("single");
+    expect(() => persistStoredMainWindowSizePreset("dual")).not.toThrow();
   });
 });

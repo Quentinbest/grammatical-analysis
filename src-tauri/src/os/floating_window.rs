@@ -2,7 +2,9 @@ use std::fmt;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, Position, Runtime, WebviewWindow};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Position, Runtime, WebviewWindow};
+
+use crate::commands::AppState;
 
 pub const FLOATING_WINDOW_LABEL: &str = "floating-card";
 pub const SELECTION_PILL_WINDOW_LABEL: &str = "selection-pill";
@@ -11,6 +13,179 @@ pub const DEFAULT_CURSOR_OFFSET_X: i32 = 14;
 pub const DEFAULT_CURSOR_OFFSET_Y: i32 = 18;
 pub const DEFAULT_PILL_OFFSET_X: i32 = 10;
 pub const DEFAULT_PILL_GAP_Y: i32 = 6;
+pub const MAIN_WINDOW_MIN_WIDTH: f64 = 420.0;
+pub const MAIN_WINDOW_MIN_HEIGHT: f64 = 340.0;
+pub const MAIN_WINDOW_MONITOR_MARGIN: f64 = 48.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainWindowSizePreset {
+    Single,
+    Dual,
+    Max,
+}
+
+impl MainWindowSizePreset {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Dual => "dual",
+            Self::Max => "max",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "dual" => Self::Dual,
+            "max" => Self::Max,
+            _ => Self::Single,
+        }
+    }
+
+    pub fn logical_size(self) -> (f64, f64) {
+        match self {
+            Self::Single => (680.0, 540.0),
+            Self::Dual => (860.0, 620.0),
+            Self::Max => (1040.0, 740.0),
+        }
+    }
+}
+
+pub fn clamp_logical_size_to_monitor(
+    target: (f64, f64),
+    monitor_logical: (f64, f64),
+    margin: f64,
+) -> (f64, f64) {
+    let safe_margin = margin.max(0.0);
+    let clamp_dim = |desired: f64, monitor_len: f64, min_len: f64| -> f64 {
+        if !monitor_len.is_finite() || monitor_len <= 0.0 {
+            return desired;
+        }
+        let max_padded = (monitor_len - 2.0 * safe_margin).max(0.0);
+        let effective_min = min_len.min(monitor_len);
+        let effective_max = max_padded.max(effective_min).min(monitor_len);
+        desired.clamp(effective_min, effective_max)
+    };
+    (
+        clamp_dim(target.0, monitor_logical.0, MAIN_WINDOW_MIN_WIDTH),
+        clamp_dim(target.1, monitor_logical.1, MAIN_WINDOW_MIN_HEIGHT),
+    )
+}
+
+pub fn clamp_window_position_to_monitor(
+    pos: Point,
+    size: Size,
+    monitor: Rect,
+    margin: i32,
+) -> Point {
+    let safe_margin = margin.max(0);
+    let win_w = size.width.max(0);
+    let win_h = size.height.max(0);
+    let mon_w = monitor.width.max(0);
+    let mon_h = monitor.height.max(0);
+
+    let clamp_coord = |coord: i32, win_len: i32, mon_origin: i32, mon_len: i32| -> i32 {
+        let mon_end = mon_origin.saturating_add(mon_len);
+        let min_padded = mon_origin.saturating_add(safe_margin);
+        let max_padded = mon_end
+            .saturating_sub(safe_margin)
+            .saturating_sub(win_len);
+        if min_padded <= max_padded {
+            coord.clamp(min_padded, max_padded)
+        } else if win_len <= mon_len {
+            coord.clamp(mon_origin, mon_end.saturating_sub(win_len))
+        } else {
+            mon_origin
+        }
+    };
+
+    Point {
+        x: clamp_coord(pos.x, win_w, monitor.x, mon_w),
+        y: clamp_coord(pos.y, win_h, monitor.y, mon_h),
+    }
+}
+
+pub fn apply_main_window_default_size<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
+    apply_main_window_default_size_for_monitor(app, window, None, true);
+}
+
+fn apply_main_window_default_size_for_monitor<R: Runtime>(
+    app: &AppHandle<R>,
+    window: &WebviewWindow<R>,
+    target_monitor: Option<(Rect, f64)>,
+    clamp_position: bool,
+) {
+    let preset = app
+        .try_state::<AppState>()
+        .and_then(|state| state.storage.get_main_window_size_preset().ok())
+        .map(|raw| MainWindowSizePreset::parse(&raw))
+        .unwrap_or(MainWindowSizePreset::Single);
+
+    #[cfg(not(target_os = "macos"))]
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
+
+    let resolved_monitor = target_monitor.or_else(|| {
+        window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| window.primary_monitor().ok().flatten())
+            .map(|m| {
+                (
+                    Rect {
+                        x: m.position().x,
+                        y: m.position().y,
+                        width: m.size().width as i32,
+                        height: m.size().height as i32,
+                    },
+                    m.scale_factor(),
+                )
+            })
+    });
+
+    let target = preset.logical_size();
+    let (width, height) = if let Some((monitor_rect, scale_factor)) = resolved_monitor {
+        let scale = scale_factor.max(1.0);
+        let monitor_logical = (
+            monitor_rect.width as f64 / scale,
+            monitor_rect.height as f64 / scale,
+        );
+        clamp_logical_size_to_monitor(target, monitor_logical, MAIN_WINDOW_MONITOR_MARGIN)
+    } else {
+        target
+    };
+
+    let _ = window.set_size(tauri::Size::Logical(LogicalSize::new(width, height)));
+
+    if clamp_position {
+        if let (Some((monitor_rect, _)), Ok(outer_pos), Ok(outer_size)) = (
+            resolved_monitor,
+            window.outer_position(),
+            window.outer_size(),
+        ) {
+            let current = Point {
+                x: outer_pos.x,
+                y: outer_pos.y,
+            };
+            let size = Size {
+                width: outer_size.width as i32,
+                height: outer_size.height as i32,
+            };
+            let clamped = clamp_window_position_to_monitor(
+                current,
+                size,
+                monitor_rect,
+                DEFAULT_WINDOW_MARGIN,
+            );
+            if clamped != current {
+                let _ = window.set_position(Position::Physical(PhysicalPosition::new(
+                    clamped.x, clamped.y,
+                )));
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Point {
@@ -242,6 +417,18 @@ pub fn show_floating_window_near_cursor<R: Runtime>(
     margin: i32,
     trigger_started: Instant,
 ) -> Result<FloatingWindowMetrics, FloatingWindowError> {
+    let (monitor_rect, scale_factor) = resolve_monitor_info_for_cursor(window, cursor)?;
+
+    if window.label() == "main" {
+        let _ = window.unminimize();
+        apply_main_window_default_size_for_monitor(
+            window.app_handle(),
+            window,
+            Some((monitor_rect, scale_factor)),
+            false,
+        );
+    }
+
     let outer = window
         .outer_size()
         .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
@@ -250,7 +437,6 @@ pub fn show_floating_window_near_cursor<R: Runtime>(
         height: outer.height as i32,
     };
 
-    let monitor_rect = resolve_monitor_for_cursor(window, cursor)?;
     show_floating_window_at(
         window,
         cursor,
@@ -294,6 +480,13 @@ fn resolve_monitor_for_cursor<R: Runtime>(
     window: &WebviewWindow<R>,
     cursor: Point,
 ) -> Result<Rect, FloatingWindowError> {
+    resolve_monitor_info_for_cursor(window, cursor).map(|(rect, _)| rect)
+}
+
+fn resolve_monitor_info_for_cursor<R: Runtime>(
+    window: &WebviewWindow<R>,
+    cursor: Point,
+) -> Result<(Rect, f64), FloatingWindowError> {
     let monitors = window
         .available_monitors()
         .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
@@ -306,7 +499,7 @@ fn resolve_monitor_for_cursor<R: Runtime>(
             height: m.size().height as i32,
         };
         if rect.contains(cursor) {
-            return Ok(rect);
+            return Ok((rect, m.scale_factor()));
         }
     }
 
@@ -314,12 +507,15 @@ fn resolve_monitor_for_cursor<R: Runtime>(
         .current_monitor()
         .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?
     {
-        return Ok(Rect {
-            x: m.position().x,
-            y: m.position().y,
-            width: m.size().width as i32,
-            height: m.size().height as i32,
-        });
+        return Ok((
+            Rect {
+                x: m.position().x,
+                y: m.position().y,
+                width: m.size().width as i32,
+                height: m.size().height as i32,
+            },
+            m.scale_factor(),
+        ));
     }
 
     Err(FloatingWindowError::MonitorUnavailable)
@@ -449,5 +645,135 @@ mod tests {
                 y: 24 + DEFAULT_CURSOR_OFFSET_Y,
             }
         );
+    }
+
+    #[test]
+    fn parses_main_window_size_presets_and_falls_back_to_single() {
+        assert_eq!(MainWindowSizePreset::parse("single"), MainWindowSizePreset::Single);
+        assert_eq!(MainWindowSizePreset::parse("dual"), MainWindowSizePreset::Dual);
+        assert_eq!(MainWindowSizePreset::parse("max"), MainWindowSizePreset::Max);
+        assert_eq!(MainWindowSizePreset::parse("  DUAL "), MainWindowSizePreset::Dual);
+        assert_eq!(MainWindowSizePreset::parse("unknown"), MainWindowSizePreset::Single);
+        assert_eq!(MainWindowSizePreset::parse(""), MainWindowSizePreset::Single);
+
+        assert_eq!(MainWindowSizePreset::Single.as_str(), "single");
+        assert_eq!(MainWindowSizePreset::Dual.as_str(), "dual");
+        assert_eq!(MainWindowSizePreset::Max.as_str(), "max");
+
+        assert_eq!(MainWindowSizePreset::Single.logical_size(), (680.0, 540.0));
+        assert_eq!(MainWindowSizePreset::Dual.logical_size(), (860.0, 620.0));
+        assert_eq!(MainWindowSizePreset::Max.logical_size(), (1040.0, 740.0));
+    }
+
+    #[test]
+    fn clamps_logical_size_to_monitor_bounds_with_margin() {
+        assert_eq!(
+            clamp_logical_size_to_monitor((680.0, 540.0), (1440.0, 900.0), 48.0),
+            (680.0, 540.0)
+        );
+        assert_eq!(
+            clamp_logical_size_to_monitor((860.0, 620.0), (1440.0, 900.0), 48.0),
+            (860.0, 620.0)
+        );
+        assert_eq!(
+            clamp_logical_size_to_monitor((1040.0, 740.0), (1440.0, 900.0), 48.0),
+            (1040.0, 740.0)
+        );
+
+        assert_eq!(
+            clamp_logical_size_to_monitor((1040.0, 740.0), (1024.0, 768.0), 48.0),
+            (928.0, 672.0)
+        );
+
+        assert_eq!(
+            clamp_logical_size_to_monitor((680.0, 540.0), (500.0, 400.0), 48.0),
+            (420.0, 340.0)
+        );
+
+        assert_eq!(
+            clamp_logical_size_to_monitor((680.0, 540.0), (360.0, 300.0), 48.0),
+            (360.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn clamps_enlarged_window_position_within_monitor_bounds() {
+        let max_size = Size {
+            width: 1040,
+            height: 740,
+        };
+        let overflowed = clamp_window_position_to_monitor(
+            Point { x: 1200, y: 500 },
+            max_size,
+            PRIMARY,
+            DEFAULT_WINDOW_MARGIN,
+        );
+        assert_eq!(
+            overflowed,
+            Point {
+                x: PRIMARY.width - DEFAULT_WINDOW_MARGIN - max_size.width,
+                y: PRIMARY.height - DEFAULT_WINDOW_MARGIN - max_size.height,
+            }
+        );
+
+        let left_monitor = Rect {
+            x: -1440,
+            y: 0,
+            width: 1440,
+            height: 900,
+        };
+        let secondary = clamp_window_position_to_monitor(
+            Point { x: -600, y: 300 },
+            max_size,
+            left_monitor,
+            DEFAULT_WINDOW_MARGIN,
+        );
+        assert_eq!(
+            secondary,
+            Point {
+                x: left_monitor.x + left_monitor.width - DEFAULT_WINDOW_MARGIN - max_size.width,
+                y: left_monitor.y + left_monitor.height - DEFAULT_WINDOW_MARGIN - max_size.height,
+            }
+        );
+
+        let in_bounds = clamp_window_position_to_monitor(
+            Point { x: 120, y: 80 },
+            max_size,
+            PRIMARY,
+            DEFAULT_WINDOW_MARGIN,
+        );
+        assert_eq!(in_bounds, Point { x: 120, y: 80 });
+    }
+
+    #[test]
+    fn clamps_max_preset_to_smaller_cursor_monitor_and_keeps_right_edge_inside() {
+        let small_cursor_monitor = Rect {
+            x: 1920,
+            y: 0,
+            width: 1024,
+            height: 768,
+        };
+        let (clamped_w, clamped_h) = clamp_logical_size_to_monitor(
+            MainWindowSizePreset::Max.logical_size(),
+            (
+                small_cursor_monitor.width as f64,
+                small_cursor_monitor.height as f64,
+            ),
+            MAIN_WINDOW_MONITOR_MARGIN,
+        );
+        assert_eq!((clamped_w, clamped_h), (928.0, 672.0));
+
+        let pos = compute_floating_position(
+            Point { x: 2900, y: 200 },
+            Size {
+                width: clamped_w as i32,
+                height: clamped_h as i32,
+            },
+            small_cursor_monitor,
+            DEFAULT_WINDOW_MARGIN,
+        );
+        let monitor_right = small_cursor_monitor.x + small_cursor_monitor.width;
+        assert!(pos.x >= small_cursor_monitor.x);
+        assert!(pos.x + clamped_w as i32 <= monitor_right);
     }
 }
