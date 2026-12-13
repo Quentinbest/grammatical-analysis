@@ -244,4 +244,171 @@ describe("VocabTab Variant A", () => {
     expect(focusedCard?.classList.contains("is-focused")).toBe(true);
     expect(focusedCard?.textContent).toContain("We shouldn't try to boil the ocean in v1.");
   });
+
+  it("focuses saved short and stem-changing words when inflected story highlights are clicked", async () => {
+    const shortEntries: WordLookupEntry[] = [
+      {
+        id: "wl-rely",
+        word: "rely",
+        wordLower: "rely",
+        lemma: "rely",
+        contextNote: "依赖",
+        sourceSentence: "We rely on local storage.",
+        sourceApp: "Safari",
+        lookupCount: 3,
+        firstLookedUpAt: now - 3_600_000,
+        lastLookedUpAt: now - 1_000,
+      },
+      {
+        id: "wl-opt",
+        word: "opt",
+        wordLower: "opt",
+        lemma: "opt",
+        contextNote: "选择",
+        sourceSentence: "They opt for simplicity.",
+        sourceApp: "Safari",
+        lookupCount: 3,
+        firstLookedUpAt: now - 3_600_000,
+        lastLookedUpAt: now - 2_000,
+      },
+      {
+        id: "wl-cite",
+        word: "cite",
+        wordLower: "cite",
+        lemma: "cite",
+        contextNote: "引用",
+        sourceSentence: "Always cite primary sources.",
+        sourceApp: "Safari",
+        lookupCount: 3,
+        firstLookedUpAt: now - 3_600_000,
+        lastLookedUpAt: now - 3_000,
+      },
+      {
+        id: "wl-stop",
+        word: "stop",
+        wordLower: "stop",
+        lemma: "stop",
+        contextNote: "停止",
+        sourceSentence: "Stop before over-engineering.",
+        sourceApp: "Safari",
+        lookupCount: 3,
+        firstLookedUpAt: now - 3_600_000,
+        lastLookedUpAt: now - 4_000,
+      },
+    ];
+
+    invokeMock.mockImplementation(async () => []);
+
+    const storyTransport: VocabStoryTransport = {
+      runVocabStoryReview: vi.fn(async (_params, onEvent) => {
+        onEvent({
+          kind: "completed",
+          story:
+            "Engineers **relied** on tests, **opted** out of bloat, kept **citing** facts, and **stopped** early.",
+          latencyMs: 80,
+          modelLabel: "gpt-test",
+        });
+      }),
+      cancelVocabStoryReview: vi.fn(async () => {}),
+    };
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: shortEntries,
+          selectedProviderId: "prov-openai" as ProviderId,
+          formatTimestamp: () => "刚刚",
+          onClose: () => {},
+          storyTransport,
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const genBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "生成语境复习短文",
+    );
+    await act(async () => {
+      genBtn?.click();
+    });
+    await flushMicrotasks();
+
+    for (const [highlight, expectedWord] of [
+      ["relied", "rely"],
+      ["opted", "opt"],
+      ["citing", "cite"],
+      ["stopped", "stop"],
+    ] as const) {
+      const btn = container.querySelector<HTMLButtonElement>(
+        `.vocab-story-highlight[data-story-word="${highlight}"]`,
+      );
+      expect(btn).not.toBeNull();
+      await act(async () => {
+        btn?.click();
+      });
+      await flushMicrotasks();
+      const card = container.querySelector(`[data-vocab-word="${expectedWord}"]`);
+      expect(card?.classList.contains("is-focused")).toBe(true);
+    }
+  });
+
+  it("fetches all 5 contexts on expand even after weekly preview seeded 3 contexts", async () => {
+    const fiveContexts = Array.from({ length: 5 }, (_, idx) => ({
+      id: `wlc-${idx + 1}`,
+      wordLower: "ubiquitous",
+      contextHash: `hash-${idx + 1}`,
+      sourceSentence: `Ubiquitous context sentence #${idx + 1}.`,
+      contextNote: "无处不在的",
+      sourceApp: "Safari",
+      seenCount: 1,
+      firstSeenAt: now - (idx + 1) * 10_000,
+      lastSeenAt: now - (idx + 1) * 1_000,
+    }));
+
+    const fullFetchCalls: string[] = [];
+
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "list_due_review_words") return [];
+      if (cmd === "list_recent_word_lookups_with_contexts") {
+        return [{ ...sampleEntries[0]!, contexts: fiveContexts.slice(0, 3) }];
+      }
+      if (cmd === "list_word_lookup_contexts") {
+        fullFetchCalls.push(String(args?.word ?? ""));
+        return fiveContexts;
+      }
+      return [];
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          selectedProviderId: "prov-openai" as ProviderId,
+          formatTimestamp: () => "刚刚",
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const weeklyTab = container.querySelector<HTMLButtonElement>('[data-vocab-filter="weekly"]');
+    await act(async () => {
+      weeklyTab?.click();
+    });
+    await flushMicrotasks();
+
+    const expandBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Contexts for ubiquitous"]',
+    );
+    expect(expandBtn).not.toBeNull();
+    await act(async () => {
+      expandBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(fullFetchCalls).toEqual(["ubiquitous"]);
+    const renderedContexts = container.querySelectorAll(".vocab-context-item");
+    expect(renderedContexts).toHaveLength(5);
+    expect(container.textContent).toContain("Ubiquitous context sentence #5.");
+  });
 });

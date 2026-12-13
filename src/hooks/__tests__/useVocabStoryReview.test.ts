@@ -84,6 +84,71 @@ describe("parseStoryHighlights and findMatchingWordLookup", () => {
     expect(findMatchingWordLookup("state-of-the-art.", entries)?.id).toBe("wl-2");
     expect(findMatchingWordLookup("mitigating", entries)?.id).toBe("wl-3");
   });
+
+  it("matches short and stem-changing English inflections (relied/opted/citing/stopped)", () => {
+    const entries: WordLookupEntry[] = [
+      {
+        id: "wl-rely",
+        word: "rely",
+        wordLower: "rely",
+        lemma: "rely",
+        contextNote: "依赖",
+        sourceSentence: null,
+        sourceApp: "Safari",
+        lookupCount: 2,
+        firstLookedUpAt: 1000,
+        lastLookedUpAt: 2000,
+      },
+      {
+        id: "wl-opt",
+        word: "opt",
+        wordLower: "opt",
+        lemma: "opt",
+        contextNote: "选择",
+        sourceSentence: null,
+        sourceApp: "Safari",
+        lookupCount: 2,
+        firstLookedUpAt: 1000,
+        lastLookedUpAt: 2000,
+      },
+      {
+        id: "wl-cite",
+        word: "cite",
+        wordLower: "cite",
+        lemma: "cite",
+        contextNote: "引用",
+        sourceSentence: null,
+        sourceApp: "Safari",
+        lookupCount: 2,
+        firstLookedUpAt: 1000,
+        lastLookedUpAt: 2000,
+      },
+      {
+        id: "wl-stop",
+        word: "stop",
+        wordLower: "stop",
+        lemma: "stop",
+        contextNote: "停止",
+        sourceSentence: null,
+        sourceApp: "Safari",
+        lookupCount: 2,
+        firstLookedUpAt: 1000,
+        lastLookedUpAt: 2000,
+      },
+    ];
+
+    expect(findMatchingWordLookup("relied", entries)?.id).toBe("wl-rely");
+    expect(findMatchingWordLookup("relying", entries)?.id).toBe("wl-rely");
+    expect(findMatchingWordLookup("relies", entries)?.id).toBe("wl-rely");
+    expect(findMatchingWordLookup("opted", entries)?.id).toBe("wl-opt");
+    expect(findMatchingWordLookup("opting", entries)?.id).toBe("wl-opt");
+    expect(findMatchingWordLookup("opts", entries)?.id).toBe("wl-opt");
+    expect(findMatchingWordLookup("citing", entries)?.id).toBe("wl-cite");
+    expect(findMatchingWordLookup("cited", entries)?.id).toBe("wl-cite");
+    expect(findMatchingWordLookup("cites", entries)?.id).toBe("wl-cite");
+    expect(findMatchingWordLookup("stopped", entries)?.id).toBe("wl-stop");
+    expect(findMatchingWordLookup("stopping", entries)?.id).toBe("wl-stop");
+  });
 });
 
 describe("useVocabStoryReview", () => {

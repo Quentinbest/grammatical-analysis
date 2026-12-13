@@ -9,6 +9,7 @@ import {
   type ProviderConfig,
   type ProviderId,
   isActionId,
+  isProviderId,
 } from "../domain/types.ts";
 import { isTauriRuntime } from "../domain/windowAppearance.ts";
 import type { WordLookupEntry } from "../domain/wordLookup.ts";
@@ -134,9 +135,10 @@ export function useAppDataSync({ onHistoryLoadError }: UseAppDataSyncOptions) {
           setHistory(loadedHistory);
           setConfiguredKeyRefs(loadedRefs);
           setWordLookups(loadedWordLookups);
-          const persistedProvider = savedProviderId
-            ? loadedProviders.find((p) => p.id === savedProviderId)
-            : undefined;
+          const persistedProvider =
+            savedProviderId && isProviderId(savedProviderId)
+              ? loadedProviders.find((p) => p.id === savedProviderId)
+              : undefined;
           const firstProvider = loadedProviders[0];
           if (persistedProvider) {
             setSelectedProviderIdState(persistedProvider.id);

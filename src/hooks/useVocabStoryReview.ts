@@ -101,6 +101,109 @@ export function parseStoryHighlights(text: string): readonly StorySegment[] {
   return segments;
 }
 
+function undoubleTrailingConsonant(stem: string): string | null {
+  if (stem.length < 3) {
+    return null;
+  }
+  const last = stem[stem.length - 1];
+  const prev = stem[stem.length - 2];
+  if (last && last === prev && /[bcdfghjklmnpqrstvwxyz]/.test(last)) {
+    return stem.slice(0, -1);
+  }
+  return null;
+}
+
+export function candidateLemmas(rawToken: string): ReadonlySet<string> {
+  const token = rawToken.trim().toLowerCase();
+  const candidates = new Set<string>();
+  if (!token) {
+    return candidates;
+  }
+  candidates.add(token);
+
+  if (token.length > 3 && token.endsWith("ies")) {
+    candidates.add(`${token.slice(0, -3)}y`);
+  }
+  if (token.length > 3 && token.endsWith("ied")) {
+    candidates.add(`${token.slice(0, -3)}y`);
+  }
+  if (token.length > 4 && token.endsWith("ing")) {
+    const stem = token.slice(0, -3);
+    candidates.add(stem);
+    candidates.add(`${stem}e`);
+    const undoubled = undoubleTrailingConsonant(stem);
+    if (undoubled) {
+      candidates.add(undoubled);
+    }
+  }
+  if (token.length > 3 && token.endsWith("ed")) {
+    const stem = token.slice(0, -2);
+    candidates.add(stem);
+    candidates.add(`${stem}e`);
+    const undoubled = undoubleTrailingConsonant(stem);
+    if (undoubled) {
+      candidates.add(undoubled);
+    }
+  }
+  if (token.length > 3 && token.endsWith("es")) {
+    const stem = token.slice(0, -2);
+    candidates.add(stem);
+    candidates.add(`${stem}e`);
+  }
+  if (token.length > 2 && token.endsWith("s") && !token.endsWith("ss")) {
+    candidates.add(token.slice(0, -1));
+  }
+  if (token.length > 4 && token.endsWith("ier")) {
+    candidates.add(`${token.slice(0, -3)}y`);
+  }
+  if (token.length > 3 && token.endsWith("er")) {
+    const stem = token.slice(0, -2);
+    candidates.add(stem);
+    candidates.add(`${stem}e`);
+    const undoubled = undoubleTrailingConsonant(stem);
+    if (undoubled) {
+      candidates.add(undoubled);
+    }
+  }
+  if (token.length > 5 && token.endsWith("iest")) {
+    candidates.add(`${token.slice(0, -4)}y`);
+  }
+  if (token.length > 4 && token.endsWith("est")) {
+    const stem = token.slice(0, -3);
+    candidates.add(stem);
+    candidates.add(`${stem}e`);
+    const undoubled = undoubleTrailingConsonant(stem);
+    if (undoubled) {
+      candidates.add(undoubled);
+    }
+  }
+
+  return candidates;
+}
+
+function inflectionMatches(a: string, b: string): boolean {
+  if (!a || !b) {
+    return false;
+  }
+  if (a === b) {
+    return true;
+  }
+  const aCandidates = candidateLemmas(a);
+  if (aCandidates.has(b)) {
+    return true;
+  }
+  const bCandidates = candidateLemmas(b);
+  if (bCandidates.has(a)) {
+    return true;
+  }
+  for (const candidate of aCandidates) {
+    if (bCandidates.has(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function shareWordStem(a: string, b: string): boolean {
   if (a.length < 4 || b.length < 4) {
     return false;
@@ -130,7 +233,17 @@ export function findMatchingWordLookup(
 
   if (target.includes(" ")) {
     const targetTokens = target.split(" ");
-    const phraseMatch = entries.find((entry) => {
+    const phraseInflectionMatch = entries.find((entry) => {
+      const entryTokens = entry.wordLower.split(/\s+/);
+      if (entryTokens.length !== targetTokens.length) {
+        return false;
+      }
+      return entryTokens.every((tok, idx) => inflectionMatches(tok, targetTokens[idx] ?? ""));
+    });
+    if (phraseInflectionMatch) {
+      return phraseInflectionMatch;
+    }
+    const phraseStemMatch = entries.find((entry) => {
       const entryTokens = entry.wordLower.split(/\s+/);
       if (entryTokens.length !== targetTokens.length) {
         return false;
@@ -139,9 +252,18 @@ export function findMatchingWordLookup(
         (tok, idx) => tok === targetTokens[idx] || shareWordStem(tok, targetTokens[idx] ?? ""),
       );
     });
-    if (phraseMatch) {
-      return phraseMatch;
+    if (phraseStemMatch) {
+      return phraseStemMatch;
     }
+  }
+
+  const inflectionMatch = entries.find(
+    (entry) =>
+      inflectionMatches(entry.wordLower, target) ||
+      (entry.lemma.trim().length > 0 && inflectionMatches(entry.lemma.trim().toLowerCase(), target)),
+  );
+  if (inflectionMatch) {
+    return inflectionMatch;
   }
 
   return entries.find(

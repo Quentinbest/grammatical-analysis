@@ -71,6 +71,33 @@ fn provider_id_of(provider: &ProviderConfig) -> &str {
     }
 }
 
+fn resolve_story_provider_id(
+    storage: &crate::storage::Storage,
+    requested: Option<&str>,
+) -> Result<Option<String>, String> {
+    if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(Some(id.to_string()));
+    }
+    if let Some(selected) = storage
+        .get_selected_provider_id()
+        .map_err(|e| e.to_string())?
+    {
+        if storage
+            .get_provider(&selected)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Ok(Some(selected));
+        }
+    }
+    Ok(storage
+        .list_providers()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next()
+        .map(|p| provider_id_of(&p).to_string()))
+}
+
 pub fn build_vocab_story_prompt(words: &[VocabStoryWordInput]) -> (String, String) {
     let system_prompt = concat!(
         "You are an English vocabulary coach writing a concise contextual review story.\n",
@@ -205,29 +232,15 @@ pub async fn run_vocab_story_review(
         return Ok(());
     }
 
-    let provider_id = match request
-        .provider_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        Some(id) => id.to_string(),
-        None => state
-            .storage
-            .list_providers()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .next()
-            .map(|p| provider_id_of(&p).to_string())
-            .ok_or_else(|| {
-                let msg = "no LLM provider configured".to_string();
-                let _ = channel.send(VocabStoryStreamEvent::Failed {
-                    code: "provider-not-found".into(),
-                    message: msg.clone(),
-                });
-                msg
-            })?,
-    };
+    let provider_id = resolve_story_provider_id(&state.storage, request.provider_id.as_deref())?
+        .ok_or_else(|| {
+            let msg = "no LLM provider configured".to_string();
+            let _ = channel.send(VocabStoryStreamEvent::Failed {
+                code: "provider-not-found".into(),
+                message: msg.clone(),
+            });
+            msg
+        })?;
 
     let provider = match state.storage.get_provider(&provider_id) {
         Ok(Some(p)) => p,
@@ -342,5 +355,48 @@ mod tests {
         assert!(user.contains("boil the ocean"));
         assert!(user.contains("做不切实际的庞大计划"));
         assert!(user.contains("state-of-the-art"));
+    }
+
+    #[test]
+    fn resolve_story_provider_id_prefers_persisted_selection_over_first_provider() {
+        let storage = crate::storage::Storage::open_in_memory().expect("in-memory db");
+
+        assert_eq!(
+            resolve_story_provider_id(&storage, None).expect("default fallback"),
+            Some("prov-ollama".to_string())
+        );
+
+        storage
+            .set_selected_provider_id(Some("prov-openai"))
+            .expect("persist selected provider");
+        assert_eq!(
+            storage
+                .get_selected_provider_id()
+                .expect("read selected provider"),
+            Some("prov-openai".to_string())
+        );
+        assert_eq!(
+            resolve_story_provider_id(&storage, None).expect("uses persisted selection"),
+            Some("prov-openai".to_string())
+        );
+        assert_eq!(
+            resolve_story_provider_id(&storage, Some("prov-anthropic"))
+                .expect("explicit request wins"),
+            Some("prov-anthropic".to_string())
+        );
+
+        storage
+            .set_selected_provider_id(None)
+            .expect("clear selected provider");
+        assert_eq!(
+            storage
+                .get_selected_provider_id()
+                .expect("cleared selection"),
+            None
+        );
+        assert_eq!(
+            resolve_story_provider_id(&storage, None).expect("falls back after clear"),
+            Some("prov-ollama".to_string())
+        );
     }
 }

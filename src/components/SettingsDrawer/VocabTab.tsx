@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   formatWordLookupsAsAnkiTsv,
   formatWordLookupsAsMarkdown,
@@ -78,6 +78,7 @@ export function VocabTab({
   const [contextsByWord, setContextsByWord] = useState<
     Readonly<Record<string, readonly WordLookupContextEntry[]>>
   >({});
+  const fullContextsLoadedRef = useRef<Set<string>>(new Set());
   const [backendBlindspots, setBackendBlindspots] = useState<readonly WordLookupEntry[] | null>(
     null,
   );
@@ -140,7 +141,11 @@ export function VocabTab({
             setContextsByWord((prev) => {
               const next = { ...prev };
               for (const row of rows) {
-                if (row.contexts && row.contexts.length > 0) {
+                if (
+                  row.contexts &&
+                  row.contexts.length > 0 &&
+                  !fullContextsLoadedRef.current.has(row.wordLower)
+                ) {
                   next[row.wordLower] = row.contexts;
                 }
               }
@@ -159,25 +164,23 @@ export function VocabTab({
     };
   }, [filterMode, wordLookups]);
 
-  const loadContextsForWord = useCallback(
-    async (wordLower: string) => {
-      if (contextsByWord[wordLower]) {
-        return;
-      }
-      if (!isTauriRuntime()) {
-        return;
-      }
-      try {
-        const rows = await invoke<WordLookupContextEntry[]>("list_word_lookup_contexts", {
-          word: wordLower,
-        });
-        setContextsByWord((prev) => ({ ...prev, [wordLower]: Array.isArray(rows) ? rows : [] }));
-      } catch {
-        setContextsByWord((prev) => ({ ...prev, [wordLower]: [] }));
-      }
-    },
-    [contextsByWord],
-  );
+  const loadContextsForWord = useCallback(async (wordLower: string) => {
+    if (fullContextsLoadedRef.current.has(wordLower)) {
+      return;
+    }
+    if (!isTauriRuntime()) {
+      return;
+    }
+    try {
+      const rows = await invoke<WordLookupContextEntry[]>("list_word_lookup_contexts", {
+        word: wordLower,
+      });
+      fullContextsLoadedRef.current.add(wordLower);
+      setContextsByWord((prev) => ({ ...prev, [wordLower]: Array.isArray(rows) ? rows : [] }));
+    } catch {
+      setContextsByWord((prev) => (prev[wordLower] ? prev : { ...prev, [wordLower]: [] }));
+    }
+  }, []);
 
   const toggleContexts = async (wordLower: string) => {
     if (expandedWord === wordLower) {
