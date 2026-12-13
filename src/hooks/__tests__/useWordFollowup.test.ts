@@ -36,6 +36,7 @@ function makeActiveWordState(
       rawJson: "",
       latencyMs: 120,
     },
+    escalation: { kind: "idle" },
   };
 }
 

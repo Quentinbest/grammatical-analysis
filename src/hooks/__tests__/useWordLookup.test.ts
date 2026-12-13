@@ -4,7 +4,11 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WordLookupCard } from "../../components/WordLookupCard/index.ts";
 import type { ProviderId } from "../../domain/types.ts";
-import type { WordLookupStreamEvent } from "../../domain/wordLookup.ts";
+import type {
+  RunWordEscalationInput,
+  WordEscalationStreamEvent,
+  WordLookupStreamEvent,
+} from "../../domain/wordLookup.ts";
 import { type WordLookupTransport, useWordLookup } from "../useWordLookup.ts";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -257,5 +261,304 @@ describe("useWordLookup & WordLookupCard", () => {
       });
     });
     expect(hookApi!.state.kind).toBe("idle");
+  });
+
+  it("triggers L3 escalation only on manual click, upgrades card in place, and hides pill after completion", async () => {
+    const lookupCallbacks = new Map<string, (e: WordLookupStreamEvent) => void>();
+    const escCallbacks = new Map<string, (e: WordEscalationStreamEvent) => void>();
+    const escCalls: RunWordEscalationInput[] = [];
+
+    const transport: WordLookupTransport = {
+      async runWordLookup(params, onEvent) {
+        lookupCallbacks.set(params.requestId, onEvent);
+      },
+      async cancelWordLookup() {},
+      async runWordEscalation(params, onEvent) {
+        escCalls.push(params);
+        escCallbacks.set(params.requestId, onEvent);
+      },
+      async cancelWordEscalation() {},
+      async getDictionaryStatus() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+      async lookupOfflineWord() {
+        return { kind: "not-found" };
+      },
+      async downloadDictionary() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+    };
+
+    let hookApi: ReturnType<typeof useWordLookup> | null = null;
+    function Harness() {
+      const api = useWordLookup({ transport });
+      hookApi = api;
+      if (api.state.kind === "idle") {
+        return createElement("div", null, "idle");
+      }
+      return createElement(WordLookupCard, {
+        state: api.state,
+        dictStatus: api.dictStatus,
+        onSpeak: () => {},
+        onRetryLlm: () => {},
+        onDownloadDict: () => {},
+        onEscalate: () => void api.escalate({ mainProviderId: "prov-strong" as ProviderId }),
+        onCancelEscalation: () => void api.cancelEscalation(),
+        onAnalyzeContextSentence: () => {},
+        onSubmitManualContext: () => {},
+      });
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      void hookApi!.start({
+        word: "boil",
+        contextSentence: "We shouldn't try to boil the ocean in v1.",
+        providerId: "prov-fast" as ProviderId,
+      });
+    });
+    const reqId = Array.from(lookupCallbacks.keys())[0]!;
+
+    await act(async () => {
+      lookupCallbacks.get(reqId)!({
+        kind: "completed",
+        rawJson: JSON.stringify({
+          word: "boil",
+          lemma: "boil",
+          pos: "v.",
+          context_meaning: "煮沸",
+          note: "字面意思",
+          escalate: "IDIOM_METAPHOR",
+        }),
+        latencyMs: 180,
+        modelLabel: "gpt-4.1-mini",
+        escalationAvailable: true,
+        l2ProviderId: "prov-fast",
+      });
+    });
+
+    expect(escCalls).toHaveLength(0);
+    const pill = container.querySelector('[data-testid="word-escalate-btn"]') as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+    expect(pill.textContent).toBe("深度辨析");
+
+    await act(async () => {
+      pill.click();
+    });
+
+    expect(escCalls).toHaveLength(1);
+    expect(escCalls[0]!.requestId).toMatch(/^word-esc-main-\d+$/);
+    expect(escCalls[0]!.escalateReason).toBe("IDIOM_METAPHOR");
+    expect(container.textContent).toContain("强模型深度辨析中…");
+
+    const escId = escCalls[0]!.requestId;
+    await act(async () => {
+      escCallbacks.get(escId)!({
+        kind: "completed",
+        rawJson: JSON.stringify({
+          word: "boil",
+          lemma: "boil",
+          pos: "phr.",
+          context_meaning: "做徒劳无功的庞大工程",
+          note: "boil the ocean 是常见习语。",
+          escalate: "NONE",
+        }),
+        latencyMs: 620,
+        modelLabel: "gpt-4.1-mini -> claude-sonnet-4",
+      });
+    });
+
+    expect(container.textContent).toContain("做徒劳无功的庞大工程");
+    expect(container.textContent).toContain("gpt-4.1-mini -> claude-sonnet-4");
+    expect(container.querySelector('[data-testid="word-escalate-btn"]')).toBeNull();
+  });
+
+  it("cancels active escalation on word switch and preserves L2 card on L3 error", async () => {
+    const lookupCallbacks = new Map<string, (e: WordLookupStreamEvent) => void>();
+    const escCallbacks = new Map<string, (e: WordEscalationStreamEvent) => void>();
+    const cancelledEscIds: string[] = [];
+
+    const transport: WordLookupTransport = {
+      async runWordLookup(params, onEvent) {
+        lookupCallbacks.set(params.requestId, onEvent);
+      },
+      async cancelWordLookup() {},
+      async runWordEscalation(params, onEvent) {
+        escCallbacks.set(params.requestId, onEvent);
+      },
+      async cancelWordEscalation(requestId) {
+        cancelledEscIds.push(requestId);
+      },
+      async getDictionaryStatus() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+      async lookupOfflineWord() {
+        return { kind: "not-found" };
+      },
+      async downloadDictionary() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+    };
+
+    let hookApi: ReturnType<typeof useWordLookup> | null = null;
+    function Harness() {
+      const api = useWordLookup({ transport });
+      hookApi = api;
+      if (api.state.kind === "idle") {
+        return createElement("div", null, "idle");
+      }
+      return createElement(WordLookupCard, {
+        state: api.state,
+        dictStatus: api.dictStatus,
+        onSpeak: () => {},
+        onRetryLlm: () => {},
+        onDownloadDict: () => {},
+        onEscalate: () => void api.escalate({ mainProviderId: "prov-strong" as ProviderId }),
+        onCancelEscalation: () => void api.cancelEscalation(),
+        onAnalyzeContextSentence: () => {},
+        onSubmitManualContext: () => {},
+      });
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      void hookApi!.start({ word: "boil", providerId: "prov-fast" as ProviderId });
+    });
+    const req1 = Array.from(lookupCallbacks.keys())[0]!;
+    await act(async () => {
+      lookupCallbacks.get(req1)!({
+        kind: "completed",
+        rawJson: JSON.stringify({
+          word: "boil",
+          context_meaning: "L2保留释义",
+          note: "L2保留笔记",
+          escalate: "IDIOM_METAPHOR",
+        }),
+        latencyMs: 120,
+        modelLabel: "gpt-4.1-mini",
+        escalationAvailable: true,
+      });
+    });
+
+    await act(async () => {
+      void hookApi!.escalate({ mainProviderId: "prov-strong" as ProviderId });
+    });
+    const esc1 = Array.from(escCallbacks.keys())[0]!;
+
+    await act(async () => {
+      escCallbacks.get(esc1)!({
+        kind: "failed",
+        code: "rate-limit",
+        message: "upstream 429",
+      });
+    });
+
+    expect(container.textContent).toContain("L2保留释义");
+    expect(container.textContent).toContain("L2保留笔记");
+    expect(container.textContent).toContain("upstream 429");
+
+    await act(async () => {
+      void hookApi!.escalate({ mainProviderId: "prov-strong" as ProviderId });
+    });
+    const esc2 = Array.from(escCallbacks.keys())[1]!;
+    expect(esc2).not.toBe(esc1);
+
+    await act(async () => {
+      void hookApi!.start({ word: "sanction", providerId: "prov-fast" as ProviderId });
+    });
+    expect(cancelledEscIds).toContain(esc2);
+  });
+
+  it("hides escalation trigger on cached upgraded result or when L3 matches L2", async () => {
+    const lookupCallbacks = new Map<string, (e: WordLookupStreamEvent) => void>();
+
+    const transport: WordLookupTransport = {
+      async runWordLookup(params, onEvent) {
+        lookupCallbacks.set(params.requestId, onEvent);
+      },
+      async cancelWordLookup() {},
+      async getDictionaryStatus() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+      async lookupOfflineWord() {
+        return { kind: "not-found" };
+      },
+      async downloadDictionary() {
+        return { kind: "ready", entryCount: 80000, sizeBytes: 14_800_000 };
+      },
+    };
+
+    let hookApi: ReturnType<typeof useWordLookup> | null = null;
+    function Harness() {
+      const api = useWordLookup({ transport });
+      hookApi = api;
+      if (api.state.kind === "idle") {
+        return createElement("div", null, "idle");
+      }
+      return createElement(WordLookupCard, {
+        state: api.state,
+        dictStatus: api.dictStatus,
+        onSpeak: () => {},
+        onRetryLlm: () => {},
+        onDownloadDict: () => {},
+        onEscalate: () => void api.escalate(),
+        onAnalyzeContextSentence: () => {},
+        onSubmitManualContext: () => {},
+      });
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      void hookApi!.start({ word: "boil", providerId: "prov-fast" as ProviderId });
+    });
+    const req1 = Array.from(lookupCallbacks.keys())[0]!;
+    await act(async () => {
+      lookupCallbacks.get(req1)!({
+        kind: "completed",
+        rawJson: JSON.stringify({
+          word: "boil",
+          context_meaning: "做徒劳无功的庞大工程",
+          escalate: "IDIOM_METAPHOR",
+        }),
+        latencyMs: 0,
+        cached: true,
+        modelLabel: "gpt-4.1-mini -> claude-sonnet-4",
+        escalationAvailable: false,
+      });
+    });
+
+    expect(container.textContent).toContain("本地缓存");
+    expect(container.querySelector('[data-testid="word-escalate-btn"]')).toBeNull();
+
+    await act(async () => {
+      void hookApi!.start({ word: "sanction", providerId: "prov-strong" as ProviderId });
+    });
+    const req2 = Array.from(lookupCallbacks.keys())[1]!;
+    await act(async () => {
+      lookupCallbacks.get(req2)!({
+        kind: "completed",
+        rawJson: JSON.stringify({
+          word: "sanction",
+          context_meaning: "批准",
+          escalate: "MISSING_SENSE",
+        }),
+        latencyMs: 150,
+        modelLabel: "claude-sonnet-4",
+        escalationAvailable: false,
+      });
+    });
+    expect(container.querySelector('[data-testid="word-escalate-btn"]')).toBeNull();
   });
 });

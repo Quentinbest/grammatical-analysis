@@ -270,6 +270,10 @@ export function App() {
                 }
               }}
               onDownloadDict={() => void wordLookup.downloadDictionary()}
+              onEscalate={() =>
+                void wordLookup.escalate({ mainProviderId: data.selectedProviderId })
+              }
+              onCancelEscalation={() => void wordLookup.cancelEscalation()}
               onAnalyzeContextSentence={handleAnalyzeContextSentence}
               onSubmitManualContext={(manualSentence) => {
                 if (wordLookup.state.kind === "active") {

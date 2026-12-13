@@ -3,7 +3,12 @@ import {
   formatWordLookupsAsAnkiTsv,
   formatWordLookupsAsMarkdown,
 } from "../exportWordLookups.ts";
-import { type WordLookupEntry, parseWordContextCard } from "../wordLookup.ts";
+import {
+  type WordLookupEntry,
+  isEscalatableReason,
+  isEscalatedModelLabel,
+  parseWordContextCard,
+} from "../wordLookup.ts";
 
 describe("parseWordContextCard", () => {
   it("parses valid JSON with or without markdown fences", () => {
@@ -114,6 +119,44 @@ describe("parseWordContextCard", () => {
     if (badHintType.kind === "fallback") {
       expect(badHintType.parseError).toContain("english_hint");
     }
+  });
+
+  it("parses escalate reasons and omits missing, null, or invalid values", () => {
+    for (const reason of ["NONE", "MISSING_SENSE", "IDIOM_METAPHOR", "COMPLEX_SYNTAX"] as const) {
+      const card = parseWordContextCard(
+        JSON.stringify({
+          word: "boil",
+          context_meaning: "徒劳无功",
+          escalate: reason,
+        }),
+        "boil",
+      );
+      expect(card.kind).toBe("structured");
+      if (card.kind === "structured") {
+        expect(card.escalate).toBe(reason);
+      }
+    }
+
+    for (const invalidValue of [null, "BOGUS", 123, true]) {
+      const card = parseWordContextCard(
+        JSON.stringify({
+          word: "boil",
+          context_meaning: "煮沸",
+          escalate: invalidValue,
+        }),
+        "boil",
+      );
+      expect(card.kind).toBe("structured");
+      if (card.kind === "structured") {
+        expect(card.escalate).toBeUndefined();
+      }
+    }
+
+    expect(isEscalatableReason("IDIOM_METAPHOR")).toBe(true);
+    expect(isEscalatableReason("NONE")).toBe(false);
+    expect(isEscalatableReason(undefined)).toBe(false);
+    expect(isEscalatedModelLabel("gpt-4.1-mini -> claude-sonnet-4")).toBe(true);
+    expect(isEscalatedModelLabel("gpt-4.1-mini")).toBe(false);
   });
 });
 

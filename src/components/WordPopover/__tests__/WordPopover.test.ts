@@ -357,4 +357,91 @@ describe("WordPopover regressions", () => {
     });
     container.remove();
   });
+
+  it("passes synced selectedProviderId to run_word_lookup and run_word_escalation", async () => {
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_selected_provider_id") {
+        return "prov-openai";
+      }
+      if (cmd === "run_word_lookup") {
+        const channel = (args as { channel?: { onmessage?: ((event: unknown) => void) | null } })
+          ?.channel;
+        channel?.onmessage?.({
+          kind: "completed",
+          rawJson: JSON.stringify({
+            word: "boil",
+            lemma: "boil",
+            pos: "v.",
+            context_meaning: "煮沸",
+            note: "字面义",
+            escalate: "IDIOM_METAPHOR",
+          }),
+          latencyMs: 40,
+          cached: false,
+          modelLabel: "gpt-4.1-mini",
+          escalationAvailable: true,
+          l2ProviderId: "prov-ollama",
+        });
+        return null;
+      }
+      if (cmd === "run_word_escalation") {
+        return null;
+      }
+      return baseImpl(cmd, args);
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      emitEvent("selection://word-lookup", {
+        word: "boil",
+        contextSentence: "We shouldn't try to boil the ocean in v1.",
+        sourceApp: "Safari",
+      });
+    });
+    await flushMicrotasks();
+
+    const lookupCall = invokeMock.mock.calls.find(([cmd]) => cmd === "run_word_lookup");
+    expect(lookupCall).toBeDefined();
+    expect((lookupCall![1] as { request: { providerId: string | null } }).request.providerId).toBe(
+      "prov-openai",
+    );
+
+    act(() => {
+      emitEvent("preferences://updated", {
+        key: "selected_provider_id",
+        value: "prov-claude-sonnet",
+      });
+    });
+    await flushMicrotasks();
+
+    const escalateBtn = container.querySelector(
+      '[data-testid="word-escalate-btn"]',
+    ) as HTMLButtonElement | null;
+    expect(escalateBtn).not.toBeNull();
+
+    act(() => {
+      escalateBtn!.click();
+    });
+    await flushMicrotasks();
+
+    const escalationCall = invokeMock.mock.calls.find(([cmd]) => cmd === "run_word_escalation");
+    expect(escalationCall).toBeDefined();
+    expect(
+      (escalationCall![1] as { request: { mainProviderId: string | null } }).request.mainProviderId,
+    ).toBe("prov-claude-sonnet");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

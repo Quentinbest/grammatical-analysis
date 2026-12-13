@@ -2,13 +2,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::dict::{DictStatus, OfflineLookupOutcome};
 use crate::llm::{AnalysisPromptRequest, CancellationToken};
-use crate::storage::{PreviousWordLookup, OFFLINE_ONLY_PROVIDER_SENTINEL};
+use crate::storage::{
+    PreviousWordLookup, ESCALATION_DISABLED_SENTINEL, OFFLINE_ONLY_PROVIDER_SENTINEL,
+};
 
 pub const DICT_DOWNLOAD_PROGRESS_EVENT: &str = "dict://download-progress";
 pub const MAX_DICTIONARY_ANCHOR_CHARS: usize = 600;
+pub const MAX_ESCALATION_DRAFT_CHARS: usize = 600;
 pub const WORD_FOLLOWUP_REQUEST_PREFIX: &str = "word-fu-";
 pub const WORD_FOLLOWUP_MAIN_REQUEST_PREFIX: &str = "word-fu-main-";
 pub const WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX: &str = "word-fu-wp-";
+pub const WORD_ESCALATION_REQUEST_PREFIX: &str = "word-esc-";
+pub const WORD_ESCALATION_POPOVER_REQUEST_PREFIX: &str = "word-esc-wp-";
 
 pub const WORD_FOLLOWUP_SYSTEM_PROMPT: &str = r#"You are a concise, authoritative English language tutor answering a learner's follow-up question about an English word or phrase in context.
 Respond directly in concise Simplified Chinese (with English examples or collocations where helpful).
@@ -25,8 +30,57 @@ Return ONLY a single valid JSON object (no markdown fences, no extra prose) with
   "context_meaning": "<precise Chinese meaning for this context, <= 20 Chinese chars>",
   "note": "<one concise Chinese sentence explaining usage/nuance, <= 45 Chinese chars>",
   "sense_index": "<optional 1-based integer matching the numbered dictionary anchor sense, or null>",
-  "english_hint": "<optional concise English paraphrase in this context, <= 14 words, or null>"
+  "english_hint": "<optional concise English paraphrase in this context, <= 14 words, or null>",
+  "escalate": "<NONE | MISSING_SENSE | IDIOM_METAPHOR | COMPLEX_SYNTAX; use NONE for normal literal meanings>"
 }"#;
+
+pub const WORD_ESCALATION_SYSTEM_PROMPT: &str = r#"You are an expert English-to-Chinese lexicographer performing a deep Layer-3 contextual disambiguation for a difficult word, idiom, metaphor, or complex syntactic usage.
+Ground your analysis in the provided dictionary anchors, the <<marked>> target in the context sentence, the fast-model draft, and the escalation reason.
+Return ONLY a single valid JSON object (no markdown fences, no extra prose) with these keys:
+{
+  "word": "<input word or phrase>",
+  "lemma": "<base dictionary form>",
+  "pos": "<part of speech in this context, e.g. n., v., adj., phr.>",
+  "context_meaning": "<precise Chinese meaning for this context, <= 24 Chinese chars>",
+  "note": "<clear Chinese explanation of the idiom, metaphor, nuance, or syntactic role, <= 90 Chinese chars>",
+  "sense_index": "<optional 1-based integer matching the numbered dictionary anchor sense, or null>",
+  "english_hint": "<optional concise English paraphrase in this context, <= 16 words, or null>",
+  "escalate": "NONE"
+}"#;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EscalateReason {
+    #[default]
+    None,
+    MissingSense,
+    IdiomMetaphor,
+    ComplexSyntax,
+}
+
+impl EscalateReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "NONE",
+            Self::MissingSense => "MISSING_SENSE",
+            Self::IdiomMetaphor => "IDIOM_METAPHOR",
+            Self::ComplexSyntax => "COMPLEX_SYNTAX",
+        }
+    }
+
+    pub fn is_escalatable(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn parse_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "MISSING_SENSE" => Self::MissingSense,
+            "IDIOM_METAPHOR" => Self::IdiomMetaphor,
+            "COMPLEX_SYNTAX" => Self::ComplexSyntax,
+            _ => Self::None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DictionaryAnchors {
@@ -404,6 +458,10 @@ pub enum WordLookupStreamEvent {
         cached: bool,
         #[serde(default)]
         model_label: String,
+        #[serde(default)]
+        escalation_available: bool,
+        #[serde(default)]
+        l2_provider_id: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Failed { code: String, message: String },
@@ -435,6 +493,119 @@ pub enum WordFollowupStreamEvent {
     },
     #[serde(rename_all = "camelCase")]
     Failed { code: String, message: String },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunWordEscalationInput {
+    pub request_id: String,
+    pub word: String,
+    pub context_sentence: Option<String>,
+    pub source_app: Option<String>,
+    pub lemma: Option<String>,
+    pub l2_raw_json: Option<String>,
+    pub l2_provider_id: Option<String>,
+    pub l2_model_label: Option<String>,
+    pub main_provider_id: Option<String>,
+    pub escalate_reason: Option<EscalateReason>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum WordEscalationStreamEvent {
+    #[serde(rename_all = "camelCase")]
+    TokenDelta { chunk: String },
+    #[serde(rename_all = "camelCase")]
+    Completed {
+        raw_json: String,
+        latency_ms: u64,
+        #[serde(default)]
+        model_label: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Failed { code: String, message: String },
+}
+
+pub fn resolve_word_escalation_provider_id(
+    escalation_pref: Option<&str>,
+    main_strong_provider: Option<&str>,
+    l2_provider_id: Option<&str>,
+) -> Option<String> {
+    let candidate = if let Some(pref) = escalation_pref.map(str::trim).filter(|s| !s.is_empty()) {
+        if pref == ESCALATION_DISABLED_SENTINEL || pref == OFFLINE_ONLY_PROVIDER_SENTINEL {
+            return None;
+        }
+        Some(pref.to_string())
+    } else {
+        main_strong_provider
+            .map(str::trim)
+            .filter(|s| {
+                !s.is_empty()
+                    && *s != ESCALATION_DISABLED_SENTINEL
+                    && *s != OFFLINE_ONLY_PROVIDER_SENTINEL
+            })
+            .map(str::to_string)
+    }?;
+
+    if l2_provider_id.map(str::trim).filter(|s| !s.is_empty()) == Some(candidate.as_str()) {
+        return None;
+    }
+
+    Some(candidate)
+}
+
+pub fn format_escalated_model_label(l2_model: Option<&str>, l3_model: &str) -> String {
+    let l3 = l3_model.trim();
+    match l2_model.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(l2) => {
+            let base_l2 = l2.split(" -> ").next().unwrap_or(l2).trim();
+            if base_l2.is_empty() {
+                l3.to_string()
+            } else {
+                format!("{base_l2} -> {l3}")
+            }
+        }
+        None => l3.to_string(),
+    }
+}
+
+pub fn build_word_escalation_prompt(
+    word: &str,
+    context_sentence: Option<&str>,
+    lemma: Option<&str>,
+    source_app: Option<&str>,
+    anchors: &DictionaryAnchors,
+    l2_draft_json: Option<&str>,
+    escalate_reason: EscalateReason,
+    cancel: CancellationToken,
+) -> AnalysisPromptRequest {
+    let trimmed_word = word.trim();
+    let marked_ctx = context_sentence
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| mark_target_word_in_sentence(s, trimmed_word, lemma));
+    let ctx_display = marked_ctx.as_deref().unwrap_or("(none)");
+
+    let mut user_prompt = String::new();
+    if let Some(domain) = derive_domain_hint(source_app) {
+        user_prompt.push_str(&format!("DOMAIN: {domain}\n"));
+    }
+    user_prompt.push_str(&format!(
+        "Word/Phrase: {trimmed_word}\nContext sentence: {ctx_display}\nEscalation reason: {}",
+        escalate_reason.as_str()
+    ));
+    if let Some(anchor_block) = anchors.format_for_prompt(MAX_DICTIONARY_ANCHOR_CHARS) {
+        user_prompt.push_str(&format!("\nDictionary anchors:\n{anchor_block}"));
+    }
+    if let Some(draft) = l2_draft_json.map(str::trim).filter(|s| !s.is_empty()) {
+        let bounded = truncate_chars_with_ellipsis(draft, MAX_ESCALATION_DRAFT_CHARS);
+        user_prompt.push_str(&format!("\nFast-model draft:\n{bounded}"));
+    }
+
+    let mut req =
+        AnalysisPromptRequest::new(WORD_ESCALATION_SYSTEM_PROMPT.to_string(), user_prompt);
+    req.cancel = cancel;
+    req
 }
 
 pub fn resolve_word_followup_provider_id(
@@ -533,9 +704,9 @@ pub fn build_word_lookup_prompt(
     req
 }
 
-pub fn extract_note_and_lemma_from_json(raw_json: &str) -> Option<(String, String)> {
+fn strip_json_fence(raw_json: &str) -> &str {
     let trimmed = raw_json.trim();
-    let cleaned = if let Some(after_open) = trimmed.strip_prefix("```") {
+    if let Some(after_open) = trimmed.strip_prefix("```") {
         let body = after_open
             .strip_prefix("json")
             .or_else(|| after_open.strip_prefix("JSON"))
@@ -544,7 +715,26 @@ pub fn extract_note_and_lemma_from_json(raw_json: &str) -> Option<(String, Strin
         body.strip_suffix("```").unwrap_or(body).trim()
     } else {
         trimmed
+    }
+}
+
+pub fn extract_escalate_reason(raw_json: &str) -> EscalateReason {
+    let cleaned = strip_json_fence(raw_json);
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(cleaned) else {
+        return EscalateReason::None;
     };
+    let Some(raw) = val
+        .as_object()
+        .and_then(|obj| obj.get("escalate"))
+        .and_then(|v| v.as_str())
+    else {
+        return EscalateReason::None;
+    };
+    EscalateReason::parse_lossy(raw)
+}
+
+pub fn extract_note_and_lemma_from_json(raw_json: &str) -> Option<(String, String)> {
+    let cleaned = strip_json_fence(raw_json);
 
     let val: serde_json::Value = serde_json::from_str(cleaned).ok()?;
     let obj = val.as_object()?;
@@ -845,6 +1035,127 @@ mod tests {
                 Some(OFFLINE_ONLY_PROVIDER_SENTINEL)
             ),
             None
+        );
+    }
+
+    #[test]
+    fn extract_escalate_reason_handles_all_variants_missing_null_and_invalid() {
+        assert_eq!(
+            extract_escalate_reason(r#"{"word":"run","context_meaning":"跑","escalate":"NONE"}"#),
+            EscalateReason::None
+        );
+        assert_eq!(
+            extract_escalate_reason(
+                r#"{"word":"sanction","context_meaning":"批准","escalate":"MISSING_SENSE"}"#
+            ),
+            EscalateReason::MissingSense
+        );
+        assert_eq!(
+            extract_escalate_reason(
+                r#"```json
+                {"word":"boil","context_meaning":"徒劳无功","escalate":"IDIOM_METAPHOR"}
+                ```"#
+            ),
+            EscalateReason::IdiomMetaphor
+        );
+        assert_eq!(
+            extract_escalate_reason(
+                r#"{"word":"lest","context_meaning":"免得","escalate":"COMPLEX_SYNTAX"}"#
+            ),
+            EscalateReason::ComplexSyntax
+        );
+        assert_eq!(
+            extract_escalate_reason(r#"{"word":"run","context_meaning":"跑"}"#),
+            EscalateReason::None
+        );
+        assert_eq!(
+            extract_escalate_reason(r#"{"word":"run","context_meaning":"跑","escalate":null}"#),
+            EscalateReason::None
+        );
+        assert_eq!(
+            extract_escalate_reason(
+                r#"{"word":"run","context_meaning":"跑","escalate":"UNKNOWN_REASON"}"#
+            ),
+            EscalateReason::None
+        );
+        assert_eq!(
+            extract_escalate_reason(r#"{"word":"run","context_meaning":"跑","escalate":42}"#),
+            EscalateReason::None
+        );
+        assert_eq!(extract_escalate_reason("{invalid json"), EscalateReason::None);
+    }
+
+    #[test]
+    fn resolves_word_escalation_provider_and_suppresses_when_l3_equals_l2() {
+        assert_eq!(
+            resolve_word_escalation_provider_id(None, Some("prov-strong"), Some("prov-fast"))
+                .as_deref(),
+            Some("prov-strong")
+        );
+        assert_eq!(
+            resolve_word_escalation_provider_id(
+                Some("prov-custom-l3"),
+                Some("prov-strong"),
+                Some("prov-fast")
+            )
+            .as_deref(),
+            Some("prov-custom-l3")
+        );
+        assert_eq!(
+            resolve_word_escalation_provider_id(None, Some("prov-fast"), Some("prov-fast")),
+            None
+        );
+        assert_eq!(
+            resolve_word_escalation_provider_id(
+                Some("prov-fast"),
+                Some("prov-strong"),
+                Some("prov-fast")
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_word_escalation_provider_id(
+                Some(ESCALATION_DISABLED_SENTINEL),
+                Some("prov-strong"),
+                Some("prov-fast")
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn builds_word_escalation_prompt_utf8_safely_with_no_max_tokens() {
+        let anchors = DictionaryAnchors {
+            kaikki_senses: vec!["(v.) To heat a liquid to the boiling point.".into()],
+            mdict_source: None,
+            mdict_text: None,
+            ecdict_senses: Some("v. 煮沸".into()),
+        };
+        let long_cn_draft = format!(
+            r#"{{"word":"boil","context_meaning":"{}","escalate":"IDIOM_METAPHOR"}}"#,
+            "中文释义草稿".repeat(120)
+        );
+        let req = build_word_escalation_prompt(
+            "boil",
+            Some("We shouldn't try to boil the ocean in v1."),
+            Some("boil"),
+            Some("Cursor"),
+            &anchors,
+            Some(&long_cn_draft),
+            EscalateReason::IdiomMetaphor,
+            CancellationToken::new(),
+        );
+        assert!(req.user_prompt.contains("DOMAIN: software engineering / technical (Cursor)"));
+        assert!(req
+            .user_prompt
+            .contains("Context sentence: We shouldn't try to <<boil>> the ocean in v1."));
+        assert!(req.user_prompt.contains("Escalation reason: IDIOM_METAPHOR"));
+        assert!(req.user_prompt.contains("Fast-model draft:"));
+        assert!(req.system_prompt.contains("Layer-3"));
+        assert_eq!(req.max_tokens, None);
+        assert_eq!(
+            format_escalated_model_label(Some("gpt-4.1-mini"), "claude-sonnet-4"),
+            "gpt-4.1-mini -> claude-sonnet-4"
         );
     }
 }

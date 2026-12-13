@@ -1,5 +1,11 @@
 import { type FormEvent, Fragment, type ReactNode, useState } from "react";
-import { type DictStatus, WORD_FOLLOWUP_PRESETS } from "../../domain/wordLookup.ts";
+import {
+  type DictStatus,
+  WORD_FOLLOWUP_PRESETS,
+  formatEscalateReasonLabel,
+  isEscalatableReason,
+  isEscalatedModelLabel,
+} from "../../domain/wordLookup.ts";
 import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
 import { type WordFollowupTransport, useWordFollowup } from "../../hooks/useWordFollowup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
@@ -20,6 +26,8 @@ export interface WordLookupCardProps {
   readonly onSpeak: (text: string) => void;
   readonly onRetryLlm: () => void;
   readonly onDownloadDict: () => void;
+  readonly onEscalate?: () => void;
+  readonly onCancelEscalation?: () => void;
   readonly onAnalyzeContextSentence: (sentence: string) => void;
   readonly onSubmitManualContext: (sentence: string) => void;
   readonly extraDictTabs?: readonly WordDictTabItem[];
@@ -41,6 +49,8 @@ export function WordLookupCard({
   onSpeak,
   onRetryLlm,
   onDownloadDict,
+  onEscalate,
+  onCancelEscalation,
   onAnalyzeContextSentence,
   onSubmitManualContext,
   extraDictTabs = [],
@@ -93,6 +103,16 @@ export function WordLookupCard({
   };
 
   const currentMeaning = state.llm.kind === "ready" ? state.llm.card.contextMeaning : null;
+  const isEscalating = state.escalation.kind === "streaming";
+  const canEscalate =
+    state.llm.kind === "ready" &&
+    !state.llm.escalated &&
+    !isEscalatedModelLabel(state.llm.modelLabel) &&
+    state.llm.escalationAvailable !== false &&
+    isEscalatableReason(state.llm.card.escalate) &&
+    Boolean(onEscalate);
+  const escalateReasonLabel =
+    state.llm.kind === "ready" ? formatEscalateReasonLabel(state.llm.card.escalate) : "";
 
   const triggerFollowup = (question: string) => {
     void followup.ask({
@@ -237,18 +257,38 @@ export function WordLookupCard({
 
           <section className="word-llm-panel" aria-live="polite">
             <div className="word-section-label">
-              <span>
+              <span
+                className="word-section-model-label"
+                title={
+                  state.llm.kind === "ready" && state.llm.modelLabel
+                    ? `语境精讲 · ${state.llm.modelLabel}`
+                    : "语境精讲"
+                }
+              >
                 语境精讲
                 {state.llm.kind === "ready" && state.llm.modelLabel
                   ? ` · ${state.llm.modelLabel}`
                   : ""}
               </span>
               <span className="word-section-meta">
+                {canEscalate && !isEscalating ? (
+                  <button
+                    type="button"
+                    className="word-escalate-pill"
+                    data-testid="word-escalate-btn"
+                    title={`强模型深度辨析（${escalateReasonLabel}）`}
+                    onClick={() => onEscalate?.()}
+                  >
+                    深度辨析
+                  </button>
+                ) : null}
                 {state.llm.kind === "ready" && state.llm.card.senseIndex !== undefined ? (
                   <span className="word-sense-idx-chip">义项 #{state.llm.card.senseIndex}</span>
                 ) : null}
                 {state.llm.kind === "streaming" ? (
                   <span className="word-latency">快模型生成中…</span>
+                ) : isEscalating ? (
+                  <span className="word-latency">深度辨析中…</span>
                 ) : state.llm.kind === "ready" ? (
                   <span className="word-latency">
                     {state.llm.cached
@@ -335,6 +375,38 @@ export function WordLookupCard({
                 <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
                   重新精讲
                 </button>
+              </div>
+            ) : null}
+
+            {state.escalation.kind === "streaming" ? (
+              <div className="word-escalation-bar" aria-busy="true">
+                <span>强模型深度辨析中…</span>
+                {onCancelEscalation ? (
+                  <button
+                    type="button"
+                    className="word-inline-btn"
+                    onClick={() => onCancelEscalation()}
+                  >
+                    取消
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {state.escalation.kind === "error" ? (
+              <div className="word-llm-error" role="alert">
+                <span>
+                  深度辨析失败 [{state.escalation.code}] {state.escalation.message}
+                </span>
+                {onEscalate ? (
+                  <button
+                    type="button"
+                    className="word-inline-btn"
+                    onClick={() => onEscalate()}
+                  >
+                    重试
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </section>
