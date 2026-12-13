@@ -1,0 +1,102 @@
+import type { FormEvent } from "react";
+import type { SelectionMode } from "../domain/wordLookup.ts";
+
+export interface AppTopbarProps {
+  readonly activeView: SelectionMode;
+  readonly onChangeView: (view: SelectionMode) => void;
+  readonly sentence: string;
+  readonly onChangeSentence: (value: string) => void;
+  readonly wordQuery: string;
+  readonly onChangeWordQuery: (value: string) => void;
+  readonly isWordStreaming: boolean;
+  readonly isGrammarStreaming: boolean;
+  readonly canAnalyzeGrammar: boolean;
+  readonly onSubmit: (event: FormEvent) => void;
+  readonly onCancelWord: () => void;
+  readonly onCancelGrammar: () => void;
+}
+
+export function AppTopbar({
+  activeView,
+  onChangeView,
+  sentence,
+  onChangeSentence,
+  wordQuery,
+  onChangeWordQuery,
+  isWordStreaming,
+  isGrammarStreaming,
+  canAnalyzeGrammar,
+  onSubmit,
+  onCancelWord,
+  onCancelGrammar,
+}: AppTopbarProps) {
+  return (
+    <header className="app-topbar" data-tauri-drag-region>
+      <div className="topbar-mode-row" data-tauri-drag-region>
+        <div className="mode-segmented" role="tablist" aria-label="Workspace mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === "grammar"}
+            className={`mode-tab-btn${activeView === "grammar" ? " active" : ""}`}
+            onClick={() => onChangeView("grammar")}
+          >
+            句型分析
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === "word"}
+            className={`mode-tab-btn${activeView === "word" ? " active" : ""}`}
+            onClick={() => onChangeView("word")}
+          >
+            词语释义
+          </button>
+        </div>
+      </div>
+      <form className="topbar-input-row" onSubmit={onSubmit}>
+        <input
+          type="text"
+          className="sentence-input"
+          value={activeView === "word" ? wordQuery : sentence}
+          onChange={(e) =>
+            activeView === "word"
+              ? onChangeWordQuery(e.target.value)
+              : onChangeSentence(e.target.value)
+          }
+          placeholder={
+            activeView === "word"
+              ? "输入英文单词或短语查词..."
+              : "Paste an English sentence or select text in any app..."
+          }
+          aria-label={
+            activeView === "word" ? "English word to look up" : "English sentence to analyze"
+          }
+        />
+        {activeView === "word" ? (
+          isWordStreaming ? (
+            <button type="button" className="app-btn" onClick={onCancelWord}>
+              Cancel
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="app-btn primary"
+              disabled={wordQuery.trim().length === 0}
+            >
+              查词
+            </button>
+          )
+        ) : isGrammarStreaming ? (
+          <button type="button" className="app-btn" onClick={onCancelGrammar}>
+            Cancel
+          </button>
+        ) : (
+          <button type="submit" className="app-btn primary" disabled={!canAnalyzeGrammar}>
+            Analyze
+          </button>
+        )}
+      </form>
+    </header>
+  );
+}
