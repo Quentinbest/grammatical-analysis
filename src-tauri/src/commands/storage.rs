@@ -5,7 +5,9 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::domain::types::{CustomAction, ProviderConfig};
 use crate::os::selection_monitor::SelectionAssistantState;
-use crate::storage::{HistoryEntry, HistoryEntryInput, PREF_PRIVACY_BLACKLIST_APPS};
+use crate::storage::{
+    HistoryEntry, HistoryEntryInput, PREF_PRIVACY_BLACKLIST_APPS, PREF_SELECTED_PROVIDER_ID,
+};
 
 use super::state::AppState;
 
@@ -38,6 +40,34 @@ pub fn set_app_preference(
         serde_json::json!({ "key": key, "value": value }),
     );
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_selected_provider_id(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    state
+        .storage
+        .get_selected_provider_id()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_selected_provider_id(
+    provider_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let saved = state
+        .storage
+        .set_selected_provider_id(provider_id.as_deref())
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit(
+        "preferences://updated",
+        serde_json::json!({
+            "key": PREF_SELECTED_PROVIDER_ID,
+            "value": saved.as_deref().unwrap_or(""),
+        }),
+    );
+    Ok(saved)
 }
 
 #[tauri::command]

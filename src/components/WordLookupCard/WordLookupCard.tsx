@@ -1,6 +1,7 @@
 import { type FormEvent, Fragment, type ReactNode, useState } from "react";
-import type { DictStatus } from "../../domain/wordLookup.ts";
+import { type DictStatus, WORD_FOLLOWUP_PRESETS } from "../../domain/wordLookup.ts";
 import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
+import { type WordFollowupTransport, useWordFollowup } from "../../hooks/useWordFollowup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
 import "./WordLookupCard.css";
 
@@ -14,6 +15,8 @@ export interface WordLookupCardProps {
   readonly state: Extract<WordLookupState, { readonly kind: "active" }>;
   readonly dictStatus: DictStatus;
   readonly heuristicGlossMode?: boolean;
+  readonly providerId?: string | null;
+  readonly followupTransport?: WordFollowupTransport;
   readonly onSpeak: (text: string) => void;
   readonly onRetryLlm: () => void;
   readonly onDownloadDict: () => void;
@@ -33,6 +36,8 @@ export function WordLookupCard({
   state,
   dictStatus,
   heuristicGlossMode = false,
+  providerId = null,
+  followupTransport,
   onSpeak,
   onRetryLlm,
   onDownloadDict,
@@ -47,6 +52,12 @@ export function WordLookupCard({
   const [manualCtxDraft, setManualCtxDraft] = useState("");
   const [localTabId, setLocalTabId] = useState("ecdict");
   const [glossRevealed, setGlossRevealed] = useState(false);
+  const [followupDraft, setFollowupDraft] = useState("");
+  const followup = useWordFollowup({
+    scopeKey: state.requestId,
+    requestIdPrefix: "word-fu-main-",
+    transport: followupTransport,
+  });
 
   const resolvedTabId = activeDictTabId ?? localTabId;
   const handleTabSelect = (tabId: string) => {
@@ -79,6 +90,29 @@ export function WordLookupCard({
     setShowManualCtx(false);
     setManualCtxDraft("");
     onSubmitManualContext(cleaned);
+  };
+
+  const currentMeaning = state.llm.kind === "ready" ? state.llm.card.contextMeaning : null;
+
+  const triggerFollowup = (question: string) => {
+    void followup.ask({
+      word: state.word,
+      contextSentence: state.contextSentence,
+      lemma: displayLemma,
+      currentMeaning,
+      question,
+      providerId,
+    });
+  };
+
+  const handleFollowupSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const cleaned = followupDraft.trim();
+    if (!cleaned) {
+      return;
+    }
+    setFollowupDraft("");
+    triggerFollowup(cleaned);
   };
 
   const allTabs: WordDictTabItem[] = [
@@ -301,6 +335,105 @@ export function WordLookupCard({
                 <button type="button" className="word-inline-btn" onClick={onRetryLlm}>
                   重新精讲
                 </button>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="word-followup-panel" aria-label="Word follow-up">
+            <div className="word-section-label">
+              <span>
+                追问
+                {followup.state.kind === "ready" && followup.state.modelLabel
+                  ? ` · ${followup.state.modelLabel}`
+                  : ""}
+              </span>
+              <span className="word-section-meta">
+                {followup.state.kind === "streaming" ? (
+                  <span className="word-latency">深度模型生成中…</span>
+                ) : followup.state.kind === "ready" && followup.state.latencyMs > 0 ? (
+                  <span className="word-latency">{followup.state.latencyMs} ms</span>
+                ) : null}
+              </span>
+            </div>
+
+            <div className="word-followup-chips" role="group" aria-label="Preset follow-up questions">
+              {WORD_FOLLOWUP_PRESETS.map((preset) => {
+                const isActive =
+                  followup.state.kind !== "idle" &&
+                  followup.state.question === preset.question;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`word-followup-chip${isActive ? " is-active" : ""}`}
+                    onClick={() => triggerFollowup(preset.question)}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <form className="word-followup-form" onSubmit={handleFollowupSubmit}>
+              <input
+                type="text"
+                className="sentence-input word-followup-input"
+                value={followupDraft}
+                onChange={(e) => setFollowupDraft(e.target.value)}
+                placeholder="输入追问，例如：近义词区别或地道搭配..."
+                aria-label="Custom follow-up question"
+              />
+              {followup.state.kind === "streaming" ? (
+                <button
+                  type="button"
+                  className="app-btn"
+                  onClick={() => void followup.cancel()}
+                >
+                  停止
+                </button>
+              ) : (
+                <button type="submit" className="app-btn primary" disabled={!followupDraft.trim()}>
+                  提问
+                </button>
+              )}
+            </form>
+
+            {followup.state.kind !== "idle" ? (
+              <div className="word-followup-output" aria-live="polite">
+                {followup.state.kind === "streaming" ? (
+                  followup.state.streamedText ? (
+                    <p className="word-followup-answer">{followup.state.streamedText}</p>
+                  ) : (
+                    <div className="word-llm-skeleton" aria-busy="true" aria-label="正在生成追问回答">
+                      <div className="word-skel-bar word-skel-body" />
+                      <div className="word-skel-bar word-skel-body-short" />
+                    </div>
+                  )
+                ) : null}
+
+                {followup.state.kind === "ready" ? (
+                  <p className="word-followup-answer">{followup.state.answer}</p>
+                ) : null}
+
+                {followup.state.kind === "error" ? (
+                  (() => {
+                    const retryQuestion = followup.state.question;
+                    return (
+                      <div className="word-llm-error" role="alert">
+                        <span>
+                          [{followup.state.code}] {followup.state.message}
+                        </span>
+                        <button
+                          type="button"
+                          className="word-inline-btn"
+                          onClick={() => triggerFollowup(retryQuestion)}
+                        >
+                          重试
+                        </button>
+                      </div>
+                    );
+                  })()
+                ) : null}
               </div>
             ) : null}
           </section>

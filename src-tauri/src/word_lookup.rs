@@ -6,6 +6,14 @@ use crate::storage::{PreviousWordLookup, OFFLINE_ONLY_PROVIDER_SENTINEL};
 
 pub const DICT_DOWNLOAD_PROGRESS_EVENT: &str = "dict://download-progress";
 pub const MAX_DICTIONARY_ANCHOR_CHARS: usize = 600;
+pub const WORD_FOLLOWUP_REQUEST_PREFIX: &str = "word-fu-";
+pub const WORD_FOLLOWUP_MAIN_REQUEST_PREFIX: &str = "word-fu-main-";
+pub const WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX: &str = "word-fu-wp-";
+
+pub const WORD_FOLLOWUP_SYSTEM_PROMPT: &str = r#"You are a concise, authoritative English language tutor answering a learner's follow-up question about an English word or phrase in context.
+Respond directly in concise Simplified Chinese (with English examples or collocations where helpful).
+Keep the answer focused, scannable, and under 220 Chinese characters unless the question asks for multiple examples.
+Do not wrap the response in JSON or code fences."#;
 
 pub const WORD_LOOKUP_SYSTEM_PROMPT: &str = r#"You are a concise English-to-Chinese contextual dictionary assistant.
 Ground your definition in the provided dictionary anchors when available, and match the exact usage of the <<marked>> word in the context sentence.
@@ -401,6 +409,80 @@ pub enum WordLookupStreamEvent {
     Failed { code: String, message: String },
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunWordFollowupInput {
+    pub request_id: String,
+    pub word: String,
+    pub context_sentence: Option<String>,
+    pub lemma: Option<String>,
+    pub current_meaning: Option<String>,
+    pub question: String,
+    pub provider_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum WordFollowupStreamEvent {
+    #[serde(rename_all = "camelCase")]
+    TokenDelta { chunk: String },
+    #[serde(rename_all = "camelCase")]
+    Completed {
+        answer: String,
+        latency_ms: u64,
+        #[serde(default)]
+        model_label: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Failed { code: String, message: String },
+}
+
+pub fn resolve_word_followup_provider_id(
+    requested_provider: Option<&str>,
+    default_provider: Option<&str>,
+) -> Option<String> {
+    if let Some(requested) = requested_provider.map(str::trim).filter(|s| !s.is_empty()) {
+        if requested != OFFLINE_ONLY_PROVIDER_SENTINEL {
+            return Some(requested.to_string());
+        }
+    }
+    if let Some(default_id) = default_provider.map(str::trim).filter(|s| !s.is_empty()) {
+        if default_id != OFFLINE_ONLY_PROVIDER_SENTINEL {
+            return Some(default_id.to_string());
+        }
+    }
+    None
+}
+
+pub fn build_word_followup_prompt(
+    word: &str,
+    context_sentence: Option<&str>,
+    lemma: Option<&str>,
+    current_meaning: Option<&str>,
+    question: &str,
+    cancel: CancellationToken,
+) -> AnalysisPromptRequest {
+    let trimmed_word = word.trim();
+    let trimmed_question = question.trim();
+    let marked_ctx = context_sentence
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| mark_target_word_in_sentence(s, trimmed_word, lemma));
+
+    let mut user_prompt = format!("Word/Phrase: {trimmed_word}");
+    if let Some(ctx) = marked_ctx {
+        user_prompt.push_str(&format!("\nContext sentence: {ctx}"));
+    }
+    if let Some(meaning) = current_meaning.map(str::trim).filter(|s| !s.is_empty()) {
+        user_prompt.push_str(&format!("\nCurrent context meaning: {meaning}"));
+    }
+    user_prompt.push_str(&format!("\nFollow-up question: {trimmed_question}"));
+
+    let mut req = AnalysisPromptRequest::new(WORD_FOLLOWUP_SYSTEM_PROMPT.to_string(), user_prompt);
+    req.cancel = cancel;
+    req
+}
+
 pub fn resolve_word_lookup_provider_id(
     dedicated_word_provider: Option<&str>,
     fallback_request_provider: Option<&str>,
@@ -718,5 +800,51 @@ mod tests {
                 .unwrap_or_else(|| panic!("expected Some for valid payload: {raw}"));
             assert_eq!(parsed, ("sanction".to_string(), "批准".to_string()));
         }
+    }
+
+    #[test]
+    fn builds_word_followup_prompt_with_marked_context_meaning_and_no_max_tokens() {
+        let req = build_word_followup_prompt(
+            "sanction",
+            Some("The board refused to sanction the budget overrun."),
+            Some("sanction"),
+            Some("批准；认可"),
+            "近义词辨析",
+            CancellationToken::new(),
+        );
+        assert!(req.user_prompt.contains("Word/Phrase: sanction"));
+        assert!(req
+            .user_prompt
+            .contains("Context sentence: The board refused to <<sanction>> the budget overrun."));
+        assert!(req.user_prompt.contains("Current context meaning: 批准；认可"));
+        assert!(req.user_prompt.contains("Follow-up question: 近义词辨析"));
+        assert_eq!(req.max_tokens, None);
+    }
+
+    #[test]
+    fn resolves_word_followup_provider_to_main_provider_and_skips_offline_sentinel() {
+        assert_eq!(
+            resolve_word_followup_provider_id(Some("prov-strong"), Some("prov-default")).as_deref(),
+            Some("prov-strong")
+        );
+        assert_eq!(
+            resolve_word_followup_provider_id(None, Some("prov-default")).as_deref(),
+            Some("prov-default")
+        );
+        assert_eq!(
+            resolve_word_followup_provider_id(
+                Some(OFFLINE_ONLY_PROVIDER_SENTINEL),
+                Some("prov-default")
+            )
+            .as_deref(),
+            Some("prov-default")
+        );
+        assert_eq!(
+            resolve_word_followup_provider_id(
+                Some(OFFLINE_ONLY_PROVIDER_SENTINEL),
+                Some(OFFLINE_ONLY_PROVIDER_SENTINEL)
+            ),
+            None
+        );
     }
 }

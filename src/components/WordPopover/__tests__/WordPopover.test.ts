@@ -5,8 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { invokeMock, listeners } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
-  listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  listeners: new Map<string, Set<(event: { payload: unknown }) => void>>(),
 }));
+
+function emitEvent(eventName: string, payload: unknown): void {
+  const handlers = listeners.get(eventName);
+  if (!handlers) {
+    return;
+  }
+  for (const handler of handlers) {
+    handler({ payload });
+  }
+}
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
@@ -17,11 +27,14 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (eventName: string, handler: (event: { payload: unknown }) => void) => {
-    listeners.set(eventName, handler);
+    let set = listeners.get(eventName);
+    if (!set) {
+      set = new Set();
+      listeners.set(eventName, set);
+    }
+    set.add(handler);
     return () => {
-      if (listeners.get(eventName) === handler) {
-        listeners.delete(eventName);
-      }
+      listeners.get(eventName)?.delete(handler);
     };
   }),
 }));
@@ -114,12 +127,10 @@ describe("WordPopover regressions", () => {
     await flushMicrotasks();
 
     act(() => {
-      listeners.get("selection://word-lookup")?.({
-        payload: {
-          word: "grim",
-          contextSentence: "She took in his grim expression.",
-          sourceApp: "Safari",
-        },
+      emitEvent("selection://word-lookup", {
+        word: "grim",
+        contextSentence: "She took in his grim expression.",
+        sourceApp: "Safari",
       });
     });
     await flushMicrotasks();
@@ -136,17 +147,15 @@ describe("WordPopover regressions", () => {
     expect(oaldTab!.getAttribute("aria-selected")).toBe("true");
 
     act(() => {
-      listeners.get("word-popover://dismissed")?.({ payload: null });
+      emitEvent("word-popover://dismissed", null);
     });
     await flushMicrotasks();
 
     act(() => {
-      listeners.get("selection://word-lookup")?.({
-        payload: {
-          word: "grim",
-          contextSentence: "A grim forecast awaited the crew.",
-          sourceApp: "Safari",
-        },
+      emitEvent("selection://word-lookup", {
+        word: "grim",
+        contextSentence: "A grim forecast awaited the crew.",
+        sourceApp: "Safari",
       });
     });
     await flushMicrotasks();
@@ -175,12 +184,10 @@ describe("WordPopover regressions", () => {
     await flushMicrotasks();
 
     act(() => {
-      listeners.get("selection://word-lookup")?.({
-        payload: {
-          word: "grim",
-          contextSentence: null,
-          sourceApp: "Safari",
-        },
+      emitEvent("selection://word-lookup", {
+        word: "grim",
+        contextSentence: null,
+        sourceApp: "Safari",
       });
     });
     await flushMicrotasks();
@@ -237,12 +244,10 @@ describe("WordPopover regressions", () => {
     await flushMicrotasks();
 
     act(() => {
-      listeners.get("selection://word-lookup")?.({
-        payload: {
-          word: "grim",
-          contextSentence: null,
-          sourceApp: "Safari",
-        },
+      emitEvent("selection://word-lookup", {
+        word: "grim",
+        contextSentence: null,
+        sourceApp: "Safari",
       });
     });
     await flushMicrotasks();
@@ -263,6 +268,89 @@ describe("WordPopover regressions", () => {
     await flushMicrotasks();
 
     expect(invokeMock).toHaveBeenCalledWith("focus_word_popover");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("syncs selected_provider_id on mount and preferences://updated for run_word_followup", async () => {
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_selected_provider_id") {
+        return "prov-strong-1";
+      }
+      if (cmd === "run_word_followup") {
+        return null;
+      }
+      return baseImpl(cmd, args);
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      emitEvent("selection://word-lookup", {
+        word: "grim",
+        contextSentence: "She took in his grim expression.",
+        sourceApp: "Safari",
+      });
+    });
+    await flushMicrotasks();
+
+    const followupToggle = container.querySelector(
+      'section[aria-label="Word follow-up"] .wp-drawer-toggle',
+    ) as HTMLButtonElement | null;
+    expect(followupToggle).not.toBeNull();
+
+    act(() => {
+      followupToggle!.click();
+    });
+    await flushMicrotasks();
+
+    const chips = Array.from(container.querySelectorAll(".wp-followup-chip")) as HTMLButtonElement[];
+    expect(chips.length).toBeGreaterThanOrEqual(2);
+
+    act(() => {
+      chips[0]!.click();
+    });
+    await flushMicrotasks();
+
+    const firstFollowupCall = invokeMock.mock.calls.find(
+      ([cmd]) => cmd === "run_word_followup",
+    );
+    expect(firstFollowupCall).toBeDefined();
+    expect((firstFollowupCall![1] as { request: { providerId: string | null } }).request.providerId).toBe(
+      "prov-strong-1",
+    );
+
+    act(() => {
+      emitEvent("preferences://updated", {
+        key: "selected_provider_id",
+        value: "prov-claude-sonnet",
+      });
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      chips[1]!.click();
+    });
+    await flushMicrotasks();
+
+    const followupCalls = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "run_word_followup",
+    );
+    expect(followupCalls.length).toBe(2);
+    expect((followupCalls[1]![1] as { request: { providerId: string | null } }).request.providerId).toBe(
+      "prov-claude-sonnet",
+    );
 
     act(() => {
       root.unmount();

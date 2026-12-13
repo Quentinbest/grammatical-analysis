@@ -256,6 +256,7 @@ export function App() {
               state={wordLookup.state}
               dictStatus={wordLookup.dictStatus}
               heuristicGlossMode={heuristicGlossMode}
+              providerId={data.selectedProviderId}
               onSpeak={speakText}
               onRetryLlm={() => {
                 if (wordLookup.state.kind === "active") {

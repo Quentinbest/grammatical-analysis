@@ -123,4 +123,141 @@ mod tests {
 
         assert_eq!(state.cancel_word_in_flight_prefix("wp-req-"), 0);
     }
+
+    #[test]
+    fn word_followup_pre_cancel_and_prefix_isolation_leave_word_lookups_and_storage_untouched() {
+        let storage = Arc::new(Storage::open_in_memory().expect("in-memory db"));
+        storage
+            .record_word_lookup(&crate::storage::WordLookupInput {
+                word: "sanction".into(),
+                lemma: "sanction".into(),
+                context_note: "批准".into(),
+                source_sentence: Some("The board refused to sanction the overrun.".into()),
+                source_app: "Preview".into(),
+            })
+            .expect("seed word lookup");
+        storage
+            .put_word_lookup_cache(
+                "sanction",
+                Some("The board refused to sanction the overrun."),
+                "prov-fast",
+                "gpt-4.1-mini",
+                r#"{"word":"sanction","context_meaning":"批准"}"#,
+            )
+            .expect("seed cache");
+
+        let state = AppState::new(Arc::clone(&storage));
+
+        let lookup_wp = CancellationToken::new();
+        let lookup_main = CancellationToken::new();
+        state.register_word_in_flight("wp-req-1", lookup_wp.clone());
+        state.register_word_in_flight("word-req-1", lookup_main.clone());
+
+        let (fu1_id, fu1_token) = super::word::register_word_followup_token(&state, "word-fu-1");
+        assert_eq!(fu1_id, "word-fu-1");
+        assert!(!fu1_token.is_cancelled());
+
+        assert!(state.cancel_word_in_flight("word-fu-2"));
+        let (fu2_id, fu2_token) = super::word::register_word_followup_token(&state, "word-fu-2");
+        assert_eq!(fu2_id, "word-fu-2");
+        assert!(fu1_token.is_cancelled());
+        assert!(fu2_token.is_cancelled());
+        assert!(!lookup_wp.is_cancelled());
+        assert!(!lookup_main.is_cancelled());
+
+        let lookups = storage.list_word_lookups(10, 0).expect("list lookups");
+        assert_eq!(lookups.len(), 1);
+        assert_eq!(lookups[0].lookup_count, 1);
+        let cached = storage
+            .get_word_lookup_cache(
+                "sanction",
+                Some("The board refused to sanction the overrun."),
+            )
+            .expect("get cache")
+            .expect("cache entry still present");
+        assert_eq!(cached.provider_id, "prov-fast");
+        assert_eq!(
+            cached.raw_json,
+            r#"{"word":"sanction","context_meaning":"批准"}"#
+        );
+    }
+
+    #[test]
+    fn word_followup_cancellation_is_window_scoped_between_popover_and_main() {
+        let storage = Arc::new(Storage::open_in_memory().expect("in-memory db"));
+        let state = AppState::new(storage);
+
+        let (main1_id, main1_token) =
+            super::word::register_word_followup_token(&state, "word-fu-main-1");
+        assert_eq!(main1_id, "word-fu-main-1");
+        assert!(!main1_token.is_cancelled());
+
+        let (wp2_id, wp2_token) =
+            super::word::register_word_followup_token(&state, "word-fu-wp-2");
+        assert_eq!(wp2_id, "word-fu-wp-2");
+        assert!(!main1_token.is_cancelled());
+        assert!(!wp2_token.is_cancelled());
+
+        let (wp3_id, wp3_token) =
+            super::word::register_word_followup_token(&state, "word-fu-wp-3");
+        assert_eq!(wp3_id, "word-fu-wp-3");
+        assert!(wp2_token.is_cancelled());
+        assert!(!wp3_token.is_cancelled());
+        assert!(!main1_token.is_cancelled());
+
+        let (main2_id, main2_token) =
+            super::word::register_word_followup_token(&state, "word-fu-main-2");
+        assert_eq!(main2_id, "word-fu-main-2");
+        assert!(main1_token.is_cancelled());
+        assert!(!main2_token.is_cancelled());
+        assert!(!wp3_token.is_cancelled());
+    }
+
+    #[test]
+    fn word_followup_falls_back_to_persisted_selected_provider_when_request_provider_is_none() {
+        let storage = Storage::open_in_memory().expect("in-memory db");
+        let providers = storage.list_providers().expect("list default providers");
+        assert!(providers.len() >= 2, "expected at least 2 seeded providers");
+        let first_id = match &providers[0] {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id.clone(),
+        };
+        let second_id = match &providers[1] {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id.clone(),
+        };
+
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, None).as_deref(),
+            Some(first_id.as_str())
+        );
+
+        let saved = storage
+            .set_selected_provider_id(Some(&second_id))
+            .expect("persist selected provider");
+        assert_eq!(saved.as_deref(), Some(second_id.as_str()));
+        assert_eq!(
+            storage.get_selected_provider_id().expect("read selected").as_deref(),
+            Some(second_id.as_str())
+        );
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, None).as_deref(),
+            Some(second_id.as_str())
+        );
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, Some(&first_id))
+                .as_deref(),
+            Some(first_id.as_str())
+        );
+
+        storage
+            .set_selected_provider_id(Some("prov-deleted"))
+            .expect("persist stale provider");
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, None).as_deref(),
+            Some(first_id.as_str())
+        );
+    }
 }

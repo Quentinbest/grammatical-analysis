@@ -85,6 +85,50 @@ export type WordLookupStreamEvent =
     }
   | { readonly kind: "failed"; readonly code: string; readonly message: string };
 
+export interface RunWordFollowupInput {
+  readonly requestId: string;
+  readonly word: string;
+  readonly contextSentence: string | null;
+  readonly lemma: string | null;
+  readonly currentMeaning: string | null;
+  readonly question: string;
+  readonly providerId: string | null;
+}
+
+export type WordFollowupStreamEvent =
+  | { readonly kind: "token-delta"; readonly chunk: string }
+  | {
+      readonly kind: "completed";
+      readonly answer: string;
+      readonly latencyMs: number;
+      readonly modelLabel?: string;
+    }
+  | { readonly kind: "failed"; readonly code: string; readonly message: string };
+
+export interface WordFollowupPreset {
+  readonly id: "synonyms" | "collocations" | "example";
+  readonly label: string;
+  readonly question: string;
+}
+
+export const WORD_FOLLOWUP_PRESETS: readonly WordFollowupPreset[] = [
+  {
+    id: "synonyms",
+    label: "近义词辨析",
+    question: "列出2-3个与当前语境最接近的常见近义词，并简要说明它们的语气、搭配或使用场景区别。",
+  },
+  {
+    id: "collocations",
+    label: "固定搭配",
+    question: "给出该词在当前义项下最常用的3-4个地道固定搭配或短语，并附简短中文释义。",
+  },
+  {
+    id: "example",
+    label: "换个例句",
+    question: "用该词在当前义项下造2个自然、简洁的英文例句，并附中文翻译。",
+  },
+];
+
 export interface WordLookupEntry {
   readonly id: string;
   readonly word: string;
