@@ -361,4 +361,117 @@ mod tests {
             Some("prov-strong")
         );
     }
+
+    #[test]
+    fn word_escalation_rejects_invalid_optional_fields_and_preserves_l2_cache() {
+        let storage = Storage::open_in_memory().expect("in-memory db");
+        let sentence = "We shouldn't try to boil the ocean in v1.";
+        let l2_json = r#"{"word":"boil","lemma":"boil","pos":"v.","context_meaning":"煮沸","note":"字面义","escalate":"IDIOM_METAPHOR"}"#;
+
+        storage
+            .put_word_lookup_cache("boil", Some(sentence), "prov-fast", "gpt-4.1-mini", l2_json)
+            .expect("seed l2 cache");
+
+        let bad_sense_index = r#"{"word":"boil","lemma":"boil","context_meaning":"做徒劳无功的庞大工程","sense_index":"2"}"#;
+        let bad_english_hint = r#"{"word":"boil","lemma":"boil","context_meaning":"做徒劳无功的庞大工程","english_hint":42}"#;
+
+        assert!(!super::word::persist_word_escalation_completion(
+            &storage,
+            &CancellationToken::new(),
+            "boil",
+            Some(sentence),
+            "prov-fast",
+            "gpt-4.1-mini -> claude-sonnet-4",
+            bad_sense_index,
+        ));
+        assert!(!super::word::persist_word_escalation_completion(
+            &storage,
+            &CancellationToken::new(),
+            "boil",
+            Some(sentence),
+            "prov-fast",
+            "gpt-4.1-mini -> claude-sonnet-4",
+            bad_english_hint,
+        ));
+
+        let cached = storage
+            .get_word_lookup_cache("boil", Some(sentence))
+            .expect("get cache")
+            .expect("l2 cache still present");
+        assert_eq!(cached.provider_id, "prov-fast");
+        assert_eq!(cached.model, "gpt-4.1-mini");
+        assert_eq!(cached.raw_json, l2_json);
+    }
+
+    #[test]
+    fn word_escalation_resolves_persisted_selected_provider_when_request_main_is_none() {
+        let storage = Storage::open_in_memory().expect("in-memory db");
+        let providers = storage.list_providers().expect("list default providers");
+        assert!(providers.len() >= 2, "expected at least 2 seeded providers");
+        let first_id = match &providers[0] {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id.clone(),
+        };
+        let second_id = match &providers[1] {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id.clone(),
+        };
+
+        storage
+            .set_preference(crate::storage::PREF_WORD_LOOKUP_PROVIDER_ID, &first_id)
+            .expect("set dedicated L2 provider");
+        storage
+            .set_selected_provider_id(Some(&second_id))
+            .expect("persist main strong provider");
+
+        assert_eq!(
+            super::word::resolve_main_strong_provider_from_storage(&storage, None).as_deref(),
+            Some(second_id.as_str())
+        );
+
+        let (l2, l3) = super::word::resolve_escalation_provider_from_storage(&storage, None, None);
+        assert_eq!(l2.as_deref(), Some(first_id.as_str()));
+        assert_eq!(l3.as_deref(), Some(second_id.as_str()));
+
+        storage
+            .set_selected_provider_id(Some("prov-deleted"))
+            .expect("persist stale provider");
+        let (l2_stale, l3_stale) =
+            super::word::resolve_escalation_provider_from_storage(&storage, None, None);
+        assert_eq!(l2_stale.as_deref(), Some(first_id.as_str()));
+        assert_eq!(l3_stale, None);
+    }
+
+    #[test]
+    fn word_escalation_cancellation_is_window_scoped_between_popover_and_main() {
+        let storage = Arc::new(Storage::open_in_memory().expect("in-memory db"));
+        let state = AppState::new(storage);
+
+        let (main1_id, main1_token) =
+            super::word::register_word_escalation_token(&state, "word-esc-main-1");
+        assert_eq!(main1_id, "word-esc-main-1");
+        assert!(!main1_token.is_cancelled());
+
+        let (wp2_id, wp2_token) =
+            super::word::register_word_escalation_token(&state, "word-esc-wp-2");
+        assert_eq!(wp2_id, "word-esc-wp-2");
+        assert!(!main1_token.is_cancelled());
+        assert!(!wp2_token.is_cancelled());
+
+        let (wp3_id, wp3_token) =
+            super::word::register_word_escalation_token(&state, "word-esc-wp-3");
+        assert_eq!(wp3_id, "word-esc-wp-3");
+        assert!(wp2_token.is_cancelled());
+        assert!(!wp3_token.is_cancelled());
+        assert!(!main1_token.is_cancelled());
+
+        let (main2_id, main2_token) =
+            super::word::register_word_escalation_token(&state, "word-esc-main-2");
+        assert_eq!(main2_id, "word-esc-main-2");
+        assert!(main1_token.is_cancelled());
+        assert!(!main2_token.is_cancelled());
+        assert!(!wp3_token.is_cancelled());
+    }
 }

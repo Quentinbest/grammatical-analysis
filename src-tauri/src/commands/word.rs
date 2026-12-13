@@ -23,16 +23,61 @@ use super::state::{provider_model_name, resolve_api_key, AppState, InFlightGuard
 
 const WORD_ESCALATION_MAIN_REQUEST_PREFIX: &str = "word-esc-main-";
 
-fn first_configured_provider_id(storage: &Storage) -> Option<String> {
-    storage
+pub(crate) fn resolve_main_strong_provider_from_storage(
+    storage: &Storage,
+    requested_provider_id: Option<&str>,
+) -> Option<String> {
+    let requested = requested_provider_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if requested.is_some() {
+        return requested;
+    }
+    let provider_ids: Vec<String> = storage
         .list_providers()
         .ok()
-        .and_then(|list| list.into_iter().next())
+        .unwrap_or_default()
+        .into_iter()
         .map(|p| match p {
             ProviderConfig::Ollama { id, .. }
             | ProviderConfig::OpenaiCompatible { id, .. }
             | ProviderConfig::Anthropic { id, .. } => id,
         })
+        .collect();
+    let persisted_provider_id = storage
+        .get_selected_provider_id()
+        .ok()
+        .flatten()
+        .filter(|id| provider_ids.iter().any(|existing| existing == id));
+    persisted_provider_id.or_else(|| provider_ids.into_iter().next())
+}
+
+pub(crate) fn resolve_escalation_provider_from_storage(
+    storage: &Storage,
+    requested_main_provider_id: Option<&str>,
+    requested_l2_provider_id: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let main_strong_provider =
+        resolve_main_strong_provider_from_storage(storage, requested_main_provider_id);
+    let dedicated_word_provider = storage.get_word_lookup_provider_id().ok().flatten();
+    let effective_l2_provider_id = requested_l2_provider_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            resolve_word_lookup_provider_id(
+                dedicated_word_provider.as_deref(),
+                main_strong_provider.as_deref(),
+            )
+        });
+    let escalation_pref = storage.get_word_escalation_provider_id().ok().flatten();
+    let l3_provider_id = resolve_word_escalation_provider_id(
+        escalation_pref.as_deref(),
+        main_strong_provider.as_deref(),
+        effective_l2_provider_id.as_deref(),
+    );
+    (effective_l2_provider_id, l3_provider_id)
 }
 
 fn collect_dictionary_anchors(
@@ -183,18 +228,11 @@ pub async fn run_word_lookup(
         .get_word_lookup_provider_id()
         .ok()
         .flatten();
-    let default_fallback = if request.provider_id.is_none() {
-        first_configured_provider_id(&state.storage)
-    } else {
-        None
-    };
-    let main_strong_provider = request
-        .provider_id
-        .as_deref()
-        .or(default_fallback.as_deref());
+    let main_strong_provider =
+        resolve_main_strong_provider_from_storage(&state.storage, request.provider_id.as_deref());
     let resolved_provider_id = resolve_word_lookup_provider_id(
         dedicated_word_provider.as_deref(),
-        main_strong_provider,
+        main_strong_provider.as_deref(),
     );
 
     let _ = channel.send(WordLookupStreamEvent::OfflineReady {
@@ -216,7 +254,7 @@ pub async fn run_word_lookup(
         .flatten();
     let l3_available = resolve_word_escalation_provider_id(
         escalation_pref.as_deref(),
-        main_strong_provider,
+        main_strong_provider.as_deref(),
         Some(&provider_id),
     )
     .is_some();
@@ -396,24 +434,7 @@ pub(crate) fn resolve_followup_provider_from_storage(
     storage: &crate::storage::Storage,
     requested_provider_id: Option<&str>,
 ) -> Option<String> {
-    let provider_ids: Vec<String> = storage
-        .list_providers()
-        .ok()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| match p {
-            ProviderConfig::Ollama { id, .. }
-            | ProviderConfig::OpenaiCompatible { id, .. }
-            | ProviderConfig::Anthropic { id, .. } => id,
-        })
-        .collect();
-    let persisted_provider_id = storage
-        .get_selected_provider_id()
-        .ok()
-        .flatten()
-        .filter(|id| provider_ids.iter().any(|existing| existing == id));
-    let first_configured_provider_id = provider_ids.into_iter().next();
-    let fallback_provider_id = persisted_provider_id.or(first_configured_provider_id);
+    let fallback_provider_id = resolve_main_strong_provider_from_storage(storage, None);
     resolve_word_followup_provider_id(requested_provider_id, fallback_provider_id.as_deref())
 }
 
@@ -561,12 +582,23 @@ pub(crate) fn normalize_escalation_request_id(request_id: &str) -> String {
     }
 }
 
+pub(crate) fn escalation_cancellation_prefix(normalized_request_id: &str) -> &'static str {
+    if normalized_request_id.starts_with(WORD_ESCALATION_POPOVER_REQUEST_PREFIX) {
+        WORD_ESCALATION_POPOVER_REQUEST_PREFIX
+    } else if normalized_request_id.starts_with(WORD_ESCALATION_MAIN_REQUEST_PREFIX) {
+        WORD_ESCALATION_MAIN_REQUEST_PREFIX
+    } else {
+        WORD_ESCALATION_REQUEST_PREFIX
+    }
+}
+
 pub(crate) fn register_word_escalation_token(
     state: &AppState,
     raw_request_id: &str,
 ) -> (String, CancellationToken) {
     let request_id = normalize_escalation_request_id(raw_request_id);
-    state.cancel_word_in_flight_prefix(WORD_ESCALATION_REQUEST_PREFIX);
+    let cancel_prefix = escalation_cancellation_prefix(&request_id);
+    state.cancel_word_in_flight_prefix(cancel_prefix);
     let cancel = CancellationToken::new();
     state.register_word_in_flight(&request_id, cancel.clone());
     (request_id, cancel)
@@ -628,39 +660,14 @@ pub async fn run_word_escalation(
         return Ok(());
     }
 
-    let default_provider_id = first_configured_provider_id(&state.storage);
-    let main_strong_provider = request
-        .main_provider_id
-        .as_deref()
-        .or(default_provider_id.as_deref());
-    let dedicated_word_provider = state
-        .storage
-        .get_word_lookup_provider_id()
-        .ok()
-        .flatten();
-    let effective_l2_provider_id = request
-        .l2_provider_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            resolve_word_lookup_provider_id(
-                dedicated_word_provider.as_deref(),
-                main_strong_provider,
-            )
-        });
-    let escalation_pref = state
-        .storage
-        .get_word_escalation_provider_id()
-        .ok()
-        .flatten();
+    let (effective_l2_provider_id, resolved_l3_provider_id) =
+        resolve_escalation_provider_from_storage(
+            &state.storage,
+            request.main_provider_id.as_deref(),
+            request.l2_provider_id.as_deref(),
+        );
 
-    let Some(l3_provider_id) = resolve_word_escalation_provider_id(
-        escalation_pref.as_deref(),
-        main_strong_provider,
-        effective_l2_provider_id.as_deref(),
-    ) else {
+    let Some(l3_provider_id) = resolved_l3_provider_id else {
         let msg = "word escalation is disabled or L3 provider matches L2 provider".to_string();
         let _ = channel.send(WordEscalationStreamEvent::Failed {
             code: "escalation-unavailable".into(),

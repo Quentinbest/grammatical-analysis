@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { isProviderId, type ProviderId } from "../../domain/types.ts";
 import type { WordLookupTriggerEvent } from "../../domain/wordLookup.ts";
 import { useExtraDictTabs } from "../../hooks/useExtraDictTabs.tsx";
 import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
@@ -65,9 +66,9 @@ export function hasNonEmptySelection(container: HTMLElement | null): boolean {
 
 const PREF_SELECTED_PROVIDER_ID = "selected_provider_id";
 
-function normalizeProviderId(raw: string | null | undefined): string | null {
+function normalizeProviderId(raw: string | null | undefined): ProviderId | null {
   const trimmed = raw?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : null;
+  return trimmed && isProviderId(trimmed) ? trimmed : null;
 }
 
 export function WordPopover() {
@@ -76,7 +77,9 @@ export function WordPopover() {
   const shadowDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const wordLookup = useWordLookup({ requestIdPrefix: "wp-req-" });
   const { enabled: heuristicGlossMode } = useHeuristicGlossMode();
-  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
+  const [selectedProviderId, setSelectedProviderId] = useState<ProviderId | null>(null);
+  const selectedProviderIdRef = useRef<ProviderId | null>(null);
+  selectedProviderIdRef.current = selectedProviderId;
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -88,7 +91,9 @@ export function WordPopover() {
     void invoke<string | null>("get_selected_provider_id")
       .then((id) => {
         if (active) {
-          setSelectedProviderId(normalizeProviderId(id));
+          const normalized = normalizeProviderId(id);
+          selectedProviderIdRef.current = normalized;
+          setSelectedProviderId(normalized);
         }
       })
       .catch(() => {});
@@ -99,7 +104,9 @@ export function WordPopover() {
         if (!active || event.payload?.key !== PREF_SELECTED_PROVIDER_ID) {
           return;
         }
-        setSelectedProviderId(normalizeProviderId(event.payload.value));
+        const normalized = normalizeProviderId(event.payload.value);
+        selectedProviderIdRef.current = normalized;
+        setSelectedProviderId(normalized);
       },
     ).then((fn) => {
       if (active) {
@@ -126,7 +133,7 @@ export function WordPopover() {
         word: nextWord,
         contextSentence: null,
         sourceApp: null,
-        providerId: null,
+        providerId: selectedProviderIdRef.current,
         expectLlm: true,
       });
     },
@@ -148,7 +155,7 @@ export function WordPopover() {
         word: event.payload.word,
         contextSentence: event.payload.contextSentence,
         sourceApp: event.payload.sourceApp,
-        providerId: null,
+        providerId: selectedProviderIdRef.current,
         expectLlm: true,
       });
     }).then((fn) => {
@@ -308,14 +315,14 @@ export function WordPopover() {
                   word: wordLookup.state.word,
                   contextSentence: wordLookup.state.contextSentence,
                   sourceApp: wordLookup.state.sourceApp,
-                  providerId: null,
+                  providerId: selectedProviderId,
                   expectLlm: true,
                   forceRefresh: true,
                 });
               }
             }}
             onDownloadDict={() => void wordLookup.downloadDictionary()}
-            onEscalate={() => void wordLookup.escalate()}
+            onEscalate={() => void wordLookup.escalate({ mainProviderId: selectedProviderId })}
             onCancelEscalation={() => void wordLookup.cancelEscalation()}
             onAnalyzeContextSentence={handleAnalyzeSentence}
             onSubmitManualContext={(manualSentence) => {
@@ -324,7 +331,7 @@ export function WordPopover() {
                   word: wordLookup.state.word,
                   contextSentence: manualSentence,
                   sourceApp: wordLookup.state.sourceApp,
-                  providerId: null,
+                  providerId: selectedProviderId,
                   expectLlm: true,
                 });
               }
