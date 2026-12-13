@@ -231,7 +231,7 @@ fn find_exact_phrase_span(sentence: &str, needle: &str, allow_hyphen_inside: boo
             {
                 return Some((start, end));
             }
-            search_from = start + 1;
+            search_from = start + s_lower[start..].chars().next().map_or(1, char::len_utf8);
         } else {
             break;
         }
@@ -257,7 +257,9 @@ fn inflection_stems(term: &str) -> Vec<String> {
     for suffix in ["ing", "ed", "es", "er", "est", "ly", "s"] {
         if let Some(base) = lower.strip_suffix(suffix).filter(|s| s.len() >= 3) {
             stems.push(base.to_string());
-            if base.len() >= 3 && base.as_bytes()[base.len() - 1] == base.as_bytes()[base.len() - 2]
+            if base.len() >= 3
+                && base.as_bytes()[base.len() - 1].is_ascii_alphabetic()
+                && base.as_bytes()[base.len() - 1] == base.as_bytes()[base.len() - 2]
             {
                 stems.push(base[..base.len() - 1].to_string());
             }
@@ -666,5 +668,11 @@ mod tests {
             resolve_word_lookup_provider_id(None, Some(OFFLINE_ONLY_PROVIDER_SENTINEL)),
             None
         );
+    }
+
+    #[test]
+    fn mark_target_word_does_not_panic_on_multibyte_utf8() {
+        assert_eq!(mark_target_word_in_sentence("aéé", "é", None), "aé<<é>>");
+        assert_eq!(mark_target_word_in_sentence("hello", "丸s", None), "hello");
     }
 }
