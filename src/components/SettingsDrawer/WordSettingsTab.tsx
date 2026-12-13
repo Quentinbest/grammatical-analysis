@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { ProviderConfig } from "../../domain/types.ts";
 import type { DictStatus } from "../../domain/wordLookup.ts";
 import { formatShortDictLabel, type ImportedDictRecord } from "../../hooks/useExtraDictTabs.tsx";
+import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
 
 const PREF_WORD_LOOKUP_PROVIDER_ID = "word_lookup_provider_id";
 const OFFLINE_ONLY_SENTINEL = "__offline_only__";
@@ -32,6 +33,8 @@ export function WordSettingsTab({
   onDictionariesChanged,
 }: WordSettingsTabProps) {
   const [wordProviderId, setWordProviderId] = useState("");
+  const { enabled: heuristicGlossMode, setEnabled: setHeuristicGlossMode } =
+    useHeuristicGlossMode();
   const [blacklistText, setBlacklistText] = useState("");
   const [dicts, setDicts] = useState<readonly ImportedDictRecord[]>([]);
   const [kaikkiStatus, setKaikkiStatus] = useState<DictStatus>({ kind: "missing" });
@@ -130,6 +133,18 @@ export function WordSettingsTab({
         value: nextId,
       });
       setStatus("查词独立快模型已保存");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleToggleHeuristicMode = async () => {
+    const next = !heuristicGlossMode;
+    setStatus(null);
+    setError(null);
+    try {
+      await setHeuristicGlossMode(next);
+      setStatus(next ? "已开启启发式释义模式" : "已关闭启发式释义模式");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -237,6 +252,25 @@ export function WordSettingsTab({
           ))}
         </select>
       </label>
+
+      <div className="drawer-assistant-row">
+        <div className="drawer-assistant-info">
+          <span className="drawer-assistant-title">启发式释义模式（先英文提示，点击揭晓中文）</span>
+          <span className="drawer-assistant-desc">
+            优先展示语境英文释义提示，点击后再显示中文精讲，强化主动回忆
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={heuristicGlossMode}
+          aria-label="Heuristic gloss mode"
+          className={`app-btn${heuristicGlossMode ? " primary" : ""}`}
+          onClick={() => void handleToggleHeuristicMode()}
+        >
+          {heuristicGlossMode ? "已开启" : "已关闭"}
+        </button>
+      </div>
 
       <div className="drawer-form" style={{ gap: "8px" }}>
         <span className="drawer-assistant-title">本地 MDict 词典导入 (.mdx / .mdd)</span>

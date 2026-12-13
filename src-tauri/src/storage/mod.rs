@@ -17,6 +17,7 @@ pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/defau
 
 pub const PREF_WORD_LOOKUP_PROVIDER_ID: &str = "word_lookup_provider_id";
 pub const PREF_PRIVACY_BLACKLIST_APPS: &str = "privacy_blacklist_apps";
+pub const PREF_HEURISTIC_GLOSS_MODE: &str = "heuristic_gloss_mode";
 pub const OFFLINE_ONLY_PROVIDER_SENTINEL: &str = "__offline_only__";
 pub const DEFAULT_MAX_WORD_CONTEXTS: usize = 5;
 pub const MAX_WORD_CACHE_ROWS: usize = 5_000;
@@ -1020,6 +1021,17 @@ impl Storage {
             .get_preference(PREF_WORD_LOOKUP_PROVIDER_ID)?
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty()))
+    }
+
+    pub fn get_heuristic_gloss_mode(&self) -> Result<bool, StorageError> {
+        Ok(self
+            .get_preference(PREF_HEURISTIC_GLOSS_MODE)?
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "on"))
+            .unwrap_or(false))
+    }
+
+    pub fn set_heuristic_gloss_mode(&self, enabled: bool) -> Result<(), StorageError> {
+        self.set_preference(PREF_HEURISTIC_GLOSS_MODE, if enabled { "true" } else { "false" })
     }
 
     pub fn get_word_lookup_cache(

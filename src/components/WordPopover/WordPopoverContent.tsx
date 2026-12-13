@@ -10,6 +10,7 @@ export interface WordPopoverContentProps {
   readonly state: Extract<WordLookupState, { readonly kind: "active" }>;
   readonly dictStatus: DictStatus;
   readonly activeDictTabId: string;
+  readonly heuristicGlossMode?: boolean;
   readonly onSpeak: (text: string) => void;
   readonly onRetryLlm: () => void;
   readonly onDownloadDict: () => void;
@@ -27,6 +28,7 @@ export function WordPopoverContent({
   state,
   dictStatus,
   activeDictTabId,
+  heuristicGlossMode = false,
   onSpeak,
   onRetryLlm,
   onDownloadDict,
@@ -39,6 +41,8 @@ export function WordPopoverContent({
   const [manualCtxDraft, setManualCtxDraft] = useState("");
   const [enExpanded, setEnExpanded] = useState(false);
   const [zhExpanded, setZhExpanded] = useState(false);
+  const [glossRevealed, setGlossRevealed] = useState(false);
+  const [dictDrawerToggled, setDictDrawerToggled] = useState<boolean | null>(null);
 
   const offlineEntry = state.offline?.kind === "hit" ? state.offline.entry : null;
   const {
@@ -62,6 +66,13 @@ export function WordPopoverContent({
   const hasMoreZh = zhGroups.length > INITIAL_ZH_GROUP_LIMIT;
   const visibleZhGroups = zhExpanded ? zhGroups : zhGroups.slice(0, INITIAL_ZH_GROUP_LIMIT);
 
+  const defaultDrawerOpen = state.llm.kind === "idle" || state.llm.kind === "error";
+  const isDictDrawerOpen = dictDrawerToggled ?? defaultDrawerOpen;
+  const senseCount = zhGroups.length + allEnItems.length;
+
+  const hideChineseGloss = heuristicGlossMode && !glossRevealed;
+  const fallbackEnglishHint = allEnItems[0]?.def ?? "先结合语境回忆该词含义，再点击揭晓中文释义";
+
   const handleToggleManualCtx = () => {
     setShowManualCtx((prev) => {
       const next = !prev;
@@ -84,7 +95,7 @@ export function WordPopoverContent({
   };
 
   return (
-    <article className="wp-content" aria-label="Word lookup result">
+    <article className="wp-content wp-variant-c" aria-label="Word lookup result">
       <header className="wp-header">
         <div className="wp-headword-row">
           <h1 className="wp-headword">{state.word}</h1>
@@ -136,70 +147,7 @@ export function WordPopoverContent({
         <div className="wp-extra-dict">{renderExtraDictTab(activeDictTabId)}</div>
       ) : (
         <>
-          <section className="wp-context-strip">
-            {state.contextSentence ? (() => {
-              const ctxSentence = state.contextSentence;
-              return (
-                <>
-                  <p className="wp-context-quote">
-                    {contextSegments.map((seg, idx) =>
-                      seg.highlighted ? (
-                        <mark key={idx} className="wp-ctx-mark">
-                          {seg.text}
-                        </mark>
-                      ) : (
-                        <Fragment key={idx}>{seg.text}</Fragment>
-                      ),
-                    )}
-                  </p>
-                  <div className="wp-context-bar">
-                    <span className="wp-context-meta">
-                      {prevLookupText ?? (state.sourceApp ? `来源：${state.sourceApp}` : "")}
-                    </span>
-                    <button
-                      type="button"
-                      className="wp-link-btn"
-                      onClick={() => onAnalyzeContextSentence(ctxSentence)}
-                    >
-                      句型分析此句
-                    </button>
-                  </div>
-                </>
-              );
-            })() : (
-              <div className="wp-context-bar">
-                <span className="wp-context-meta">
-                  {prevLookupText ?? "未捕获原句，当前展示通用释义"}
-                </span>
-                <button
-                  type="button"
-                  className="wp-link-btn"
-                  onClick={handleToggleManualCtx}
-                >
-                  {showManualCtx ? "收起" : "+ 补充原句"}
-                </button>
-              </div>
-            )}
-
-            {showManualCtx ? (
-              <form className="wp-manual-form" onSubmit={handleManualSubmit}>
-                <input
-                  type="text"
-                  className="wp-manual-input"
-                  value={manualCtxDraft}
-                  onFocus={() => onRequestFocus?.()}
-                  onChange={(e) => setManualCtxDraft(e.target.value)}
-                  placeholder="粘贴包含该词的原句以获得语境精讲..."
-                  autoFocus
-                />
-                <button type="submit" className="wp-submit-btn" disabled={!manualCtxDraft.trim()}>
-                  精讲
-                </button>
-              </form>
-            ) : null}
-          </section>
-
-          <section className="wp-section" aria-live="polite">
+          <section className="wp-micro-gloss" aria-live="polite">
             <div className="wp-section-header">
               <span className="wp-section-title">
                 语境精讲
@@ -207,17 +155,24 @@ export function WordPopoverContent({
                   ? ` · ${state.llm.modelLabel}`
                   : ""}
               </span>
-              {state.llm.kind === "streaming" ? (
-                <span className="wp-section-whisper">生成中…</span>
-              ) : state.llm.kind === "ready" ? (
-                <span className="wp-section-whisper">
-                  {state.llm.cached
-                    ? "本地缓存"
-                    : state.llm.latencyMs > 0
-                      ? `${state.llm.latencyMs} ms`
-                      : ""}
-                </span>
-              ) : null}
+              <span className="wp-header-right">
+                {state.llm.kind === "ready" && state.llm.card.senseIndex !== undefined ? (
+                  <span className="wp-sense-idx" title="匹配词典义项序号">
+                    义项 #{state.llm.card.senseIndex}
+                  </span>
+                ) : null}
+                {state.llm.kind === "streaming" ? (
+                  <span className="wp-section-whisper">生成中…</span>
+                ) : state.llm.kind === "ready" ? (
+                  <span className="wp-section-whisper">
+                    {state.llm.cached
+                      ? "本地缓存"
+                      : state.llm.latencyMs > 0
+                        ? `${state.llm.latencyMs} ms`
+                        : ""}
+                  </span>
+                ) : null}
+              </span>
             </div>
 
             {state.llm.kind === "streaming" ? (
@@ -229,17 +184,41 @@ export function WordPopoverContent({
             ) : null}
 
             {state.llm.kind === "ready" ? (
-              <div className="wp-llm-ready">
-                <div className="wp-meaning-line">
-                  {state.llm.card.pos ? (
-                    <span className="wp-pos-badge">{state.llm.card.pos}</span>
-                  ) : null}
-                  <strong className="wp-context-meaning">{state.llm.card.contextMeaning}</strong>
+              hideChineseGloss ? (
+                <div className="wp-heuristic-box">
+                  <div className="wp-meaning-line">
+                    {state.llm.card.pos ? (
+                      <span className="wp-pos-badge">{state.llm.card.pos}</span>
+                    ) : null}
+                    <span className="wp-english-hint">
+                      {state.llm.card.englishHint ?? fallbackEnglishHint}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="wp-reveal-btn"
+                    data-testid="reveal-chinese-gloss"
+                    onClick={() => setGlossRevealed(true)}
+                  >
+                    显示中文释义
+                  </button>
                 </div>
-                {state.llm.card.note ? (
-                  <p className="wp-context-note">{state.llm.card.note}</p>
-                ) : null}
-              </div>
+              ) : (
+                <div className="wp-llm-ready">
+                  <div className="wp-meaning-line">
+                    {state.llm.card.pos ? (
+                      <span className="wp-pos-badge">{state.llm.card.pos}</span>
+                    ) : null}
+                    <strong className="wp-context-meaning">{state.llm.card.contextMeaning}</strong>
+                  </div>
+                  {state.llm.card.englishHint ? (
+                    <p className="wp-english-hint-sub">{state.llm.card.englishHint}</p>
+                  ) : null}
+                  {state.llm.card.note ? (
+                    <p className="wp-context-note">{state.llm.card.note}</p>
+                  ) : null}
+                </div>
+              )
             ) : null}
 
             {state.llm.kind === "fallback" ? (
@@ -272,71 +251,151 @@ export function WordPopoverContent({
             ) : null}
           </section>
 
+          <section className="wp-context-strip">
+            {state.contextSentence ? (
+              (() => {
+                const ctxSentence = state.contextSentence;
+                return (
+                  <>
+                    <p className="wp-context-quote">
+                      {contextSegments.map((seg, idx) =>
+                        seg.highlighted ? (
+                          <mark key={idx} className="wp-ctx-mark">
+                            {seg.text}
+                          </mark>
+                        ) : (
+                          <Fragment key={idx}>{seg.text}</Fragment>
+                        ),
+                      )}
+                    </p>
+                    <div className="wp-context-bar">
+                      <span className="wp-context-meta">
+                        {prevLookupText ?? (state.sourceApp ? `来源：${state.sourceApp}` : "")}
+                      </span>
+                      <button
+                        type="button"
+                        className="wp-link-btn"
+                        onClick={() => onAnalyzeContextSentence(ctxSentence)}
+                      >
+                        句型分析此句
+                      </button>
+                    </div>
+                  </>
+                );
+              })()
+            ) : (
+              <div className="wp-context-bar">
+                <span className="wp-context-meta">
+                  {prevLookupText ?? "未捕获原句，当前展示通用释义"}
+                </span>
+                <button type="button" className="wp-link-btn" onClick={handleToggleManualCtx}>
+                  {showManualCtx ? "收起" : "+ 补充原句"}
+                </button>
+              </div>
+            )}
+
+            {showManualCtx ? (
+              <form className="wp-manual-form" onSubmit={handleManualSubmit}>
+                <input
+                  type="text"
+                  className="wp-manual-input"
+                  value={manualCtxDraft}
+                  onFocus={() => onRequestFocus?.()}
+                  onChange={(e) => setManualCtxDraft(e.target.value)}
+                  placeholder="粘贴包含该词的原句以获得语境精讲..."
+                  autoFocus
+                />
+                <button type="submit" className="wp-submit-btn" disabled={!manualCtxDraft.trim()}>
+                  精讲
+                </button>
+              </form>
+            ) : null}
+          </section>
+
           {offlineEntry ? (
-            <>
-              {allEnItems.length > 0 ? (
-                <section className="wp-section">
-                  <div className="wp-section-header">
-                    <span className="wp-section-title">English</span>
-                  </div>
-                  <ul className="wp-en-sense-list">
-                    {visibleEnItems.map((item, idx) => (
-                      <li key={idx} className="wp-en-sense-item">
-                        {item.pos ? <span className="wp-en-pos">{item.pos}</span> : null}
-                        <span>{item.def}</span>
-                        {hasMoreEn && idx === visibleEnItems.length - 1 ? (
-                          <button
-                            type="button"
-                            className="wp-more-btn"
-                            onClick={() => setEnExpanded((v) => !v)}
-                          >
-                            {enExpanded ? "收起" : "more"}
-                          </button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
+            <section className="wp-drawer" aria-label="Offline dictionary details">
+              <button
+                type="button"
+                className={`wp-drawer-toggle${isDictDrawerOpen ? " is-open" : ""}`}
+                aria-expanded={isDictDrawerOpen}
+                onClick={() => setDictDrawerToggled(!isDictDrawerOpen)}
+              >
+                <span className="wp-drawer-label">
+                  词典释义
+                  {senseCount > 0 ? <span className="wp-drawer-count">{senseCount}</span> : null}
+                </span>
+                <span className="wp-drawer-chevron" aria-hidden="true">
+                  {isDictDrawerOpen ? "收起 ▴" : "展开 ▾"}
+                </span>
+              </button>
 
-              {zhGroups.length > 0 ? (
-                <section className="wp-section">
-                  <div className="wp-section-header">
-                    <span className="wp-section-title">简体中文</span>
-                  </div>
-                  <div className="wp-sense-list">
-                    {visibleZhGroups.map((group, idx) => (
-                      <div key={`${group.pos}-${idx}`} className="wp-sense-row">
-                        <span className="wp-sense-pos">{group.pos || "·"}</span>
-                        <span className="wp-sense-text">
-                          {group.zhSenses.join("；")}
-                          {hasMoreZh && idx === visibleZhGroups.length - 1 ? (
-                            <button
-                              type="button"
-                              className="wp-more-btn"
-                              onClick={() => setZhExpanded((v) => !v)}
-                            >
-                              {zhExpanded ? "收起" : "more"}
-                            </button>
-                          ) : null}
-                        </span>
+              {isDictDrawerOpen ? (
+                <div className="wp-drawer-body">
+                  {allEnItems.length > 0 ? (
+                    <div className="wp-section">
+                      <div className="wp-section-header">
+                        <span className="wp-section-title">English</span>
                       </div>
-                    ))}
-                  </div>
-                </section>
-              ) : null}
+                      <ul className="wp-en-sense-list">
+                        {visibleEnItems.map((item, idx) => (
+                          <li key={idx} className="wp-en-sense-item">
+                            {item.pos ? <span className="wp-en-pos">{item.pos}</span> : null}
+                            <span>{item.def}</span>
+                            {hasMoreEn && idx === visibleEnItems.length - 1 ? (
+                              <button
+                                type="button"
+                                className="wp-more-btn"
+                                onClick={() => setEnExpanded((v) => !v)}
+                              >
+                                {enExpanded ? "收起" : "more"}
+                              </button>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
 
-              {inflections.length > 0 ? (
-                <div className="wp-exchange-strip" aria-label="Word forms">
-                  {inflections.map((inf) => (
-                    <span key={inf.code} className="wp-exchange-item">
-                      {inf.label}
-                      <strong>{inf.value}</strong>
-                    </span>
-                  ))}
+                  {zhGroups.length > 0 ? (
+                    <div className="wp-section">
+                      <div className="wp-section-header">
+                        <span className="wp-section-title">简体中文</span>
+                      </div>
+                      <div className="wp-sense-list">
+                        {visibleZhGroups.map((group, idx) => (
+                          <div key={`${group.pos}-${idx}`} className="wp-sense-row">
+                            <span className="wp-sense-pos">{group.pos || "·"}</span>
+                            <span className="wp-sense-text">
+                              {group.zhSenses.join("；")}
+                              {hasMoreZh && idx === visibleZhGroups.length - 1 ? (
+                                <button
+                                  type="button"
+                                  className="wp-more-btn"
+                                  onClick={() => setZhExpanded((v) => !v)}
+                                >
+                                  {zhExpanded ? "收起" : "more"}
+                                </button>
+                              ) : null}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {inflections.length > 0 ? (
+                    <div className="wp-exchange-strip" aria-label="Word forms">
+                      {inflections.map((inf) => (
+                        <span key={inf.code} className="wp-exchange-item">
+                          {inf.label}
+                          <strong>{inf.value}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
-            </>
+            </section>
           ) : dictStatus.kind === "downloading" ? (
             <div className="wp-dict-box">
               <div>

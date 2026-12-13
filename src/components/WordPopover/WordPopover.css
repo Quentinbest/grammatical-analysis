@@ -667,3 +667,133 @@
   color: #ffffff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
 }
+
+.wp-variant-c {
+  gap: 10px;
+}
+
+.wp-micro-gloss {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(96, 165, 250, 0.10);
+  border: 1px solid rgba(96, 165, 250, 0.24);
+}
+
+.wp-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wp-sense-idx {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #93c5fd;
+  background: rgba(96, 165, 250, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.34);
+  border-radius: 999px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.wp-heuristic-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wp-english-hint {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.wp-english-hint-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(191, 219, 254, 0.86);
+}
+
+.wp-reveal-btn {
+  appearance: none;
+  align-self: flex-start;
+  border: 1px solid rgba(96, 165, 250, 0.44);
+  background: rgba(59, 130, 246, 0.24);
+  color: #eff6ff;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.wp-reveal-btn:hover {
+  background: rgba(59, 130, 246, 0.38);
+  border-color: rgba(147, 197, 253, 0.68);
+}
+
+.wp-drawer {
+  display: flex;
+  flex-direction: column;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+
+.wp-drawer-toggle {
+  appearance: none;
+  border: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.84);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.wp-drawer-toggle:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+.wp-drawer-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wp-drawer-count {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.64);
+  background: rgba(255, 255, 255, 0.10);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.wp-drawer-chevron {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.wp-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 11px 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}

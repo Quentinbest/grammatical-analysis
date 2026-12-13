@@ -15,7 +15,7 @@ use crate::storage::{ImportedDictRecord, Storage};
 
 pub use assets::{
     group_dropped_mdx_files, guess_mime_type, normalize_mdd_key, pair_dropped_mdx_files,
-    GroupedMdictPaths,
+    strip_mdict_html_to_plain_text, GroupedMdictPaths,
 };
 use assets::read_sibling_mdx_asset;
 use index::{build_sqlite_index_with_progress, mdd_index_path, SqliteMdictReader};
@@ -369,6 +369,41 @@ impl MdictRegistry {
         }))
     }
 
+    pub fn lookup_first_enabled_plain_text(
+        &self,
+        word: &str,
+        max_chars: usize,
+    ) -> Result<Option<(String, String)>, DictError> {
+        let trimmed = word.trim();
+        if trimmed.is_empty() || max_chars == 0 {
+            return Ok(None);
+        }
+        let guard = self.loaded.read().map_err(|_| DictError::LockPoisoned)?;
+        let mut enabled: Vec<&LoadedMdict> = guard
+            .values()
+            .filter(|entry| entry.record.enabled)
+            .collect();
+        enabled.sort_by(|a, b| {
+            a.record
+                .sort_order
+                .cmp(&b.record.sort_order)
+                .then_with(|| a.record.created_at.cmp(&b.record.created_at))
+                .then_with(|| a.record.id.cmp(&b.record.id))
+        });
+
+        for entry in enabled {
+            let mut reader = entry.mdx.lock().map_err(|_| DictError::LockPoisoned)?;
+            if let Some((headword, html)) = reader.lookup_html_with_redirect(trimmed)? {
+                let plain = strip_mdict_html_to_plain_text(&html, Some(&headword));
+                if !plain.is_empty() {
+                    let truncated: String = plain.chars().take(max_chars).collect();
+                    return Ok(Some((entry.record.title.clone(), truncated)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn read_mdd_asset(
         &self,
         dict_id: &str,
@@ -716,6 +751,47 @@ mod tests {
 
         let err = parse_mdict_file(&bad_mdx).err().expect("must return Err");
         assert!(matches!(err, DictError::InvalidDatabase(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strips_mdict_style_script_sound_and_headword_ipa_into_plain_text() {
+        let html = r#"
+            <style>.hw { font-weight: bold; }</style>
+            <script>window.playAudio = function() {};</script>
+            <div class="entry">
+                <span class="hw">sanction</span>
+                <span class="ipa">BrE /ˈsæŋkʃn/ NAmE /ˈsæŋkʃn/</span>
+                <a class="audio" href="sound://sanction_uk.mp3">UK</a>
+                <p>1. official permission &amp; approval &mdash; formal.</p>
+                <p>2. a penalty for disobeying a rule.</p>
+            </div>
+        "#;
+        let plain = strip_mdict_html_to_plain_text(html, Some("sanction"));
+        assert!(!plain.contains("font-weight"));
+        assert!(!plain.contains("playAudio"));
+        assert!(!plain.contains("sound://"));
+        assert!(!plain.contains("ˈsæŋkʃn"));
+        assert!(plain.starts_with("1. official permission & approval — formal."));
+        assert!(plain.contains("2. a penalty for disobeying a rule."));
+
+        let dir = std::env::temp_dir().join(format!("ga-mdict-plain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mdx_path = dir.join("oald_plain.mdx");
+        write_test_v12_mdx(&mdx_path, &[("sanction", html)]);
+
+        let storage = Storage::open_in_memory().unwrap();
+        let registry = MdictRegistry::new(dir.join("idx"));
+        let _ = registry.import_mdx(&storage, &mdx_path, None).unwrap();
+
+        let (title, text) = registry
+            .lookup_first_enabled_plain_text("sanction", 60)
+            .unwrap()
+            .expect("plain text lookup");
+        assert_eq!(title, "Test OALD");
+        assert!(text.chars().count() <= 60);
+        assert!(text.starts_with("1. official permission & approval"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
