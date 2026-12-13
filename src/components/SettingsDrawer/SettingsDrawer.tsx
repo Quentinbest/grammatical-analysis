@@ -312,6 +312,7 @@ export function SettingsDrawer({
     setStatusMessage(null);
     setErrorMessage(null);
     if (!isTauriRuntime()) {
+      setMainWindowSizePreset(readStoredMainWindowSizePreset());
       const onStorage = (event: StorageEvent) => {
         if (
           event.key === MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY &&

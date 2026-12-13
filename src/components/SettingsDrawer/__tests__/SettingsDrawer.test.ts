@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionId, CustomAction, ProviderConfig, ProviderId } from "../../../domain/types.ts";
+import { MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY } from "../../../domain/windowAppearance.ts";
 
 const invokeMock = vi.fn();
 const listenMock = vi.fn();
@@ -639,5 +640,67 @@ describe("SettingsDrawer and App regressions", () => {
     expect(invokeMock).toHaveBeenCalledWith("set_main_window_size_preset", { preset: "max" });
     expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
     expect(buttons[2]?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("re-reads stored main window size preset when reopened in non-Tauri mode", async () => {
+    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    const originalLocalStorage = Object.getOwnPropertyDescriptor(window, "localStorage");
+    const store = new Map<string, string>();
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      writable: true,
+      value: {
+        get length() {
+          return store.size;
+        },
+        clear: () => store.clear(),
+        getItem: (key: string) => store.get(key) ?? null,
+        key: (index: number) => Array.from(store.keys())[index] ?? null,
+        removeItem: (key: string) => store.delete(key),
+        setItem: (key: string, value: string) => store.set(key, String(value)),
+      } satisfies Storage,
+    });
+
+    try {
+      window.localStorage.setItem(MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY, "single");
+
+      const baseProps = {
+        theme: "oxford-navy" as const,
+        providers: [],
+        configuredKeyRefs: [],
+        actions: [],
+        history: [],
+        onClose: () => {},
+        onSaveProvider: async () => {},
+        onSaveAction: async () => {},
+        onSelectHistory: () => {},
+        onRefreshHistory: async () => {},
+      };
+
+      await act(async () => {
+        root.render(createElement(SettingsDrawer, { ...baseProps, isOpen: false }));
+      });
+      await flushMicrotasks();
+
+      window.localStorage.setItem(MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY, "max");
+
+      await act(async () => {
+        root.render(createElement(SettingsDrawer, { ...baseProps, isOpen: true }));
+      });
+      await flushMicrotasks();
+
+      const buttons = Array.from(
+        container.querySelectorAll('[role="group"][aria-label="Main window size preset"] button'),
+      );
+      expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
+      expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
+      expect(buttons[2]?.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      if (originalLocalStorage) {
+        Object.defineProperty(window, "localStorage", originalLocalStorage);
+      } else {
+        Reflect.deleteProperty(window, "localStorage");
+      }
+    }
   });
 });
