@@ -320,4 +320,50 @@ describe("useWordFollowup", () => {
     });
     expect(container.textContent).not.toContain("stale bleed");
   });
+
+  it("generates strictly distinct requestIds across unmount and remount with the same prefix", async () => {
+    const requestIds: string[] = [];
+
+    const transport: WordFollowupTransport = {
+      async runWordFollowup(params) {
+        requestIds.push(params.requestId);
+      },
+      async cancelWordFollowup() {},
+    };
+
+    let hookApi: ReturnType<typeof useWordFollowup> | null = null;
+    function Harness({ scopeKey }: { readonly scopeKey: string }) {
+      const api = useWordFollowup({
+        scopeKey,
+        transport,
+        requestIdPrefix: "word-fu-wp-",
+      });
+      hookApi = api;
+      return createElement("div", null, api.state.kind);
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness, { scopeKey: "word-req-1" }));
+    });
+    await act(async () => {
+      void hookApi!.ask({ word: "sanction", question: "近义词辨析" });
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+
+    await act(async () => {
+      root.render(createElement(Harness, { scopeKey: "word-req-2" }));
+    });
+    await act(async () => {
+      void hookApi!.ask({ word: "ephemeral", question: "固定搭配" });
+    });
+
+    expect(requestIds).toHaveLength(2);
+    expect(requestIds[0]!.startsWith("word-fu-wp-")).toBe(true);
+    expect(requestIds[1]!.startsWith("word-fu-wp-")).toBe(true);
+    expect(requestIds[0]).not.toBe(requestIds[1]);
+  });
 });

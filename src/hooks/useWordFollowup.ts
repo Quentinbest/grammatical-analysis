@@ -63,6 +63,8 @@ const DEFAULT_WORD_FOLLOWUP_TRANSPORT: WordFollowupTransport = {
   },
 };
 
+let nextFollowupSeq = 0;
+
 export function useWordFollowup(options: UseWordFollowupOptions = {}) {
   const transport = options.transport ?? DEFAULT_WORD_FOLLOWUP_TRANSPORT;
   const requestIdPrefix = options.requestIdPrefix ?? "word-fu-";
@@ -70,7 +72,6 @@ export function useWordFollowup(options: UseWordFollowupOptions = {}) {
 
   const [state, setState] = useState<WordFollowupState>({ kind: "idle" });
   const activeRequestIdRef = useRef<string | null>(null);
-  const counterRef = useRef(0);
   const transportRef = useRef(transport);
   transportRef.current = transport;
   const prevScopeKeyRef = useRef(scopeKey);
@@ -110,8 +111,8 @@ export function useWordFollowup(options: UseWordFollowupOptions = {}) {
         void transportRef.current.cancelWordFollowup(prevId).catch(() => {});
       }
 
-      counterRef.current += 1;
-      const requestId = `${requestIdPrefix}${counterRef.current}`;
+      nextFollowupSeq += 1;
+      const requestId = `${requestIdPrefix}${nextFollowupSeq}`;
       activeRequestIdRef.current = requestId;
       let receivedTerminal = false;
 
