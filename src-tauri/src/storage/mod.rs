@@ -16,6 +16,7 @@ pub const PHASE2_WORD_LOOKUP_MIGRATION_SQL: &str =
 pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/default-providers.json");
 
 pub const PREF_WORD_LOOKUP_PROVIDER_ID: &str = "word_lookup_provider_id";
+pub const PREF_SELECTED_PROVIDER_ID: &str = "selected_provider_id";
 pub const PREF_PRIVACY_BLACKLIST_APPS: &str = "privacy_blacklist_apps";
 pub const PREF_HEURISTIC_GLOSS_MODE: &str = "heuristic_gloss_mode";
 pub const OFFLINE_ONLY_PROVIDER_SENTINEL: &str = "__offline_only__";
@@ -1021,6 +1022,25 @@ impl Storage {
             .get_preference(PREF_WORD_LOOKUP_PROVIDER_ID)?
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty()))
+    }
+
+    pub fn get_selected_provider_id(&self) -> Result<Option<String>, StorageError> {
+        Ok(self
+            .get_preference(PREF_SELECTED_PROVIDER_ID)?
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty()))
+    }
+
+    pub fn set_selected_provider_id(
+        &self,
+        provider_id: Option<&str>,
+    ) -> Result<Option<String>, StorageError> {
+        let cleaned = provider_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        self.set_preference(PREF_SELECTED_PROVIDER_ID, cleaned.as_deref().unwrap_or(""))?;
+        Ok(cleaned)
     }
 
     pub fn get_heuristic_gloss_mode(&self) -> Result<bool, StorageError> {

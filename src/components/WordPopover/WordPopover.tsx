@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type MouseEvent, useCallback, useEffect, useRef } from "react";
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { WordLookupTriggerEvent } from "../../domain/wordLookup.ts";
 import { useExtraDictTabs } from "../../hooks/useExtraDictTabs.tsx";
 import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
@@ -63,12 +63,57 @@ export function hasNonEmptySelection(container: HTMLElement | null): boolean {
   return false;
 }
 
+const PREF_SELECTED_PROVIDER_ID = "selected_provider_id";
+
+function normalizeProviderId(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : null;
+}
+
 export function WordPopover() {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const shadowDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const wordLookup = useWordLookup({ requestIdPrefix: "wp-req-" });
   const { enabled: heuristicGlossMode } = useHeuristicGlossMode();
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    let active = true;
+    let unlistenPrefs: (() => void) | null = null;
+
+    void invoke<string | null>("get_selected_provider_id")
+      .then((id) => {
+        if (active) {
+          setSelectedProviderId(normalizeProviderId(id));
+        }
+      })
+      .catch(() => {});
+
+    void listen<{ readonly key?: string; readonly value?: string }>(
+      "preferences://updated",
+      (event) => {
+        if (!active || event.payload?.key !== PREF_SELECTED_PROVIDER_ID) {
+          return;
+        }
+        setSelectedProviderId(normalizeProviderId(event.payload.value));
+      },
+    ).then((fn) => {
+      if (active) {
+        unlistenPrefs = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      unlistenPrefs?.();
+    };
+  }, []);
 
   const activeWord = wordLookup.state.kind === "active" ? wordLookup.state.word : null;
   const activeRequestId = wordLookup.state.kind === "active" ? wordLookup.state.requestId : null;
@@ -255,6 +300,7 @@ export function WordPopover() {
             dictStatus={wordLookup.dictStatus}
             activeDictTabId={effectiveTabId}
             heuristicGlossMode={heuristicGlossMode}
+            providerId={selectedProviderId}
             onSpeak={handleSpeak}
             onRetryLlm={() => {
               if (wordLookup.state.kind === "active") {

@@ -12,7 +12,8 @@ use crate::word_lookup::{
     build_word_followup_prompt, build_word_lookup_prompt, extract_note_and_lemma_from_json,
     resolve_word_followup_provider_id, resolve_word_lookup_provider_id, DictionaryAnchors,
     RunWordFollowupInput, RunWordLookupInput, WordFollowupStreamEvent, WordLookupStreamEvent,
-    MAX_DICTIONARY_ANCHOR_CHARS, WORD_FOLLOWUP_REQUEST_PREFIX,
+    MAX_DICTIONARY_ANCHOR_CHARS, WORD_FOLLOWUP_MAIN_REQUEST_PREFIX,
+    WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX, WORD_FOLLOWUP_REQUEST_PREFIX,
 };
 
 use super::state::{provider_model_name, resolve_api_key, AppState, InFlightGuard};
@@ -329,15 +330,51 @@ pub(crate) fn normalize_followup_request_id(request_id: &str) -> String {
     }
 }
 
+pub(crate) fn followup_cancellation_prefix(normalized_request_id: &str) -> &'static str {
+    if normalized_request_id.starts_with(WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX) {
+        WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX
+    } else if normalized_request_id.starts_with(WORD_FOLLOWUP_MAIN_REQUEST_PREFIX) {
+        WORD_FOLLOWUP_MAIN_REQUEST_PREFIX
+    } else {
+        WORD_FOLLOWUP_REQUEST_PREFIX
+    }
+}
+
 pub(crate) fn register_word_followup_token(
     state: &AppState,
     raw_request_id: &str,
 ) -> (String, CancellationToken) {
     let request_id = normalize_followup_request_id(raw_request_id);
-    state.cancel_word_in_flight_prefix(WORD_FOLLOWUP_REQUEST_PREFIX);
+    let cancel_prefix = followup_cancellation_prefix(&request_id);
+    state.cancel_word_in_flight_prefix(cancel_prefix);
     let cancel = CancellationToken::new();
     state.register_word_in_flight(&request_id, cancel.clone());
     (request_id, cancel)
+}
+
+pub(crate) fn resolve_followup_provider_from_storage(
+    storage: &crate::storage::Storage,
+    requested_provider_id: Option<&str>,
+) -> Option<String> {
+    let provider_ids: Vec<String> = storage
+        .list_providers()
+        .ok()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| match p {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id,
+        })
+        .collect();
+    let persisted_provider_id = storage
+        .get_selected_provider_id()
+        .ok()
+        .flatten()
+        .filter(|id| provider_ids.iter().any(|existing| existing == id));
+    let first_configured_provider_id = provider_ids.into_iter().next();
+    let fallback_provider_id = persisted_provider_id.or(first_configured_provider_id);
+    resolve_word_followup_provider_id(requested_provider_id, fallback_provider_id.as_deref())
 }
 
 #[tauri::command]
@@ -380,20 +417,9 @@ pub async fn run_word_followup(
         return Ok(());
     }
 
-    let default_provider_id = state
-        .storage
-        .list_providers()
-        .ok()
-        .and_then(|list| list.into_iter().next())
-        .map(|p| match p {
-            ProviderConfig::Ollama { id, .. }
-            | ProviderConfig::OpenaiCompatible { id, .. }
-            | ProviderConfig::Anthropic { id, .. } => id,
-        });
-    let Some(provider_id) = resolve_word_followup_provider_id(
-        request.provider_id.as_deref(),
-        default_provider_id.as_deref(),
-    ) else {
+    let Some(provider_id) =
+        resolve_followup_provider_from_storage(&state.storage, request.provider_id.as_deref())
+    else {
         let msg = "no LLM provider configured for follow-up".to_string();
         let _ = channel.send(WordFollowupStreamEvent::Failed {
             code: "provider-not-found".into(),

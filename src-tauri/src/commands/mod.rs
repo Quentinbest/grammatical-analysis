@@ -181,4 +181,83 @@ mod tests {
             r#"{"word":"sanction","context_meaning":"批准"}"#
         );
     }
+
+    #[test]
+    fn word_followup_cancellation_is_window_scoped_between_popover_and_main() {
+        let storage = Arc::new(Storage::open_in_memory().expect("in-memory db"));
+        let state = AppState::new(storage);
+
+        let (main1_id, main1_token) =
+            super::word::register_word_followup_token(&state, "word-fu-main-1");
+        assert_eq!(main1_id, "word-fu-main-1");
+        assert!(!main1_token.is_cancelled());
+
+        let (wp2_id, wp2_token) =
+            super::word::register_word_followup_token(&state, "word-fu-wp-2");
+        assert_eq!(wp2_id, "word-fu-wp-2");
+        assert!(!main1_token.is_cancelled());
+        assert!(!wp2_token.is_cancelled());
+
+        let (wp3_id, wp3_token) =
+            super::word::register_word_followup_token(&state, "word-fu-wp-3");
+        assert_eq!(wp3_id, "word-fu-wp-3");
+        assert!(wp2_token.is_cancelled());
+        assert!(!wp3_token.is_cancelled());
+        assert!(!main1_token.is_cancelled());
+
+        let (main2_id, main2_token) =
+            super::word::register_word_followup_token(&state, "word-fu-main-2");
+        assert_eq!(main2_id, "word-fu-main-2");
+        assert!(main1_token.is_cancelled());
+        assert!(!main2_token.is_cancelled());
+        assert!(!wp3_token.is_cancelled());
+    }
+
+    #[test]
+    fn word_followup_falls_back_to_persisted_selected_provider_when_request_provider_is_none() {
+        let storage = Storage::open_in_memory().expect("in-memory db");
+        let providers = storage.list_providers().expect("list default providers");
+        assert!(providers.len() >= 2, "expected at least 2 seeded providers");
+        let first_id = match &providers[0] {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id.clone(),
+        };
+        let second_id = match &providers[1] {
+            ProviderConfig::Ollama { id, .. }
+            | ProviderConfig::OpenaiCompatible { id, .. }
+            | ProviderConfig::Anthropic { id, .. } => id.clone(),
+        };
+
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, None).as_deref(),
+            Some(first_id.as_str())
+        );
+
+        let saved = storage
+            .set_selected_provider_id(Some(&second_id))
+            .expect("persist selected provider");
+        assert_eq!(saved.as_deref(), Some(second_id.as_str()));
+        assert_eq!(
+            storage.get_selected_provider_id().expect("read selected").as_deref(),
+            Some(second_id.as_str())
+        );
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, None).as_deref(),
+            Some(second_id.as_str())
+        );
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, Some(&first_id))
+                .as_deref(),
+            Some(first_id.as_str())
+        );
+
+        storage
+            .set_selected_provider_id(Some("prov-deleted"))
+            .expect("persist stale provider");
+        assert_eq!(
+            super::word::resolve_followup_provider_from_storage(&storage, None).as_deref(),
+            Some(first_id.as_str())
+        );
+    }
 }

@@ -339,6 +339,8 @@ pub fn run() {
             commands::list_word_lookup_contexts,
             commands::get_app_preferences,
             commands::set_app_preference,
+            commands::get_selected_provider_id,
+            commands::set_selected_provider_id,
             commands::get_privacy_blacklist,
             commands::set_privacy_blacklist,
             commands::list_imported_dictionaries,

@@ -43,12 +43,19 @@ export function useAppDataSync({ onHistoryLoadError }: UseAppDataSyncOptions) {
   const [actions, setActions] = useState<readonly CustomAction[]>(buildFallbackActions);
   const [history, setHistory] = useState<readonly HistoryEntry[]>([]);
   const [wordLookups, setWordLookups] = useState<readonly WordLookupEntry[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState<ProviderId | null>(
+  const [selectedProviderId, setSelectedProviderIdState] = useState<ProviderId | null>(
     () => buildDefaultProviders()[0]?.id ?? null,
   );
   const [selectedActionId, setSelectedActionId] = useState<ActionId | null>(
     () => buildFallbackActions()[0]?.id ?? null,
   );
+
+  const setSelectedProviderId = useCallback((next: ProviderId | null) => {
+    setSelectedProviderIdState(next);
+    if (isTauriRuntime()) {
+      void invoke("set_selected_provider_id", { providerId: next }).catch(() => {});
+    }
+  }, []);
 
   const wordLookupRefreshSeqRef = useRef(0);
 
@@ -108,29 +115,46 @@ export function useAppDataSync({ onHistoryLoadError }: UseAppDataSyncOptions) {
       invoke<HistoryEntry[]>("list_history", { limit: 50, offset: 0 }),
       invoke<string[]>("list_api_key_refs"),
       invoke<WordLookupEntry[]>("list_word_lookups", { limit: 0, offset: 0 }),
+      invoke<string | null>("get_selected_provider_id").catch(() => null),
     ])
-      .then(([loadedProviders, loadedActions, loadedHistory, loadedRefs, loadedWordLookups]) => {
-        if (cancelled) {
-          return;
-        }
-        setProviders(loadedProviders);
-        setActions(loadedActions);
-        setHistory(loadedHistory);
-        setConfiguredKeyRefs(loadedRefs);
-        setWordLookups(loadedWordLookups);
-        const firstProvider = loadedProviders[0];
-        if (firstProvider) {
-          setSelectedProviderId((prev) =>
-            prev && loadedProviders.some((p) => p.id === prev) ? prev : firstProvider.id,
-          );
-        }
-        const firstAction = loadedActions[0];
-        if (firstAction) {
-          setSelectedActionId((prev) =>
-            prev && loadedActions.some((a) => a.id === prev) ? prev : firstAction.id,
-          );
-        }
-      })
+      .then(
+        ([
+          loadedProviders,
+          loadedActions,
+          loadedHistory,
+          loadedRefs,
+          loadedWordLookups,
+          savedProviderId,
+        ]) => {
+          if (cancelled) {
+            return;
+          }
+          setProviders(loadedProviders);
+          setActions(loadedActions);
+          setHistory(loadedHistory);
+          setConfiguredKeyRefs(loadedRefs);
+          setWordLookups(loadedWordLookups);
+          const persistedProvider = savedProviderId
+            ? loadedProviders.find((p) => p.id === savedProviderId)
+            : undefined;
+          const firstProvider = loadedProviders[0];
+          if (persistedProvider) {
+            setSelectedProviderIdState(persistedProvider.id);
+          } else if (firstProvider) {
+            setSelectedProviderIdState((prev) =>
+              prev && loadedProviders.some((p) => p.id === prev) ? prev : firstProvider.id,
+            );
+          } else {
+            setSelectedProviderIdState(null);
+          }
+          const firstAction = loadedActions[0];
+          if (firstAction) {
+            setSelectedActionId((prev) =>
+              prev && loadedActions.some((a) => a.id === prev) ? prev : firstAction.id,
+            );
+          }
+        },
+      )
       .catch(() => {});
 
     return () => {
@@ -186,29 +210,32 @@ export function useAppDataSync({ onHistoryLoadError }: UseAppDataSyncOptions) {
     [actions, selectedActionId],
   );
 
-  const handleSaveProvider = useCallback(async (config: ProviderConfig, apiKey?: string) => {
-    if (isTauriRuntime()) {
-      await invoke("upsert_provider", { config });
-      if (apiKey !== undefined && config.kind !== "ollama" && config.apiKeyRef.trim().length > 0) {
-        await invoke("set_api_key", {
-          keyRef: config.apiKeyRef.trim(),
-          secretValue: apiKey,
+  const handleSaveProvider = useCallback(
+    async (config: ProviderConfig, apiKey?: string) => {
+      if (isTauriRuntime()) {
+        await invoke("upsert_provider", { config });
+        if (apiKey !== undefined && config.kind !== "ollama" && config.apiKeyRef.trim().length > 0) {
+          await invoke("set_api_key", {
+            keyRef: config.apiKeyRef.trim(),
+            secretValue: apiKey,
+          });
+        }
+        const [loadedProviders, loadedRefs] = await Promise.all([
+          invoke<ProviderConfig[]>("list_providers"),
+          invoke<string[]>("list_api_key_refs"),
+        ]);
+        setProviders(loadedProviders);
+        setConfiguredKeyRefs(loadedRefs);
+      } else {
+        setProviders((prev) => {
+          const exists = prev.some((p) => p.id === config.id);
+          return exists ? prev.map((p) => (p.id === config.id ? config : p)) : [...prev, config];
         });
       }
-      const [loadedProviders, loadedRefs] = await Promise.all([
-        invoke<ProviderConfig[]>("list_providers"),
-        invoke<string[]>("list_api_key_refs"),
-      ]);
-      setProviders(loadedProviders);
-      setConfiguredKeyRefs(loadedRefs);
-    } else {
-      setProviders((prev) => {
-        const exists = prev.some((p) => p.id === config.id);
-        return exists ? prev.map((p) => (p.id === config.id ? config : p)) : [...prev, config];
-      });
-    }
-    setSelectedProviderId(config.id);
-  }, []);
+      setSelectedProviderId(config.id);
+    },
+    [setSelectedProviderId],
+  );
 
   const handleSaveAction = useCallback(async (action: CustomAction) => {
     if (isTauriRuntime()) {

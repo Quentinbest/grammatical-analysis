@@ -7,6 +7,7 @@ use crate::storage::{PreviousWordLookup, OFFLINE_ONLY_PROVIDER_SENTINEL};
 pub const DICT_DOWNLOAD_PROGRESS_EVENT: &str = "dict://download-progress";
 pub const MAX_DICTIONARY_ANCHOR_CHARS: usize = 600;
 pub const WORD_FOLLOWUP_REQUEST_PREFIX: &str = "word-fu-";
+pub const WORD_FOLLOWUP_MAIN_REQUEST_PREFIX: &str = "word-fu-main-";
 pub const WORD_FOLLOWUP_POPOVER_REQUEST_PREFIX: &str = "word-fu-wp-";
 
 pub const WORD_FOLLOWUP_SYSTEM_PROMPT: &str = r#"You are a concise, authoritative English language tutor answering a learner's follow-up question about an English word or phrase in context.
