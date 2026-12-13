@@ -366,6 +366,7 @@ export function App() {
         windowMaterial={windowMaterial}
         onChangeWindowMaterial={setWindowMaterial}
         providers={data.providers}
+        selectedProviderId={data.selectedProviderId}
         configuredKeyRefs={data.configuredKeyRefs}
         actions={data.actions}
         history={data.history}

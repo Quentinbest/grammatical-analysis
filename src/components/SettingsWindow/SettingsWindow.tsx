@@ -7,7 +7,9 @@ import {
   type CardTheme,
   type CustomAction,
   type ProviderConfig,
+  type ProviderId,
   isCardTheme,
+  isProviderId,
 } from "../../domain/types.ts";
 import {
   THEME_STORAGE_KEY,
@@ -29,6 +31,7 @@ export function SettingsWindow() {
   const [theme, setTheme] = useState<CardTheme>(readStoredTheme);
   const [windowMaterial, setWindowMaterial] = useState<WindowMaterial>(readStoredWindowMaterial);
   const [providers, setProviders] = useState<readonly ProviderConfig[]>(buildDefaultProviders);
+  const [selectedProviderId, setSelectedProviderId] = useState<ProviderId | null>(null);
   const [configuredKeyRefs, setConfiguredKeyRefs] = useState<readonly string[]>([]);
   const [actions, setActions] = useState<readonly CustomAction[]>([]);
   const [history, setHistory] = useState<readonly HistoryEntry[]>([]);
@@ -37,18 +40,24 @@ export function SettingsWindow() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [provs, keyRefs, acts, hist, lookups] = await Promise.all([
+      const [provs, keyRefs, acts, hist, lookups, savedProviderId] = await Promise.all([
         invoke<ProviderConfig[]>("list_providers"),
         invoke<string[]>("list_api_key_refs"),
         invoke<CustomAction[]>("list_actions"),
         invoke<HistoryEntry[]>("list_history", { limit: 100, offset: 0 }),
         invoke<WordLookupEntry[]>("list_word_lookups", { limit: 0, offset: 0 }),
+        invoke<string | null>("get_selected_provider_id").catch(() => null),
       ]);
       setProviders(provs);
       setConfiguredKeyRefs(keyRefs);
       setActions(acts);
       setHistory(hist);
       setWordLookups(lookups);
+      const matched =
+        savedProviderId && isProviderId(savedProviderId)
+          ? provs.find((p) => p.id === savedProviderId)
+          : undefined;
+      setSelectedProviderId(matched ? matched.id : (provs[0]?.id ?? null));
     } catch {}
   }, []);
 
@@ -82,6 +91,7 @@ export function SettingsWindow() {
     let active = true;
     let unlistenDrop: (() => void) | null = null;
     let unlistenRefresh: (() => void) | null = null;
+    let unlistenPreferences: (() => void) | null = null;
 
     try {
       void getCurrentWebview()
@@ -124,10 +134,31 @@ export function SettingsWindow() {
       }
     });
 
+    void listen("preferences://updated", () => {
+      if (!active) {
+        return;
+      }
+      void invoke<string | null>("get_selected_provider_id")
+        .then((savedId) => {
+          if (!active) {
+            return;
+          }
+          setSelectedProviderId(savedId && isProviderId(savedId) ? savedId : null);
+        })
+        .catch(() => {});
+    }).then((fn) => {
+      if (active) {
+        unlistenPreferences = fn;
+      } else {
+        fn();
+      }
+    });
+
     return () => {
       active = false;
       unlistenDrop?.();
       unlistenRefresh?.();
+      unlistenPreferences?.();
     };
   }, [loadAll]);
 
@@ -179,6 +210,7 @@ export function SettingsWindow() {
       windowMaterial={windowMaterial}
       onChangeWindowMaterial={setWindowMaterial}
       providers={providers}
+      selectedProviderId={selectedProviderId ?? providers[0]?.id ?? null}
       configuredKeyRefs={configuredKeyRefs}
       actions={actions}
       history={history}

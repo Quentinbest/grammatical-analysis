@@ -1,3 +1,5 @@
+pub mod fsrs;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -8,11 +10,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::domain::types::{CustomAction, ProviderConfig, RenderMode};
+pub use fsrs::{word_card_id, FsrsCardState, FsrsRating, MS_PER_DAY, WORD_CARD_PREFIX};
 
 pub const INIT_MIGRATION_SQL: &str = include_str!("../../migrations/001_init.sql");
 pub const WORD_LOOKUP_MIGRATION_SQL: &str = include_str!("../../migrations/002_word_lookup.sql");
 pub const PHASE2_WORD_LOOKUP_MIGRATION_SQL: &str =
     include_str!("../../migrations/003_phase2_word_lookup.sql");
+pub const VOCAB_REVIEW_MIGRATION_SQL: &str =
+    include_str!("../../migrations/004_vocab_review.sql");
 pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/default-providers.json");
 
 pub const PREF_WORD_LOOKUP_PROVIDER_ID: &str = "word_lookup_provider_id";
@@ -128,6 +133,22 @@ pub struct WordLookupContextEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WordLookupWithContexts {
+    #[serde(flatten)]
+    pub entry: WordLookupEntry,
+    pub contexts: Vec<WordLookupContextEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DueReviewWord {
+    #[serde(flatten)]
+    pub entry: WordLookupEntry,
+    pub fsrs: FsrsCardState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PreviousWordLookup {
     pub source_app: String,
     pub last_seen_at: i64,
@@ -215,6 +236,7 @@ impl Storage {
         conn.execute_batch(INIT_MIGRATION_SQL)?;
         conn.execute_batch(WORD_LOOKUP_MIGRATION_SQL)?;
         conn.execute_batch(PHASE2_WORD_LOOKUP_MIGRATION_SQL)?;
+        conn.execute_batch(VOCAB_REVIEW_MIGRATION_SQL)?;
         Self::backfill_v030_contexts_once(&conn)?;
         Ok(())
     }
@@ -881,8 +903,261 @@ impl Storage {
 
     pub fn delete_word_lookup(&self, id: &str) -> Result<bool, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let word_lower: Option<String> = conn
+            .query_row(
+                "SELECT word_lower FROM word_lookups WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
         let affected = conn.execute("DELETE FROM word_lookups WHERE id = ?1", params![id])?;
+        if let Some(wl) = word_lower {
+            let card_id = word_card_id(&wl);
+            conn.execute("DELETE FROM fsrs_state WHERE card_id = ?1", params![card_id])?;
+        }
         Ok(affected > 0)
+    }
+
+    pub fn list_blindspot_word_lookups(
+        &self,
+        min_count: u32,
+        limit: u32,
+    ) -> Result<Vec<WordLookupEntry>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let effective_limit = if limit == 0 { -1i64 } else { i64::from(limit) };
+        let mut stmt = conn.prepare(
+            "SELECT id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+             FROM word_lookups
+             WHERE lookup_count >= ?1
+             ORDER BY lookup_count DESC, last_looked_up_at DESC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![i64::from(min_count.max(1)), effective_limit], |row| {
+            Ok(WordLookupEntry {
+                id: row.get(0)?,
+                word: row.get(1)?,
+                word_lower: row.get(2)?,
+                lemma: row.get(3)?,
+                context_note: row.get(4)?,
+                source_sentence: row.get(5)?,
+                source_app: row.get(6)?,
+                lookup_count: row.get::<_, i64>(7)?.max(1) as u64,
+                first_looked_up_at: row.get(8)?,
+                last_looked_up_at: row.get(9)?,
+            })
+        })?;
+        let mut entries = Vec::new();
+        for row in rows {
+            entries.push(row?);
+        }
+        Ok(entries)
+    }
+
+    pub fn list_recent_word_lookups_with_contexts(
+        &self,
+        since_ms: i64,
+        limit: u32,
+        contexts_per_word: u32,
+    ) -> Result<Vec<WordLookupWithContexts>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let effective_limit = if limit == 0 { -1i64 } else { i64::from(limit) };
+        let ctx_limit = if contexts_per_word == 0 {
+            DEFAULT_MAX_WORD_CONTEXTS as i64
+        } else {
+            i64::from(contexts_per_word)
+        };
+        let mut word_stmt = conn.prepare(
+            "SELECT id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                    lookup_count, first_looked_up_at, last_looked_up_at
+             FROM word_lookups
+             WHERE last_looked_up_at >= ?1
+             ORDER BY last_looked_up_at DESC, rowid DESC
+             LIMIT ?2",
+        )?;
+        let words: Vec<WordLookupEntry> = word_stmt
+            .query_map(params![since_ms, effective_limit], |row| {
+                Ok(WordLookupEntry {
+                    id: row.get(0)?,
+                    word: row.get(1)?,
+                    word_lower: row.get(2)?,
+                    lemma: row.get(3)?,
+                    context_note: row.get(4)?,
+                    source_sentence: row.get(5)?,
+                    source_app: row.get(6)?,
+                    lookup_count: row.get::<_, i64>(7)?.max(1) as u64,
+                    first_looked_up_at: row.get(8)?,
+                    last_looked_up_at: row.get(9)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(word_stmt);
+
+        let mut ctx_stmt = conn.prepare(
+            "SELECT id, word_lower, context_hash, source_sentence, context_note, source_app,
+                    seen_count, first_seen_at, last_seen_at
+             FROM word_lookup_contexts
+             WHERE word_lower = ?1
+             ORDER BY last_seen_at DESC, rowid DESC
+             LIMIT ?2",
+        )?;
+
+        let mut out = Vec::with_capacity(words.len());
+        for entry in words {
+            let contexts = ctx_stmt
+                .query_map(params![entry.word_lower, ctx_limit], |row| {
+                    Ok(WordLookupContextEntry {
+                        id: row.get(0)?,
+                        word_lower: row.get(1)?,
+                        context_hash: row.get(2)?,
+                        source_sentence: row.get(3)?,
+                        context_note: row.get(4)?,
+                        source_app: row.get(5)?,
+                        seen_count: row.get::<_, i64>(6)?.max(1) as u64,
+                        first_seen_at: row.get(7)?,
+                        last_seen_at: row.get(8)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            out.push(WordLookupWithContexts { entry, contexts });
+        }
+        Ok(out)
+    }
+
+    pub fn list_due_review_words(
+        &self,
+        now_ms: i64,
+        limit: u32,
+    ) -> Result<Vec<DueReviewWord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let effective_limit = if limit == 0 { -1i64 } else { i64::from(limit) };
+        let mut stmt = conn.prepare(
+            "SELECT w.id, w.word, w.word_lower, w.lemma, w.context_note, w.source_sentence,
+                    w.source_app, w.lookup_count, w.first_looked_up_at, w.last_looked_up_at,
+                    f.card_id, f.stability, f.difficulty, f.due_at, f.reps, f.lapses, f.updated_at
+             FROM fsrs_state f
+             INNER JOIN word_lookups w ON w.word_lower = substr(f.card_id, 6)
+             WHERE f.due_at <= ?1
+               AND f.card_id >= 'word:'
+               AND f.card_id < 'word;'
+             ORDER BY f.due_at ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![now_ms, effective_limit], |row| {
+            Ok(DueReviewWord {
+                entry: WordLookupEntry {
+                    id: row.get(0)?,
+                    word: row.get(1)?,
+                    word_lower: row.get(2)?,
+                    lemma: row.get(3)?,
+                    context_note: row.get(4)?,
+                    source_sentence: row.get(5)?,
+                    source_app: row.get(6)?,
+                    lookup_count: row.get::<_, i64>(7)?.max(1) as u64,
+                    first_looked_up_at: row.get(8)?,
+                    last_looked_up_at: row.get(9)?,
+                },
+                fsrs: FsrsCardState {
+                    card_id: row.get(10)?,
+                    stability: row.get(11)?,
+                    difficulty: row.get(12)?,
+                    due_at: row.get(13)?,
+                    reps: row.get::<_, i64>(14)?.max(0) as u64,
+                    lapses: row.get::<_, i64>(15)?.max(0) as u64,
+                    updated_at: row.get(16)?,
+                },
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_word_fsrs_state(&self, word: &str) -> Result<Option<FsrsCardState>, StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() {
+            return Ok(None);
+        }
+        let card_id = word_card_id(&word_lower);
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let row = conn
+            .query_row(
+                "SELECT card_id, stability, difficulty, due_at, reps, lapses, updated_at
+                 FROM fsrs_state
+                 WHERE card_id = ?1",
+                params![card_id],
+                |row| {
+                    Ok(FsrsCardState {
+                        card_id: row.get(0)?,
+                        stability: row.get(1)?,
+                        difficulty: row.get(2)?,
+                        due_at: row.get(3)?,
+                        reps: row.get::<_, i64>(4)?.max(0) as u64,
+                        lapses: row.get::<_, i64>(5)?.max(0) as u64,
+                        updated_at: row.get(6)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn upsert_word_review_rating(
+        &self,
+        word: &str,
+        rating: FsrsRating,
+        now_ms: i64,
+    ) -> Result<FsrsCardState, StorageError> {
+        let word_lower = word.trim().to_ascii_lowercase();
+        if word_lower.is_empty() {
+            return Err(StorageError::Validation("word cannot be empty".into()));
+        }
+        let card_id = word_card_id(&word_lower);
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let existing = conn
+            .query_row(
+                "SELECT card_id, stability, difficulty, due_at, reps, lapses, updated_at
+                 FROM fsrs_state
+                 WHERE card_id = ?1",
+                params![card_id],
+                |row| {
+                    Ok(FsrsCardState {
+                        card_id: row.get(0)?,
+                        stability: row.get(1)?,
+                        difficulty: row.get(2)?,
+                        due_at: row.get(3)?,
+                        reps: row.get::<_, i64>(4)?.max(0) as u64,
+                        lapses: row.get::<_, i64>(5)?.max(0) as u64,
+                        updated_at: row.get(6)?,
+                    })
+                },
+            )
+            .optional()?;
+
+        let next = fsrs::schedule_review(&card_id, existing.as_ref(), rating, now_ms);
+        conn.execute(
+            "INSERT INTO fsrs_state (card_id, stability, difficulty, due_at, reps, lapses, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(card_id) DO UPDATE SET
+               stability = excluded.stability,
+               difficulty = excluded.difficulty,
+               due_at = excluded.due_at,
+               reps = excluded.reps,
+               lapses = excluded.lapses,
+               updated_at = excluded.updated_at",
+            params![
+                next.card_id,
+                next.stability,
+                next.difficulty,
+                next.due_at,
+                next.reps as i64,
+                next.lapses as i64,
+                next.updated_at,
+            ],
+        )?;
+        Ok(next)
     }
 
     pub fn get_previous_word_lookup(
@@ -2070,5 +2345,186 @@ mod tests {
             "reopen must not resurrect evicted contexts"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blindspot_and_recent_with_contexts_queries_filter_and_order_correctly() {
+        let storage = Storage::open_in_memory().unwrap();
+        let now = unix_timestamp_millis();
+
+        for i in 0..4 {
+            storage
+                .record_word_lookup(&WordLookupInput {
+                    word: "ubiquitous".into(),
+                    lemma: "ubiquitous".into(),
+                    context_note: "无处不在的".into(),
+                    source_sentence: Some(format!("Sensors are ubiquitous in case {i}.")),
+                    source_app: "Safari".into(),
+                })
+                .unwrap();
+        }
+        for i in 0..3 {
+            storage
+                .record_word_lookup(&WordLookupInput {
+                    word: "ephemeral".into(),
+                    lemma: "ephemeral".into(),
+                    context_note: "短暂的".into(),
+                    source_sentence: Some(format!("Fame is ephemeral ({i}).")),
+                    source_app: "Chrome".into(),
+                })
+                .unwrap();
+        }
+        storage
+            .record_word_lookup(&WordLookupInput {
+                word: "rare".into(),
+                lemma: "rare".into(),
+                context_note: "稀有的".into(),
+                source_sentence: Some("A rare sighting.".into()),
+                source_app: "Safari".into(),
+            })
+            .unwrap();
+
+        {
+            let conn = storage.conn.lock().unwrap();
+            let ten_days_ago = now - 10 * MS_PER_DAY;
+            conn.execute(
+                "UPDATE word_lookups SET last_looked_up_at = ?1 WHERE word_lower = 'rare'",
+                params![ten_days_ago],
+            )
+            .unwrap();
+        }
+
+        let blindspots = storage.list_blindspot_word_lookups(3, 10).unwrap();
+        assert_eq!(blindspots.len(), 2);
+        assert_eq!(blindspots[0].word_lower, "ubiquitous");
+        assert_eq!(blindspots[0].lookup_count, 4);
+        assert_eq!(blindspots[1].word_lower, "ephemeral");
+        assert_eq!(blindspots[1].lookup_count, 3);
+
+        let recent = storage
+            .list_recent_word_lookups_with_contexts(now - 7 * MS_PER_DAY, 10, 2)
+            .unwrap();
+        assert_eq!(recent.len(), 2);
+        assert!(recent.iter().all(|w| w.entry.word_lower != "rare"));
+        let ubiq = recent.iter().find(|w| w.entry.word_lower == "ubiquitous").unwrap();
+        assert_eq!(ubiq.contexts.len(), 2);
+    }
+
+    #[test]
+    fn delete_word_lookup_cascades_to_fsrs_state() {
+        let storage = Storage::open_in_memory().unwrap();
+        let now = unix_timestamp_millis();
+
+        let first = storage
+            .record_word_lookup(&WordLookupInput {
+                word: "Mitigate".into(),
+                lemma: "mitigate".into(),
+                context_note: "缓解".into(),
+                source_sentence: Some("Policies mitigate risk.".into()),
+                source_app: "Safari".into(),
+            })
+            .unwrap();
+        let _second = storage
+            .record_word_lookup(&WordLookupInput {
+                word: "Candor".into(),
+                lemma: "candor".into(),
+                context_note: "坦诚".into(),
+                source_sentence: Some("She spoke with candor.".into()),
+                source_app: "Safari".into(),
+            })
+            .unwrap();
+
+        storage
+            .upsert_word_review_rating("mitigate", FsrsRating::Again, now)
+            .unwrap();
+        storage
+            .upsert_word_review_rating("candor", FsrsRating::Again, now)
+            .unwrap();
+
+        assert!(storage.get_word_fsrs_state("mitigate").unwrap().is_some());
+        assert!(storage.get_word_fsrs_state("candor").unwrap().is_some());
+
+        let deleted = storage.delete_word_lookup(&first.id).unwrap();
+        assert!(deleted);
+        assert!(
+            storage.get_word_fsrs_state("mitigate").unwrap().is_none(),
+            "deleting word_lookup must cascade-delete its fsrs_state row"
+        );
+        assert!(
+            storage.get_word_fsrs_state("candor").unwrap().is_some(),
+            "unrelated fsrs_state rows must stay intact"
+        );
+    }
+
+    #[test]
+    fn vocab_review_queries_meet_10ms_p99_on_1000_seeded_rows() {
+        let storage = Storage::open_in_memory().unwrap();
+        let now = 1_750_000_000_000i64;
+
+        {
+            let mut conn = storage.conn.lock().unwrap();
+            let tx = conn.transaction().unwrap();
+            for i in 0..1000i64 {
+                let word = format!("term{i:04}");
+                let count = (i % 7) + 1;
+                let ts = now - (i * 60_000);
+                tx.execute(
+                    "INSERT INTO word_lookups (
+                        id, word, word_lower, lemma, context_note, source_sentence, source_app,
+                        lookup_count, first_looked_up_at, last_looked_up_at
+                     ) VALUES (?1, ?2, ?2, ?2, '释义', 'Sample context sentence.', 'Safari', ?3, ?4, ?4)",
+                    params![format!("wl-seed-{i:04}"), word, count, ts],
+                )
+                .unwrap();
+
+                let due_offset = if i % 2 == 0 {
+                    -((i + 1) * 1_000)
+                } else {
+                    (i + 1) * 60_000
+                };
+                tx.execute(
+                    "INSERT INTO fsrs_state (
+                        card_id, stability, difficulty, due_at, reps, lapses, updated_at
+                     ) VALUES (?1, 3.7, 5.1, ?2, 1, 0, ?3)",
+                    params![format!("word:{word}"), now + due_offset, ts],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        let iterations = 100usize;
+        let mut blindspot_us = Vec::with_capacity(iterations);
+        let mut due_us = Vec::with_capacity(iterations);
+
+        for _ in 0..iterations {
+            let t0 = std::time::Instant::now();
+            let b = storage.list_blindspot_word_lookups(3, 50).unwrap();
+            blindspot_us.push(t0.elapsed().as_micros());
+            assert_eq!(b.len(), 50);
+
+            let t1 = std::time::Instant::now();
+            let d = storage.list_due_review_words(now, 50).unwrap();
+            due_us.push(t1.elapsed().as_micros());
+            assert_eq!(d.len(), 50);
+            assert!(d.windows(2).all(|w| w[0].fsrs.due_at <= w[1].fsrs.due_at));
+        }
+
+        blindspot_us.sort_unstable();
+        due_us.sort_unstable();
+        let blindspot_p99_ms = blindspot_us[98] as f64 / 1000.0;
+        let due_p99_ms = due_us[98] as f64 / 1000.0;
+
+        eprintln!(
+            "[bench 1000 rows] list_blindspot_word_lookups p99={blindspot_p99_ms:.3}ms, list_due_review_words p99={due_p99_ms:.3}ms"
+        );
+        assert!(
+            blindspot_p99_ms <= 10.0,
+            "list_blindspot_word_lookups p99 {blindspot_p99_ms:.3}ms exceeded 10ms"
+        );
+        assert!(
+            due_p99_ms <= 10.0,
+            "list_due_review_words p99 {due_p99_ms:.3}ms exceeded 10ms"
+        );
     }
 }

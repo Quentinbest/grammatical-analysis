@@ -195,6 +195,26 @@ export interface WordLookupEntry {
   readonly lastLookedUpAt: number;
 }
 
+export interface WordLookupWithContexts extends WordLookupEntry {
+  readonly contexts: readonly WordLookupContextEntry[];
+}
+
+export type FsrsRatingValue = 1 | 2 | 3 | 4;
+
+export interface FsrsCardState {
+  readonly cardId: string;
+  readonly stability: number;
+  readonly difficulty: number;
+  readonly dueAt: number;
+  readonly reps: number;
+  readonly lapses: number;
+  readonly updatedAt: number;
+}
+
+export interface DueReviewWord extends WordLookupEntry {
+  readonly fsrs: FsrsCardState;
+}
+
 export interface WordLookupTriggerEvent {
   readonly word: string;
   readonly contextSentence: string | null;

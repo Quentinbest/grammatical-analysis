@@ -32,7 +32,8 @@ use crate::os::selection_monitor::{
 };
 use crate::os::tray::{setup_tray, show_and_focus_main};
 use crate::storage::{
-    Storage, INIT_MIGRATION_SQL, PHASE2_WORD_LOOKUP_MIGRATION_SQL, WORD_LOOKUP_MIGRATION_SQL,
+    Storage, INIT_MIGRATION_SQL, PHASE2_WORD_LOOKUP_MIGRATION_SQL, VOCAB_REVIEW_MIGRATION_SQL,
+    WORD_LOOKUP_MIGRATION_SQL,
 };
 
 const MODIFIER_SETTLE_DELAY: Duration = Duration::from_millis(120);
@@ -130,6 +131,12 @@ pub fn run() {
             version: 3,
             description: "phase2_word_lookup_cache_contexts_prefs_dicts",
             sql: PHASE2_WORD_LOOKUP_MIGRATION_SQL,
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 4,
+            description: "vocab_review_indexes",
+            sql: VOCAB_REVIEW_MIGRATION_SQL,
             kind: MigrationKind::Up,
         },
     ];
@@ -339,6 +346,12 @@ pub fn run() {
             commands::list_word_lookups,
             commands::delete_word_lookup,
             commands::list_word_lookup_contexts,
+            commands::list_blindspot_word_lookups,
+            commands::list_recent_word_lookups_with_contexts,
+            commands::list_due_review_words,
+            commands::submit_word_review_rating,
+            commands::run_vocab_story_review,
+            commands::cancel_vocab_story_review,
             commands::get_app_preferences,
             commands::set_app_preference,
             commands::get_selected_provider_id,
