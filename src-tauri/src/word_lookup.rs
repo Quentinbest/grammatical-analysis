@@ -466,6 +466,16 @@ pub fn extract_note_and_lemma_from_json(raw_json: &str) -> Option<(String, Strin
 
     let val: serde_json::Value = serde_json::from_str(cleaned).ok()?;
     let obj = val.as_object()?;
+    if let Some(v) = obj.get("sense_index").or_else(|| obj.get("senseIndex")) {
+        if !v.is_null() && !v.as_u64().is_some_and(|n| n >= 1) {
+            return None;
+        }
+    }
+    if let Some(v) = obj.get("english_hint").or_else(|| obj.get("englishHint")) {
+        if !v.is_null() && !v.is_string() {
+            return None;
+        }
+    }
     let meaning = obj
         .get("context_meaning")
         .or_else(|| obj.get("contextMeaning"))
@@ -674,5 +684,39 @@ mod tests {
     fn mark_target_word_does_not_panic_on_multibyte_utf8() {
         assert_eq!(mark_target_word_in_sentence("aéé", "é", None), "aé<<é>>");
         assert_eq!(mark_target_word_in_sentence("hello", "丸s", None), "hello");
+    }
+
+    #[test]
+    fn extract_note_and_lemma_rejects_invalid_optional_field_types() {
+        for raw in [
+            r#"{"lemma":"sanction","context_meaning":"批准","sense_index":"2"}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","sense_index":0}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","sense_index":-1}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","sense_index":1.5}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","sense_index":true}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","english_hint":42}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","english_hint":false}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","english_hint":["approve"]}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","english_hint":{"text":"approve"}}"#,
+        ] {
+            assert_eq!(
+                extract_note_and_lemma_from_json(raw),
+                None,
+                "expected None for invalid payload: {raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_note_and_lemma_accepts_null_omitted_and_valid_optional_fields() {
+        for raw in [
+            r#"{"lemma":"sanction","context_meaning":"批准","sense_index":null,"english_hint":null}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准"}"#,
+            r#"{"lemma":"sanction","context_meaning":"批准","sense_index":2,"english_hint":"to approve"}"#,
+        ] {
+            let parsed = extract_note_and_lemma_from_json(raw)
+                .unwrap_or_else(|| panic!("expected Some for valid payload: {raw}"));
+            assert_eq!(parsed, ("sanction".to_string(), "批准".to_string()));
+        }
     }
 }
