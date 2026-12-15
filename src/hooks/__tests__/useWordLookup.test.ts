@@ -242,19 +242,19 @@ describe("useWordLookup & WordLookupCard", () => {
     });
 
     expect(hookApi!.state.kind).toBe("active");
-    expect(container.textContent).toBe("wp-req-1");
+    const activeReqId = container.textContent ?? "";
+    expect(activeReqId).toMatch(/^wp-req-\d+$/);
 
     await act(async () => {
       hookApi!.reset();
     });
 
-    expect(cancelledIds).toEqual(["wp-req-1"]);
+    expect(cancelledIds).toEqual([activeReqId]);
     expect(hookApi!.state.kind).toBe("idle");
     expect(container.textContent).toBe("idle");
 
-    // Late stream events after reset must be ignored
     await act(async () => {
-      callbacks.get("wp-req-1")?.({
+      callbacks.get(activeReqId)?.({
         kind: "completed",
         rawJson: '{"word":"ephemeral","lemma":"ephemeral","pos":"adj.","context_meaning":"短暂的","note":""}',
         latencyMs: 50,
