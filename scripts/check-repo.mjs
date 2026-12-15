@@ -8,6 +8,25 @@ function readText(relPath) {
   return fs.readFileSync(path.join(root, relPath), "utf8");
 }
 
+function walkFiles(relDir, predicate, out = []) {
+  const absDir = path.join(root, relDir);
+  if (!fs.existsSync(absDir)) {
+    return out;
+  }
+  for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+    const relPath = path.posix.join(relDir, entry.name);
+    if (entry.isDirectory()) {
+      if (["node_modules", "target", "dist", "__tests__"].includes(entry.name)) {
+        continue;
+      }
+      walkFiles(relPath, predicate, out);
+    } else if (predicate(relPath)) {
+      out.push(relPath);
+    }
+  }
+  return out;
+}
+
 function checkVersionParity() {
   const pkg = JSON.parse(readText("package.json"));
   const tauriConf = JSON.parse(readText("src-tauri/tauri.conf.json"));
@@ -96,16 +115,10 @@ function checkThemeAndTokenParity() {
   }
 
   const tokensCss = readText("src/styles/tokens.css");
-  const drawerCss = readText("src/components/SettingsDrawer/SettingsDrawer.css");
-  const wordCardCss = readText("src/components/WordLookupCard/WordLookupCard.css");
+  const allCssFiles = walkFiles("src", (p) => p.endsWith(".css"));
   const cardTsx = readText("src/components/UnifiedCard/UnifiedCard.tsx");
-  const usedVars = new Set(
-    [
-      ...(tokensCss + "\n" + drawerCss + "\n" + wordCardCss + "\n" + cardTsx).matchAll(
-        /var\((--[a-z0-9-]+)\)/g,
-      ),
-    ].map((m) => m[1]),
-  );
+  const cssCorpus = [...allCssFiles.map((relPath) => readText(relPath)), cardTsx].join("\n");
+  const usedVars = new Set([...cssCorpus.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]));
 
   const sharedVars = new Set(["--font-ui", "--font-sent", "--font-mono"]);
 
@@ -214,11 +227,7 @@ function checkZIndexLayering() {
 }
 
 function checkActiveButtonContrastPairing() {
-  const cssFiles = [
-    "src/styles/tokens.css",
-    "src/components/SettingsDrawer/SettingsDrawer.css",
-    "src/components/WordLookupCard/WordLookupCard.css",
-  ];
+  const cssFiles = walkFiles("src", (p) => p.endsWith(".css"));
   const ruleBlockRegex = /([^{}]+)\{([^{}]+)\}/g;
 
   for (const relPath of cssFiles) {
@@ -238,10 +247,159 @@ function checkActiveButtonContrastPairing() {
   }
 }
 
+function checkMainWindowSizePresetParity() {
+  const tsSrc = readText("src/domain/windowAppearance.ts");
+  const rustSrc = readText("src-tauri/src/os/floating_window.rs");
+  const tauriConf = JSON.parse(readText("src-tauri/tauri.conf.json"));
+
+  const tsPresets = {};
+  for (const match of tsSrc.matchAll(
+    /id:\s*"(single|dual|max)"[\s\S]*?width:\s*(\d+)[\s\S]*?height:\s*(\d+)/g,
+  )) {
+    tsPresets[match[1]] = { width: Number(match[2]), height: Number(match[3]) };
+  }
+
+  const rustPresets = {};
+  for (const [id, variant] of [
+    ["single", "Single"],
+    ["dual", "Dual"],
+    ["max", "Max"],
+  ]) {
+    const m = new RegExp(
+      `Self::${variant}\\s*=>\\s*\\(\\s*([\\d.]+)\\s*,\\s*([\\d.]+)\\s*\\)`,
+    ).exec(rustSrc);
+    if (m) {
+      rustPresets[id] = { width: Number(m[1]), height: Number(m[2]) };
+    }
+  }
+
+  for (const id of ["single", "dual", "max"]) {
+    const tsVal = tsPresets[id];
+    const rustVal = rustPresets[id];
+    if (!tsVal || !rustVal) {
+      errors.push(
+        `MainWindowSizePreset "${id}" missing in src/domain/windowAppearance.ts or src-tauri/src/os/floating_window.rs.`,
+      );
+      continue;
+    }
+    if (tsVal.width !== rustVal.width || tsVal.height !== rustVal.height) {
+      errors.push(
+        `MainWindowSizePreset "${id}" mismatch: src/domain/windowAppearance.ts has ${tsVal.width}x${tsVal.height} while src-tauri/src/os/floating_window.rs has ${rustVal.width}x${rustVal.height}. Keep both tables identical.`,
+      );
+    }
+  }
+
+  const mainWin = tauriConf.app?.windows?.find((w) => w.label === "main");
+  if (mainWin && tsPresets.single) {
+    if (mainWin.width !== tsPresets.single.width || mainWin.height !== tsPresets.single.height) {
+      errors.push(
+        `src-tauri/tauri.conf.json main window size (${mainWin.width}x${mainWin.height}) does not match default "single" preset (${tsPresets.single.width}x${tsPresets.single.height}) in src/domain/windowAppearance.ts.`,
+      );
+    }
+  }
+}
+
+function checkModuleLineLimits() {
+  const MAX_LINES = 800;
+  const GRANDFATHERED_CEILINGS = {
+    "src-tauri/src/storage/mod.rs": 2576,
+    "src-tauri/src/retrieval/bm25.rs": 1418,
+    "src-tauri/src/word_lookup.rs": 1162,
+    "src/components/SettingsDrawer/SettingsDrawer.tsx": 1114,
+    "src-tauri/src/llm/mod.rs": 1080,
+    "src/components/UnifiedCard/UnifiedCard.tsx": 1030,
+    "src-tauri/src/commands/word.rs": 838,
+  };
+
+  const files = [
+    ...walkFiles("src", (p) => /\.(ts|tsx)$/.test(p)),
+    ...walkFiles("src-tauri/src", (p) => p.endsWith(".rs")),
+  ];
+
+  for (const relPath of files) {
+    const lineCount = readText(relPath).split("\n").length;
+    const limit = GRANDFATHERED_CEILINGS[relPath] ?? MAX_LINES;
+    if (lineCount > limit) {
+      errors.push(
+        `File size ceiling exceeded: ${relPath} has ${lineCount} lines (limit ${limit}). Split by domain (e.g. src-tauri/src/commands/*.rs or src/hooks/*.ts) instead of growing a monolith.`,
+      );
+    }
+  }
+}
+
+function checkCrossWindowAndCancellationInvariants() {
+  for (const relPath of [
+    "src/components/WordPopover/WordPopover.tsx",
+    "src/components/SettingsWindow/SettingsWindow.tsx",
+  ]) {
+    const src = readText(relPath);
+    if (!src.includes("get_selected_provider_id")) {
+      errors.push(
+        `Secondary window provider drift: ${relPath} must hydrate selected_provider_id via invoke("get_selected_provider_id") instead of falling back to providers[0] or null.`,
+      );
+    }
+  }
+
+  for (const relPath of ["src/hooks/useWordFollowup.ts", "src/hooks/useWordLookup.ts"]) {
+    const src = readText(relPath);
+    if (/counterRef\s*=\s*useRef\s*\(\s*0\s*\)/.test(src)) {
+      errors.push(
+        `RequestId remount collision: ${relPath} uses per-instance counterRef = useRef(0), which collides with Rust PreCancelled tombstones on key={state.requestId} remounts. Use a module-level monotonic counter instead.`,
+      );
+    }
+  }
+
+  const wordCmdSrc = readText("src-tauri/src/commands/word.rs");
+  const followupScopedCall = wordCmdSrc.match(/(?<!fn\s)followup_cancellation_prefix\(/g) ?? [];
+  const escalationScopedCall = wordCmdSrc.match(/(?<!fn\s)escalation_cancellation_prefix\(/g) ?? [];
+  if (
+    /cancel_word_in_flight_prefix\(\s*WORD_FOLLOWUP_REQUEST_PREFIX\s*\)/.test(wordCmdSrc) ||
+    followupScopedCall.length === 0
+  ) {
+    errors.push(
+      `Cross-window cancellation bug: src-tauri/src/commands/word.rs must scope follow-up cancellation via followup_cancellation_prefix(...) instead of cancelling shared WORD_FOLLOWUP_REQUEST_PREFIX.`,
+    );
+  }
+  if (
+    /cancel_word_in_flight_prefix\(\s*WORD_ESCALATION_REQUEST_PREFIX\s*\)/.test(wordCmdSrc) ||
+    escalationScopedCall.length === 0
+  ) {
+    errors.push(
+      `Cross-window cancellation bug: src-tauri/src/commands/word.rs must scope escalation cancellation via escalation_cancellation_prefix(...) instead of cancelling shared WORD_ESCALATION_REQUEST_PREFIX.`,
+    );
+  }
+}
+
+function checkMacOsUnmaximizeGuard() {
+  const rsFiles = walkFiles("src-tauri/src", (p) => p.endsWith(".rs"));
+  for (const relPath of rsFiles) {
+    const src = readText(relPath);
+    if (!src.includes(".unmaximize()") || !src.includes(".set_size(")) {
+      continue;
+    }
+    const lines = src.split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i].includes(".unmaximize()")) {
+        continue;
+      }
+      const prevWindow = lines.slice(Math.max(0, i - 3), i).join("\n");
+      if (!prevWindow.includes('#[cfg(not(target_os = "macos"))]')) {
+        errors.push(
+          `macOS NSWindow::zoom race: ${relPath}:${i + 1} calls .unmaximize() in a file that also calls .set_size() without #[cfg(not(target_os = "macos"))]. On macOS, async unmaximize() re-maximizes the window after synchronous set_size().`,
+        );
+      }
+    }
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
 checkActiveButtonContrastPairing();
+checkMainWindowSizePresetParity();
+checkModuleLineLimits();
+checkCrossWindowAndCancellationInvariants();
+checkMacOsUnmaximizeGuard();
 
 if (errors.length > 0) {
   for (const err of errors) {
@@ -250,4 +408,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log("check-repo ok: release manifests, theme parity, z-index layering, and active contrast are in sync.");
+console.log(
+  "check-repo ok: release manifests, theme parity, z-index layering, active contrast, window presets, module ceilings, cross-window sync, and macOS resize guards are in sync.",
+);
