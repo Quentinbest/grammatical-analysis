@@ -140,6 +140,7 @@ const DEFAULT_WORD_TRANSPORT: WordLookupTransport = {
   },
 };
 
+let nextWordLookupSeq = 0;
 let nextEscalationSeq = 0;
 
 export function useWordLookup(options: UseWordLookupOptions = {}) {
@@ -156,7 +157,6 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
   const activeRequestIdRef = useRef<string | null>(null);
   const activeEscalationIdRef = useRef<string | null>(null);
   const latestActiveRef = useRef<{ requestId: string; word: string } | null>(null);
-  const counterRef = useRef(0);
   const transportRef = useRef(transport);
   transportRef.current = transport;
 
@@ -236,8 +236,8 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
       }
       cancelActiveEscalation();
 
-      counterRef.current += 1;
-      const requestId = `${requestIdPrefix}${counterRef.current}`;
+      nextWordLookupSeq += 1;
+      const requestId = `${requestIdPrefix}${nextWordLookupSeq}`;
       activeRequestIdRef.current = requestId;
       latestActiveRef.current = { requestId, word: trimmed };
       let receivedOffline = false;
@@ -604,8 +604,8 @@ export function useWordLookup(options: UseWordLookupOptions = {}) {
         void transport.cancelWordLookup(prevId).catch(() => {});
       }
       cancelActiveEscalation();
-      counterRef.current += 1;
-      const snapshotId = `wl-snap-${entry.id}-${counterRef.current}`;
+      nextWordLookupSeq += 1;
+      const snapshotId = `wl-snap-${entry.id}-${nextWordLookupSeq}`;
       latestActiveRef.current = { requestId: snapshotId, word: entry.word };
       const llmState: WordLlmState = entry.contextNote.trim()
         ? {
