@@ -77,6 +77,7 @@ export function WordPopover() {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const measureInnerRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLElement | null>(null);
   const lastReportedHeightRef = useRef<number | null>(null);
   const shadowDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const wordLookup = useWordLookup({ requestIdPrefix: "wp-req-" });
@@ -325,7 +326,8 @@ export function WordPopover() {
         if (contentHeight <= 0) {
           return;
         }
-        const desiredHeight = Math.ceil(30 + contentHeight + (showFooter ? 46 : 0) + 16);
+        const footerHeight = showFooter ? footerRef.current?.offsetHeight || 46 : 0;
+        const desiredHeight = Math.ceil(30 + contentHeight + footerHeight + 16);
         const prev = lastReportedHeightRef.current;
         if (prev === null || Math.abs(desiredHeight - prev) >= RESIZE_MIN_DELTA_PX) {
           lastReportedHeightRef.current = desiredHeight;
@@ -455,7 +457,7 @@ export function WordPopover() {
       </div>
 
       {showFooter ? (
-        <footer className="wp-footer">
+        <footer ref={footerRef} className="wp-footer">
           <div className="wp-seg-control" role="tablist" aria-label="Dictionary sources">
             {allTabs.map((tab) => {
               const active = tab.id === effectiveTabId;

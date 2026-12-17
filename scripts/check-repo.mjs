@@ -392,6 +392,47 @@ function checkMacOsUnmaximizeGuard() {
   }
 }
 
+function checkNonActivatingWindowInvariants() {
+  const tokensCss = readText("src/styles/tokens.css");
+  const pillRootBlock = tokensCss.match(/\.selection-pill-root[^{]*\{[^}]*\}/g)?.join("\n") ?? "";
+  if (!pillRootBlock.includes("box-sizing: border-box")) {
+    errors.push(
+      `Missing border-box reset: .selection-pill-root in src/styles/tokens.css must set box-sizing: border-box so prototypes using global border-box do not inflate capsule height from 34px to 42px.`,
+    );
+  }
+  if (/\.selection-pill-action[^{]*:(?:hover|focus-visible)/.test(tokensCss)) {
+    errors.push(
+      `Non-activating hover bug: src/styles/tokens.css must not drive .selection-pill-action expansion via :hover or :focus-visible. macOS suppresses NSMouseMoved on focus: false WKWebView windows and latches hover across hide()/show(). Use .is-hovered driven by SelectionPill.tsx and selection-pill://pointer.`,
+    );
+  }
+
+  const pillTsx = readText("src/components/SelectionPill/SelectionPill.tsx");
+  if (!pillTsx.includes("selection-pill://pointer") || !pillTsx.includes(".blur()")) {
+    errors.push(
+      `Non-activating hover/reset missing: src/components/SelectionPill/SelectionPill.tsx must subscribe to selection-pill://pointer and blur document.activeElement on reset.`,
+    );
+  }
+  if (/addEventListener\(\s*["']keydown["']/.test(pillTsx)) {
+    errors.push(
+      `Dead keyboard listener: src/components/SelectionPill/SelectionPill.tsx runs inside a focus: false window where window keydown listeners do not fire. Handle global Escape in src-tauri/src/os/selection_monitor/macos/tap.rs.`,
+    );
+  }
+
+  const popoverCss = readText("src/components/WordPopover/WordPopover.css");
+  if (/\.wp-meta-disclosure:focus-within/.test(popoverCss)) {
+    errors.push(
+      `Sticky disclosure bug: src/components/WordPopover/WordPopover.css must not use .wp-meta-disclosure:focus-within, which keeps the popover forced open after click-to-close. Use .is-open toggled state.`,
+    );
+  }
+
+  const popoverTsx = readText("src/components/WordPopover/WordPopover.tsx");
+  if (!popoverTsx.includes("footerRef.current?.offsetHeight")) {
+    errors.push(
+      `Hardcoded footer height: src/components/WordPopover/WordPopover.tsx must measure footerRef.current?.offsetHeight (with fallback for jsdom) instead of hardcoding a magic pixel height that drifts from .wp-footer CSS.`,
+    );
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
@@ -400,6 +441,7 @@ checkMainWindowSizePresetParity();
 checkModuleLineLimits();
 checkCrossWindowAndCancellationInvariants();
 checkMacOsUnmaximizeGuard();
+checkNonActivatingWindowInvariants();
 
 if (errors.length > 0) {
   for (const err of errors) {
