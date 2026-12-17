@@ -31,8 +31,8 @@
         "label": "selection-pill",
         "title": "Grammatical Analysis Selection",
         "url": "index.html?view=selection-pill",
-        "width": 236,
-        "height": 42,
+        "width": 164,
+        "height": 38,
         "visible": false,
         "decorations": false,
         "transparent": true,
@@ -46,10 +46,10 @@
         "label": "word-popover",
         "title": "Grammatical Analysis Lookup",
         "url": "index.html?view=word-popover",
-        "width": 416,
-        "height": 500,
+        "width": 400,
+        "height": 260,
         "minWidth": 340,
-        "minHeight": 240,
+        "minHeight": 200,
         "visible": false,
         "decorations": false,
         "transparent": true,
@@ -62,7 +62,7 @@
         "windowEffects": {
           "effects": ["hudWindow"],
           "state": "active",
-          "radius": 14
+          "radius": 16
         }
       },
       {

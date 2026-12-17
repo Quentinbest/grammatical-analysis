@@ -66,6 +66,7 @@ pub(super) const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: CGEventTapOptions = 0x0000_0
 pub(super) const K_CG_EVENT_LEFT_MOUSE_DOWN: CGEventType = 1;
 pub(super) const K_CG_EVENT_LEFT_MOUSE_UP: CGEventType = 2;
 pub(super) const K_CG_EVENT_RIGHT_MOUSE_DOWN: CGEventType = 3;
+pub(super) const K_CG_EVENT_MOUSE_MOVED: CGEventType = 5;
 pub(super) const K_CG_EVENT_LEFT_MOUSE_DRAGGED: CGEventType = 6;
 pub(super) const K_CG_EVENT_KEY_DOWN: CGEventType = 10;
 pub(super) const K_CG_EVENT_SCROLL_WHEEL: CGEventType = 22;

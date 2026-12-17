@@ -15,8 +15,8 @@ use crate::os::hotkey::{
     SelectionCapturedPayload,
 };
 use crate::os::lookup_popover::{
-    focus_word_popover_window, hide_word_popover, show_word_popover_near_cursor,
-    WORD_POPOVER_WINDOW_LABEL,
+    focus_word_popover_window, hide_word_popover, resize_word_popover_height,
+    show_word_popover_near_cursor, WORD_POPOVER_WINDOW_LABEL,
 };
 use crate::os::selection_monitor::{
     apply_popup_enabled, extract_context_sentence, hide_pill_window, PendingSelection,
@@ -94,6 +94,29 @@ pub fn focus_word_popover(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_word_popover_pinned(
+    pinned: bool,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<(), String> {
+    assistant.set_word_popover_pinned(pinned);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_word_popover_input_active(
+    active: bool,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<(), String> {
+    assistant.set_word_popover_input_active(active);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn resize_word_popover(height: f64, app: AppHandle) -> Result<(), String> {
+    resize_word_popover_height(&app, height)
+}
+
+#[tauri::command]
 pub fn handoff_sentence_to_main(sentence: String, app: AppHandle) -> Result<(), String> {
     hide_word_popover(&app);
     let cleaned = sentence.trim().to_string();
@@ -129,6 +152,7 @@ pub fn confirm_selection_pill(
     };
 
     let app_handle = app.clone();
+    let assistant_for_thread = Arc::clone(&assistant);
     std::thread::spawn(move || {
         let trigger_started = Instant::now();
         let (cursor, resolved) = match pending {
@@ -209,13 +233,18 @@ pub fn confirm_selection_pill(
         }
 
         let main_app = app_handle.clone();
+        let main_assistant = Arc::clone(&assistant_for_thread);
         if let Err(err) = app_handle.run_on_main_thread(move || match selected_mode {
             SelectionMode::Word => {
                 if let Some(popover) = main_app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {
-                    if let Err(place_err) =
-                        show_word_popover_near_cursor(&popover, cursor, DEFAULT_WINDOW_MARGIN)
-                    {
-                        eprintln!("word popover placement failed: {place_err}");
+                    let keep_pinned_position = popover.is_visible().unwrap_or(false)
+                        && main_assistant.is_word_popover_pinned();
+                    if !keep_pinned_position {
+                        if let Err(place_err) =
+                            show_word_popover_near_cursor(&popover, cursor, DEFAULT_WINDOW_MARGIN)
+                        {
+                            eprintln!("word popover placement failed: {place_err}");
+                        }
                     }
                 } else if let Some(win) = main_app.get_webview_window("main") {
                     let _ = show_floating_window_near_cursor(

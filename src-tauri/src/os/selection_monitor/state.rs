@@ -79,6 +79,8 @@ pub struct SelectionAssistantState {
     exiting: AtomicBool,
     resident_in_tray: AtomicBool,
     has_pending_flag: AtomicBool,
+    word_popover_pinned: AtomicBool,
+    word_popover_input_active: AtomicBool,
     generation: AtomicU64,
     pending: Mutex<Option<PendingSelection>>,
     tray_toggle_item: Mutex<Option<CheckMenuItem<Wry>>>,
@@ -102,6 +104,8 @@ impl SelectionAssistantState {
             exiting: AtomicBool::new(false),
             resident_in_tray: AtomicBool::new(false),
             has_pending_flag: AtomicBool::new(false),
+            word_popover_pinned: AtomicBool::new(false),
+            word_popover_input_active: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             pending: Mutex::new(None),
             tray_toggle_item: Mutex::new(None),
@@ -164,6 +168,32 @@ impl SelectionAssistantState {
 
     pub fn set_resident_in_tray(&self, resident: bool) {
         self.resident_in_tray.store(resident, Ordering::SeqCst);
+    }
+
+    pub fn is_word_popover_pinned(&self) -> bool {
+        self.word_popover_pinned.load(Ordering::SeqCst)
+    }
+
+    pub fn set_word_popover_pinned(&self, pinned: bool) {
+        self.word_popover_pinned.store(pinned, Ordering::SeqCst);
+    }
+
+    pub fn is_word_popover_input_active(&self) -> bool {
+        self.word_popover_input_active.load(Ordering::SeqCst)
+    }
+
+    pub fn set_word_popover_input_active(&self, active: bool) {
+        self.word_popover_input_active
+            .store(active, Ordering::SeqCst);
+    }
+
+    pub fn should_keep_word_popover_open(&self) -> bool {
+        self.is_word_popover_pinned() || self.is_word_popover_input_active()
+    }
+
+    pub fn reset_word_popover_guards(&self) {
+        self.word_popover_pinned.store(false, Ordering::SeqCst);
+        self.word_popover_input_active.store(false, Ordering::SeqCst);
     }
 
     pub fn set_tray_toggle_item(&self, item: CheckMenuItem<Wry>) {
