@@ -524,7 +524,7 @@ describe("SettingsDrawer and App regressions", () => {
     expect(secretInput?.value).toBe("");
   });
 
-  it("renders dual-option SelectionPill and dispatches word, grammar, and dismiss commands", async () => {
+  it("renders Prototype C SelectionPill with inline labels, SVG icons, no keydown listener, and dispatches commands", async () => {
     const invokedCalls: Array<{ cmd: string; args: unknown }> = [];
     invokeMock.mockImplementation(async (cmd: string, args?: unknown) => {
       invokedCalls.push({ cmd, args });
@@ -542,8 +542,20 @@ describe("SettingsDrawer and App regressions", () => {
     const grammarBtn = container.querySelector<HTMLButtonElement>(
       '.selection-pill-action[data-mode="grammar"]',
     );
-    expect(wordBtn?.textContent).toBe("词语释义");
-    expect(grammarBtn?.textContent).toBe("句型分析");
+    expect(wordBtn?.getAttribute("aria-label")).toBe("词语释义");
+    expect(grammarBtn?.getAttribute("aria-label")).toBe("句型分析");
+    expect(wordBtn?.getAttribute("title")).toBeNull();
+    expect(grammarBtn?.getAttribute("title")).toBeNull();
+    expect(wordBtn?.querySelector(".selection-pill-label")?.textContent).toBe("词语释义");
+    expect(grammarBtn?.querySelector(".selection-pill-label")?.textContent).toBe("句型分析");
+    expect(wordBtn?.querySelector("svg")).not.toBeNull();
+    expect(grammarBtn?.querySelector("svg")).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    });
+    expect(invokedCalls).toEqual([]);
 
     await act(async () => {
       wordBtn?.click();
@@ -551,6 +563,7 @@ describe("SettingsDrawer and App regressions", () => {
     });
 
     const dismissBtn = container.querySelector<HTMLButtonElement>(".selection-pill-dismiss");
+    expect(dismissBtn?.querySelector("svg")).not.toBeNull();
     await act(async () => {
       dismissBtn?.click();
     });
@@ -560,6 +573,96 @@ describe("SettingsDrawer and App regressions", () => {
       { cmd: "confirm_selection_pill", args: { mode: "grammar" } },
       { cmd: "dismiss_selection_pill", args: undefined },
     ]);
+  });
+
+  it("tracks SelectionPill hover via selection-pill://pointer and resets hovered/focus state on candidate and confirm", async () => {
+    const handlers = new Map<string, (event: { payload: unknown }) => void>();
+    listenMock.mockImplementation(
+      async (eventName: string, handler: (event: { payload: unknown }) => void) => {
+        handlers.set(eventName, handler);
+        return () => {
+          handlers.delete(eventName);
+        };
+      },
+    );
+    invokeMock.mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(createElement(SelectionPill));
+    });
+    await flushMicrotasks();
+
+    const wordBtn = container.querySelector<HTMLButtonElement>(
+      '.selection-pill-action[data-mode="word"]',
+    )!;
+    const grammarBtn = container.querySelector<HTMLButtonElement>(
+      '.selection-pill-action[data-mode="grammar"]',
+    )!;
+    const originalElementFromPoint = document.elementFromPoint;
+    const elementFromPointMock = vi.fn((x: number, _y: number) => {
+      if (x < 40) return wordBtn.querySelector("svg");
+      if (x < 80) return grammarBtn;
+      return container.querySelector(".selection-pill-dismiss");
+    });
+    document.elementFromPoint = elementFromPointMock as unknown as typeof document.elementFromPoint;
+
+    try {
+      await act(async () => {
+        handlers.get("selection-pill://pointer")?.({ payload: { inside: true, x: 18, y: 16 } });
+      });
+      expect(wordBtn.classList.contains("is-hovered")).toBe(true);
+      expect(grammarBtn.classList.contains("is-hovered")).toBe(false);
+
+      await act(async () => {
+        handlers.get("selection-pill://pointer")?.({ payload: { inside: true, x: 52, y: 16 } });
+      });
+      expect(wordBtn.classList.contains("is-hovered")).toBe(false);
+      expect(grammarBtn.classList.contains("is-hovered")).toBe(true);
+
+      grammarBtn.focus();
+      expect(document.activeElement).toBe(grammarBtn);
+
+      await act(async () => {
+        handlers.get("selection://candidate")?.({
+          payload: { previewText: null, recommendedMode: "grammar" },
+        });
+      });
+      expect(wordBtn.classList.contains("is-recommended")).toBe(false);
+      expect(grammarBtn.classList.contains("is-recommended")).toBe(false);
+
+      await act(async () => {
+        handlers.get("selection://candidate")?.({
+          payload: { previewText: "sanction", recommendedMode: "word" },
+        });
+      });
+      expect(grammarBtn.classList.contains("is-hovered")).toBe(false);
+      expect(wordBtn.classList.contains("is-hovered")).toBe(false);
+      expect(wordBtn.classList.contains("is-recommended")).toBe(true);
+      expect(document.activeElement).not.toBe(grammarBtn);
+
+      await act(async () => {
+        handlers.get("selection-pill://pointer")?.({ payload: { inside: true, x: 18, y: 16 } });
+      });
+      expect(wordBtn.classList.contains("is-hovered")).toBe(true);
+
+      wordBtn.focus();
+      await act(async () => {
+        wordBtn.click();
+      });
+      expect(wordBtn.classList.contains("is-hovered")).toBe(false);
+      expect(document.activeElement).not.toBe(wordBtn);
+
+      await act(async () => {
+        handlers.get("selection-pill://pointer")?.({ payload: { inside: true, x: 18, y: 16 } });
+      });
+      expect(wordBtn.classList.contains("is-hovered")).toBe(true);
+      await act(async () => {
+        handlers.get("selection-pill://pointer")?.({ payload: { inside: false, x: -1, y: -1 } });
+      });
+      expect(wordBtn.classList.contains("is-hovered")).toBe(false);
+    } finally {
+      document.elementFromPoint = originalElementFromPoint;
+    }
   });
 
   it("marks both standalone SettingsDrawer header and h2 title as Tauri Overlay drag regions", async () => {

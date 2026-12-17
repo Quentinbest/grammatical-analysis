@@ -306,7 +306,7 @@ describe("WordPopover regressions", () => {
     await flushMicrotasks();
 
     const followupToggle = container.querySelector(
-      'section[aria-label="Word follow-up"] .wp-drawer-toggle',
+      '[data-testid="wp-followup-toggle"]',
     ) as HTMLButtonElement | null;
     expect(followupToggle).not.toBeNull();
 
@@ -438,6 +438,358 @@ describe("WordPopover regressions", () => {
     expect(
       (escalationCall![1] as { request: { mainProviderId: string | null } }).request.mainProviderId,
     ).toBe("prov-claude-sonnet");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("toggles pin state, blocks Escape dismiss while pinned, and resets on word-popover://dismissed", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    const pinBtn = container.querySelector('[data-testid="wp-pin-btn"]') as HTMLButtonElement;
+    expect(pinBtn).not.toBeNull();
+    expect(pinBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector(".wp-pin-status")).toBeNull();
+
+    act(() => {
+      pinBtn.click();
+    });
+    await flushMicrotasks();
+
+    expect(pinBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector(".wp-pin-status")?.textContent).toBe("已固定");
+    expect(invokeMock).toHaveBeenCalledWith("set_word_popover_pinned", { pinned: true });
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await flushMicrotasks();
+    expect(invokeMock).not.toHaveBeenCalledWith("dismiss_word_popover");
+
+    act(() => {
+      emitEvent("word-popover://dismissed", null);
+    });
+    await flushMicrotasks();
+    expect(pinBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector(".wp-pin-status")).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await flushMicrotasks();
+    expect(invokeMock).toHaveBeenCalledWith("dismiss_word_popover");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("hides .wp-footer when only ECDICT is installed and switches side-by-side drawers exclusively", async () => {
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "list_imported_dictionaries") {
+        return [];
+      }
+      if (cmd === "run_word_lookup") {
+        const channel = (args as { channel?: { onmessage?: ((event: unknown) => void) | null } })
+          ?.channel;
+        channel?.onmessage?.({
+          kind: "offline-ready",
+          dictStatus: { kind: "ready", entryCount: 80000, sizeBytes: 1024 },
+          outcome: {
+            kind: "hit",
+            entry: {
+              word: "grim",
+              phonetic: "ɡrɪm",
+              definition: "forbidding or uninviting",
+              translation: "adj. 严肃的",
+              pos: "a",
+              collins: 3,
+              oxford: 1,
+              tag: "cet6",
+              exchange: "",
+              matchedLemma: null,
+            },
+          },
+          lookupCount: 2,
+          previousLookup: null,
+          llmSkipped: false,
+        });
+        channel?.onmessage?.({
+          kind: "completed",
+          rawJson: JSON.stringify({
+            word: "grim",
+            lemma: "grim",
+            pos: "adj.",
+            context_meaning: "严峻的；严肃的",
+            note: "形容神情凝重",
+          }),
+          latencyMs: 32,
+          cached: false,
+          modelLabel: "gpt-4.1-mini",
+        });
+        return null;
+      }
+      return baseImpl(cmd, args);
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      emitEvent("selection://word-lookup", {
+        word: "grim",
+        contextSentence: "She took in his grim expression.",
+        sourceApp: "Safari",
+      });
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector(".wp-footer")).toBeNull();
+    expect(container.querySelector(".wp-close-btn svg")).not.toBeNull();
+    expect(container.querySelector(".wp-micro-gloss .wp-section-header")).toBeNull();
+
+    const metaDisclosure = container.querySelector(".wp-meta-disclosure") as HTMLElement;
+    const metaTrigger = container.querySelector('[data-testid="wp-meta-trigger"]') as HTMLButtonElement;
+    expect(metaDisclosure.classList.contains("is-open")).toBe(false);
+    expect(metaTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      metaTrigger.click();
+    });
+    expect(metaDisclosure.classList.contains("is-open")).toBe(true);
+    expect(metaTrigger.getAttribute("aria-expanded")).toBe("true");
+
+    act(() => {
+      metaTrigger.click();
+    });
+    expect(metaDisclosure.classList.contains("is-open")).toBe(false);
+    expect(metaTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    const dictToggle = container.querySelector('[data-testid="wp-dict-toggle"]') as HTMLButtonElement;
+    const followupToggle = container.querySelector(
+      '[data-testid="wp-followup-toggle"]',
+    ) as HTMLButtonElement;
+    expect(dictToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(followupToggle.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      dictToggle.click();
+    });
+    expect(dictToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(followupToggle.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      followupToggle.click();
+    });
+    expect(dictToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(followupToggle.getAttribute("aria-expanded")).toBe("true");
+
+    const input = container.querySelector(
+      'input[aria-label="Custom follow-up question"]',
+    ) as HTMLInputElement;
+    act(() => {
+      input.focus();
+    });
+    expect(invokeMock).toHaveBeenCalledWith("set_word_popover_input_active", { active: true });
+
+    act(() => {
+      input.blur();
+    });
+    expect(invokeMock).toHaveBeenCalledWith("set_word_popover_input_active", { active: false });
+
+    act(() => {
+      followupToggle.click();
+    });
+    expect(dictToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(followupToggle.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("invokes resize_word_popover via ResizeObserver on ECDICT tab and skips external MDX tabs", async () => {
+    vi.useFakeTimers();
+    let observerCallback: ResizeObserverCallback | null = null;
+    const originalResizeObserver = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      act(() => {
+        root.render(createElement(WordPopover));
+      });
+      await flushMicrotasks();
+
+      act(() => {
+        emitEvent("selection://word-lookup", {
+          word: "grim",
+          contextSentence: "She took in his grim expression.",
+          sourceApp: "Safari",
+        });
+      });
+      await flushMicrotasks();
+
+      const measureInner = container.querySelector(".wp-measure-inner") as HTMLDivElement;
+      expect(measureInner).not.toBeNull();
+      Object.defineProperty(measureInner, "scrollHeight", {
+        configurable: true,
+        value: 260,
+      });
+
+      act(() => {
+        observerCallback?.([], {} as ResizeObserver);
+        vi.advanceTimersByTime(50);
+      });
+
+      expect(invokeMock).toHaveBeenCalledWith("resize_word_popover", {
+        height: Math.ceil(30 + 260 + 46 + 16),
+      });
+
+      const resizeCallsBeforeMdx = invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "resize_word_popover",
+      ).length;
+
+      const oaldTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+        el.textContent?.includes("OALD 10"),
+      ) as HTMLButtonElement;
+      act(() => {
+        oaldTab.click();
+        vi.advanceTimersByTime(60);
+      });
+      await flushMicrotasks();
+
+      const resizeCallsAfterMdx = invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "resize_word_popover",
+      ).length;
+      expect(resizeCallsAfterMdx).toBe(resizeCallsBeforeMdx);
+
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps input_active synced across follow-up submit, MDX tab switch, drawer toggles, and ignores local Escape while typing", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const inputActiveCalls = () =>
+      invokeMock.mock.calls
+        .filter(([cmd]) => cmd === "set_word_popover_input_active")
+        .map(([, args]) => (args as { active: boolean }).active);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      emitEvent("selection://word-lookup", {
+        word: "sanction",
+        contextSentence: null,
+        sourceApp: "Safari",
+      });
+    });
+    await flushMicrotasks();
+
+    const followupToggle = container.querySelector(
+      '[data-testid="wp-followup-toggle"]',
+    ) as HTMLButtonElement;
+    act(() => {
+      followupToggle.click();
+    });
+    const followupInput = container.querySelector(
+      'input[aria-label="Custom follow-up question"]',
+    ) as HTMLInputElement;
+    act(() => {
+      followupInput.focus();
+      followupInput.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+    });
+    expect(inputActiveCalls()).toEqual([true]);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith("dismiss_word_popover");
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(followupInput, "用法是什么");
+      followupInput.dispatchEvent(new Event("input", { bubbles: true }));
+      followupInput.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(inputActiveCalls()).toEqual([true, false]);
+
+    const manualToggle = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("补充原句"),
+    ) as HTMLButtonElement;
+    act(() => {
+      manualToggle.click();
+    });
+    const manualInput = container.querySelector(
+      'input[placeholder*="原句"]',
+    ) as HTMLInputElement;
+    act(() => {
+      manualInput.focus();
+      manualInput.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+    });
+    expect(inputActiveCalls()).toEqual([true, false, true]);
+
+    const dictToggle = Array.from(container.querySelectorAll(".wp-drawer-tab")).find((b) =>
+      b.textContent?.includes("词典释义"),
+    ) as HTMLButtonElement;
+    if (dictToggle) {
+      act(() => {
+        dictToggle.click();
+      });
+      expect(inputActiveCalls()).toEqual([true, false, true]);
+    }
+
+    const oaldTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("OALD 10"),
+    ) as HTMLButtonElement | undefined;
+    if (oaldTab) {
+      act(() => {
+        oaldTab.click();
+      });
+      await flushMicrotasks();
+      expect(inputActiveCalls()).toEqual([true, false, true, false]);
+    }
 
     act(() => {
       root.unmount();

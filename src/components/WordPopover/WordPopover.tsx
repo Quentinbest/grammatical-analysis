@@ -65,6 +65,8 @@ export function hasNonEmptySelection(container: HTMLElement | null): boolean {
 }
 
 const PREF_SELECTED_PROVIDER_ID = "selected_provider_id";
+const RESIZE_DEBOUNCE_MS = 40;
+const RESIZE_MIN_DELTA_PX = 4;
 
 function normalizeProviderId(raw: string | null | undefined): ProviderId | null {
   const trimmed = raw?.trim();
@@ -74,12 +76,16 @@ function normalizeProviderId(raw: string | null | undefined): ProviderId | null 
 export function WordPopover() {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const measureInnerRef = useRef<HTMLDivElement | null>(null);
+  const lastReportedHeightRef = useRef<number | null>(null);
   const shadowDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const wordLookup = useWordLookup({ requestIdPrefix: "wp-req-" });
   const { enabled: heuristicGlossMode } = useHeuristicGlossMode();
   const [selectedProviderId, setSelectedProviderId] = useState<ProviderId | null>(null);
   const selectedProviderIdRef = useRef<ProviderId | null>(null);
   selectedProviderIdRef.current = selectedProviderId;
+  const [isPinned, setIsPinned] = useState(false);
+  const inputActiveRef = useRef(false);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -151,6 +157,7 @@ export function WordPopover() {
       if (!active || !event.payload?.word) {
         return;
       }
+      lastReportedHeightRef.current = null;
       void wordLookup.start({
         word: event.payload.word,
         contextSentence: event.payload.contextSentence,
@@ -168,6 +175,9 @@ export function WordPopover() {
 
     void listen("word-popover://dismissed", () => {
       if (active) {
+        setIsPinned(false);
+        inputActiveRef.current = false;
+        lastReportedHeightRef.current = null;
         wordLookup.reset();
         extraDicts.handleSelectTab("ecdict");
       }
@@ -188,12 +198,32 @@ export function WordPopover() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !isPinned && !inputActiveRef.current) {
         void invoke("dismiss_word_popover").catch(() => {});
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPinned]);
+
+  const handleTogglePin = useCallback(() => {
+    setIsPinned((prev) => {
+      const next = !prev;
+      if (isTauriRuntime()) {
+        void invoke("set_word_popover_pinned", { pinned: next }).catch(() => {});
+      }
+      return next;
+    });
+  }, []);
+
+  const handleInputActiveChange = useCallback((active: boolean) => {
+    if (inputActiveRef.current === active) {
+      return;
+    }
+    inputActiveRef.current = active;
+    if (isTauriRuntime()) {
+      void invoke("set_word_popover_input_active", { active }).catch(() => {});
+    }
   }, []);
 
   const handleRequestFocus = useCallback(() => {
@@ -267,6 +297,54 @@ export function WordPopover() {
   const effectiveTabId = allTabs.some((t) => t.id === extraDicts.activeTabId)
     ? extraDicts.activeTabId
     : "ecdict";
+  const showFooter = wordLookup.state.kind === "active" && allTabs.length > 1;
+  const isActive = wordLookup.state.kind === "active";
+
+  useEffect(() => {
+    if (
+      !isTauriRuntime() ||
+      !isActive ||
+      effectiveTabId !== "ecdict" ||
+      typeof ResizeObserver === "undefined"
+    ) {
+      return undefined;
+    }
+    const target = measureInnerRef.current;
+    if (!target) {
+      return undefined;
+    }
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleMeasure = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        const contentHeight = target.scrollHeight || target.getBoundingClientRect().height;
+        if (contentHeight <= 0) {
+          return;
+        }
+        const desiredHeight = Math.ceil(30 + contentHeight + (showFooter ? 46 : 0) + 16);
+        const prev = lastReportedHeightRef.current;
+        if (prev === null || Math.abs(desiredHeight - prev) >= RESIZE_MIN_DELTA_PX) {
+          lastReportedHeightRef.current = desiredHeight;
+          void invoke("resize_word_popover", { height: desiredHeight }).catch(() => {});
+        }
+      }, RESIZE_DEBOUNCE_MS);
+    };
+
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(target);
+    scheduleMeasure();
+
+    return () => {
+      observer.disconnect();
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    };
+  }, [isActive, effectiveTabId, showFooter, activeRequestId]);
 
   const lookupCount =
     wordLookup.state.kind === "active" &&
@@ -285,66 +363,98 @@ export function WordPopover() {
       <div className="wp-resize-inset" />
       <div className="wp-dragbar" onMouseDown={handleDragBarMouseDown}>
         <span className="wp-dragbar-meta">
-          {lookupCount !== null ? `已查 ${lookupCount} 次` : ""}
+          {isPinned ? <span className="wp-pin-status">已固定</span> : null}
         </span>
         <span className="wp-drag-pill" aria-hidden="true" />
-        <button
-          type="button"
-          className="wp-close-btn"
-          aria-label="Close lookup popover"
-          title="关闭 (Esc)"
-          onClick={() => void invoke("dismiss_word_popover").catch(() => {})}
-        >
-          ×
-        </button>
+        <div className="wp-dragbar-actions">
+          <button
+            type="button"
+            className={`wp-pin-btn${isPinned ? " is-pinned" : ""}`}
+            data-testid="wp-pin-btn"
+            aria-pressed={isPinned}
+            aria-label="固定窗口"
+            title="固定窗口（点击外部与 Esc 不自动关闭）"
+            onClick={handleTogglePin}
+          >
+            <svg width="12" height="12" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M12.5 3.5l4 4-2.3 2.3.5 3.7-2.2 2.2-3.2-3.2L5 16.8l4.3-4.3-3.2-3.2 2.2-2.2 3.7.5 2.5-4.1Z"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+                fill={isPinned ? "currentColor" : "none"}
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="wp-close-btn"
+            aria-label="Close lookup popover"
+            title="关闭 (Esc)"
+            onClick={() => void invoke("dismiss_word_popover").catch(() => {})}
+          >
+            <svg width="11" height="11" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M5.5 5.5l9 9M14.5 5.5l-9 9"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div ref={scrollBodyRef} className="wp-scroll">
-        {wordLookup.state.kind === "active" ? (
-          <WordPopoverContent
-            key={wordLookup.state.requestId}
-            state={wordLookup.state}
-            dictStatus={wordLookup.dictStatus}
-            activeDictTabId={effectiveTabId}
-            heuristicGlossMode={heuristicGlossMode}
-            providerId={selectedProviderId}
-            onSpeak={handleSpeak}
-            onRetryLlm={() => {
-              if (wordLookup.state.kind === "active") {
-                void wordLookup.start({
-                  word: wordLookup.state.word,
-                  contextSentence: wordLookup.state.contextSentence,
-                  sourceApp: wordLookup.state.sourceApp,
-                  providerId: selectedProviderId,
-                  expectLlm: true,
-                  forceRefresh: true,
-                });
-              }
-            }}
-            onDownloadDict={() => void wordLookup.downloadDictionary()}
-            onEscalate={() => void wordLookup.escalate({ mainProviderId: selectedProviderId })}
-            onCancelEscalation={() => void wordLookup.cancelEscalation()}
-            onAnalyzeContextSentence={handleAnalyzeSentence}
-            onSubmitManualContext={(manualSentence) => {
-              if (wordLookup.state.kind === "active") {
-                void wordLookup.start({
-                  word: wordLookup.state.word,
-                  contextSentence: manualSentence,
-                  sourceApp: wordLookup.state.sourceApp,
-                  providerId: selectedProviderId,
-                  expectLlm: true,
-                });
-              }
-            }}
-            onRequestFocus={handleRequestFocus}
-            renderExtraDictTab={extraDicts.renderExtraDictTab}
-          />
-        ) : (
-          <div className="wp-idle-state">等待划词查词…</div>
-        )}
+        <div ref={measureInnerRef} className="wp-measure-inner">
+          {wordLookup.state.kind === "active" ? (
+            <WordPopoverContent
+              key={wordLookup.state.requestId}
+              state={wordLookup.state}
+              dictStatus={wordLookup.dictStatus}
+              activeDictTabId={effectiveTabId}
+              heuristicGlossMode={heuristicGlossMode}
+              providerId={selectedProviderId}
+              lookupCount={lookupCount}
+              onSpeak={handleSpeak}
+              onRetryLlm={() => {
+                if (wordLookup.state.kind === "active") {
+                  void wordLookup.start({
+                    word: wordLookup.state.word,
+                    contextSentence: wordLookup.state.contextSentence,
+                    sourceApp: wordLookup.state.sourceApp,
+                    providerId: selectedProviderId,
+                    expectLlm: true,
+                    forceRefresh: true,
+                  });
+                }
+              }}
+              onDownloadDict={() => void wordLookup.downloadDictionary()}
+              onEscalate={() => void wordLookup.escalate({ mainProviderId: selectedProviderId })}
+              onCancelEscalation={() => void wordLookup.cancelEscalation()}
+              onAnalyzeContextSentence={handleAnalyzeSentence}
+              onSubmitManualContext={(manualSentence) => {
+                if (wordLookup.state.kind === "active") {
+                  void wordLookup.start({
+                    word: wordLookup.state.word,
+                    contextSentence: manualSentence,
+                    sourceApp: wordLookup.state.sourceApp,
+                    providerId: selectedProviderId,
+                    expectLlm: true,
+                  });
+                }
+              }}
+              onRequestFocus={handleRequestFocus}
+              onInputActiveChange={handleInputActiveChange}
+              renderExtraDictTab={extraDicts.renderExtraDictTab}
+            />
+          ) : (
+            <div className="wp-idle-state">等待划词查词…</div>
+          )}
+        </div>
       </div>
 
-      {wordLookup.state.kind === "active" ? (
+      {showFooter ? (
         <footer className="wp-footer">
           <div className="wp-seg-control" role="tablist" aria-label="Dictionary sources">
             {allTabs.map((tab) => {

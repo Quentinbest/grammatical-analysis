@@ -1,9 +1,10 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::os::floating_window::{
@@ -17,7 +18,7 @@ use super::super::gesture::{
 };
 use super::super::state::{
     AxSelectionRead, PendingSelection, SelectionAssistantState, SelectionCandidatePayload,
-    PILL_AUTO_DISMISS_DURATION, SELECTION_CANDIDATE_EVENT, SELECTION_SETTLE_DELAY,
+    SELECTION_CANDIDATE_EVENT, SELECTION_SETTLE_DELAY,
 };
 use super::ax::{
     is_non_text_window_owner, read_ax_selected_text_with_hint, read_ax_text_window_at_position,
@@ -28,25 +29,40 @@ use super::ffi::{
     CGEventGetLocation, CGEventMask, CGEventRef, CGEventTapCreate, CGEventTapEnable,
     CGEventTapProxy, CGEventType, CfGuard, K_CF_RUN_LOOP_COMMON_MODES, K_CG_EVENT_KEY_DOWN,
     K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_EVENT_LEFT_MOUSE_DRAGGED, K_CG_EVENT_LEFT_MOUSE_UP,
-    K_CG_EVENT_RIGHT_MOUSE_DOWN, K_CG_EVENT_SCROLL_WHEEL, K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT,
-    K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT, K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
-    K_CG_HEAD_INSERT_EVENT_TAP, K_CG_KEYBOARD_EVENT_KEYCODE, K_CG_MOUSE_EVENT_CLICK_STATE,
-    K_CG_SESSION_EVENT_TAP, MACOS_KEYCODE_ESCAPE,
+    K_CG_EVENT_MOUSE_MOVED, K_CG_EVENT_RIGHT_MOUSE_DOWN, K_CG_EVENT_SCROLL_WHEEL,
+    K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT, K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT,
+    K_CG_EVENT_TAP_OPTION_LISTEN_ONLY, K_CG_HEAD_INSERT_EVENT_TAP, K_CG_KEYBOARD_EVENT_KEYCODE,
+    K_CG_MOUSE_EVENT_CLICK_STATE, K_CG_SESSION_EVENT_TAP, MACOS_KEYCODE_ESCAPE,
 };
 
 const TAP_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+const SELECTION_PILL_POINTER_EVENT: &str = "selection-pill://pointer";
+const HOVER_THROTTLE_MS: u64 = 16;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+struct PillPointerPayload {
+    inside: bool,
+    x: f64,
+    y: f64,
+}
 
 #[derive(Debug, Clone, Copy)]
-struct TapDispatch {
-    outcome: GestureOutcome,
-    event_logical: (f64, f64),
-    down_logical: Option<(f64, f64)>,
+enum TapDispatch {
+    Gesture {
+        outcome: GestureOutcome,
+        event_logical: (f64, f64),
+        down_logical: Option<(f64, f64)>,
+    },
+    Hover {
+        event_logical: (f64, f64),
+    },
 }
 
 struct TapCallbackContext {
     epoch: Instant,
     assistant: Arc<SelectionAssistantState>,
     has_active_press: AtomicBool,
+    last_hover_ms: AtomicU64,
     detector: Mutex<SelectionGestureDetector>,
     down_logical: Mutex<Option<(f64, f64)>>,
     tap_port: AtomicPtr<c_void>,
@@ -80,11 +96,28 @@ unsafe extern "C" fn event_tap_callback(
         return event;
     }
 
+    if event_type == K_CG_EVENT_MOUSE_MOVED {
+        if !ctx.assistant.has_pending_fast() {
+            return event;
+        }
+        let now_ms = ctx.epoch.elapsed().as_millis() as u64;
+        let last_ms = ctx.last_hover_ms.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(last_ms) < HOVER_THROTTLE_MS {
+            return event;
+        }
+        ctx.last_hover_ms.store(now_ms, Ordering::Relaxed);
+        let loc = unsafe { CGEventGetLocation(event) };
+        let _ = ctx.tx.send(TapDispatch::Hover {
+            event_logical: (loc.x, loc.y),
+        });
+        return event;
+    }
+
     if event_type == K_CG_EVENT_KEY_DOWN {
         let keycode =
             unsafe { CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) };
         if keycode == MACOS_KEYCODE_ESCAPE {
-            let _ = ctx.tx.send(TapDispatch {
+            let _ = ctx.tx.send(TapDispatch::Gesture {
                 outcome: GestureOutcome::DismissPill,
                 event_logical: (-1.0, -1.0),
                 down_logical: None,
@@ -142,7 +175,7 @@ unsafe extern "C" fn event_tap_callback(
                 click_count: clicks,
             });
             if outcome != GestureOutcome::Ignore {
-                let _ = ctx.tx.send(TapDispatch {
+                let _ = ctx.tx.send(TapDispatch::Gesture {
                     outcome,
                     event_logical: (loc.x, loc.y),
                     down_logical,
@@ -154,7 +187,7 @@ unsafe extern "C" fn event_tap_callback(
             *down_slot = None;
             let outcome = detector.handle_event(MouseGestureEvent::OtherInteraction);
             if ctx.assistant.has_pending_fast() {
-                let _ = ctx.tx.send(TapDispatch {
+                let _ = ctx.tx.send(TapDispatch::Gesture {
                     outcome,
                     event_logical: (loc.x, loc.y),
                     down_logical: None,
@@ -234,24 +267,6 @@ fn resolve_physical_cursor(win: &WebviewWindow, logical: (f64, f64)) -> Point {
     }
 }
 
-fn arm_auto_dismiss_timer(
-    app: AppHandle,
-    assistant: Arc<SelectionAssistantState>,
-    generation: u64,
-) {
-    std::thread::spawn(move || {
-        std::thread::sleep(PILL_AUTO_DISMISS_DURATION);
-        if assistant.expire_generation(generation) {
-            let app_hide = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(pill) = app_hide.get_webview_window(SELECTION_PILL_WINDOW_LABEL) {
-                    let _ = pill.hide();
-                }
-            });
-        }
-    });
-}
-
 enum ResolvedCandidateKind {
     Text {
         text: String,
@@ -268,152 +283,216 @@ enum ResolvedCandidateKind {
 fn handle_worker_dispatch(
     app: &AppHandle,
     assistant: &Arc<SelectionAssistantState>,
+    pill_pointer_inside: &Arc<AtomicBool>,
     dispatch: TapDispatch,
 ) {
     if assistant.is_exiting() {
         return;
     }
 
-    match dispatch.outcome {
-        GestureOutcome::Ignore => {}
-        GestureOutcome::DismissPill => {
+    match dispatch {
+        TapDispatch::Hover { event_logical } => {
+            if !assistant.has_pending_fast() {
+                return;
+            }
             let app_main = app.clone();
-            let assistant_main = Arc::clone(assistant);
+            let inside_flag = Arc::clone(pill_pointer_inside);
             let _ = app.run_on_main_thread(move || {
-                if is_in_own_visible_windows(
-                    &app_main,
-                    dispatch.event_logical,
-                    dispatch.down_logical,
-                ) {
-                    return;
-                }
-                hide_word_popover(&app_main);
-                if !assistant_main.has_pending() {
-                    return;
-                }
-                if assistant_main.clear_pending() {
-                    if let Some(pill) = app_main.get_webview_window(SELECTION_PILL_WINDOW_LABEL) {
-                        let _ = pill.hide();
-                    }
-                }
-            });
-        }
-        GestureOutcome::Candidate { .. } => {
-            if !assistant.is_popup_enabled() {
-                return;
-            }
-
-            std::thread::sleep(SELECTION_SETTLE_DELAY);
-            if !assistant.is_popup_enabled() || assistant.is_exiting() {
-                return;
-            }
-
-            let owner = inspect_topmost_window_owner();
-            let self_pid = std::process::id() as i32;
-            if owner.pid == Some(self_pid) {
-                return;
-            }
-
-            let source_app = owner.owner_name.clone();
-            let bundle_id = owner.pid.and_then(bundle_id_for_pid);
-            if assistant.is_app_blacklisted(source_app.as_deref(), bundle_id.as_deref()) {
-                return;
-            }
-            let candidate_kind =
-                match read_ax_selected_text_with_hint(owner.pid, Some(dispatch.event_logical)) {
-                    AxSelectionRead::ExplicitlyEmpty => return,
-                    AxSelectionRead::Selected(captured) => {
-                        if !is_analyzable_selection(&captured.text) {
-                            return;
-                        }
-                        ResolvedCandidateKind::Text {
-                            text: captured.text,
-                            context_sentence: captured.context_sentence,
-                            source_app,
-                        }
-                    }
-                    AxSelectionRead::Unavailable => {
-                        if let Some(name) = owner.owner_name.as_deref() {
-                            if is_non_text_window_owner(name.trim()) {
-                                return;
-                            }
-                        }
-                        let context_window =
-                            read_ax_text_window_at_position(owner.pid, dispatch.event_logical);
-                        ResolvedCandidateKind::Deferred {
-                            source_pid: owner.pid,
-                            source_app,
-                            context_window,
-                        }
-                    }
-                };
-
-            let app_main = app.clone();
-            let assistant_main = Arc::clone(assistant);
-            let _ = app.run_on_main_thread(move || {
-                if !assistant_main.is_popup_enabled() || assistant_main.is_exiting() {
-                    return;
-                }
-                if is_in_own_visible_windows(
-                    &app_main,
-                    dispatch.event_logical,
-                    dispatch.down_logical,
-                ) {
-                    return;
-                }
                 let Some(pill) = app_main.get_webview_window(SELECTION_PILL_WINDOW_LABEL) else {
                     return;
                 };
-
-                let cursor = resolve_physical_cursor(&pill, dispatch.event_logical);
-                let (pending, preview_text) = match candidate_kind {
-                    ResolvedCandidateKind::Text {
-                        text,
-                        context_sentence,
-                        source_app,
-                    } => (
-                        PendingSelection::Resolved {
-                            text: text.clone(),
-                            context_sentence,
-                            source_app,
-                            cursor,
-                        },
-                        Some(text),
-                    ),
-                    ResolvedCandidateKind::Deferred {
-                        source_pid,
-                        source_app,
-                        context_window,
-                    } => (
-                        PendingSelection::DeferredCopy {
-                            cursor,
-                            source_pid,
-                            source_app,
-                            context_window,
-                        },
-                        None,
-                    ),
+                if !pill.is_visible().unwrap_or(false) {
+                    if inside_flag.swap(false, Ordering::AcqRel) {
+                        let _ = app_main.emit_to(
+                            SELECTION_PILL_WINDOW_LABEL,
+                            SELECTION_PILL_POINTER_EVENT,
+                            &PillPointerPayload {
+                                inside: false,
+                                x: -1.0,
+                                y: -1.0,
+                            },
+                        );
+                    }
+                    return;
+                }
+                let (Ok(pos), Ok(size)) = (pill.outer_position(), pill.outer_size()) else {
+                    return;
                 };
-
-                let recommended_mode = recommend_selection_mode(preview_text.as_deref());
-                let generation = assistant_main.record_pending(pending);
-                let payload = SelectionCandidatePayload {
-                    preview_text,
-                    recommended_mode,
-                    cursor,
-                };
-                let _ = app_main.emit(SELECTION_CANDIDATE_EVENT, &payload);
-
-                if let Err(err) =
-                    show_pill_window_near_cursor(&pill, cursor, DEFAULT_WINDOW_MARGIN)
-                {
-                    eprintln!("selection pill placement failed: {err}");
+                let scale = pill.scale_factor().unwrap_or(1.0);
+                let win_x = pos.x as f64 / scale;
+                let win_y = pos.y as f64 / scale;
+                let win_w = size.width as f64 / scale;
+                let win_h = size.height as f64 / scale;
+                let local_x = event_logical.0 - win_x;
+                let local_y = event_logical.1 - win_y;
+                let is_inside =
+                    local_x >= 0.0 && local_y >= 0.0 && local_x < win_w && local_y < win_h;
+                if is_inside {
+                    inside_flag.store(true, Ordering::Release);
+                    let _ = app_main.emit_to(
+                        SELECTION_PILL_WINDOW_LABEL,
+                        SELECTION_PILL_POINTER_EVENT,
+                        &PillPointerPayload {
+                            inside: true,
+                            x: local_x,
+                            y: local_y,
+                        },
+                    );
+                } else if inside_flag.swap(false, Ordering::AcqRel) {
+                    let _ = app_main.emit_to(
+                        SELECTION_PILL_WINDOW_LABEL,
+                        SELECTION_PILL_POINTER_EVENT,
+                        &PillPointerPayload {
+                            inside: false,
+                            x: -1.0,
+                            y: -1.0,
+                        },
+                    );
+                }
+            });
+        }
+        TapDispatch::Gesture {
+            outcome,
+            event_logical,
+            down_logical,
+        } => match outcome {
+            GestureOutcome::Ignore => {}
+            GestureOutcome::DismissPill => {
+                let app_main = app.clone();
+                let assistant_main = Arc::clone(assistant);
+                let inside_flag = Arc::clone(pill_pointer_inside);
+                let _ = app.run_on_main_thread(move || {
+                    if is_in_own_visible_windows(&app_main, event_logical, down_logical) {
+                        return;
+                    }
+                    if !assistant_main.should_keep_word_popover_open() {
+                        hide_word_popover(&app_main);
+                    }
+                    if !assistant_main.has_pending() {
+                        return;
+                    }
+                    if assistant_main.clear_pending() {
+                        inside_flag.store(false, Ordering::Release);
+                        if let Some(pill) =
+                            app_main.get_webview_window(SELECTION_PILL_WINDOW_LABEL)
+                        {
+                            let _ = pill.hide();
+                        }
+                    }
+                });
+            }
+            GestureOutcome::Candidate { .. } => {
+                if !assistant.is_popup_enabled() {
                     return;
                 }
 
-                arm_auto_dismiss_timer(app_main, assistant_main, generation);
-            });
-        }
+                std::thread::sleep(SELECTION_SETTLE_DELAY);
+                if !assistant.is_popup_enabled() || assistant.is_exiting() {
+                    return;
+                }
+
+                let owner = inspect_topmost_window_owner();
+                let self_pid = std::process::id() as i32;
+                if owner.pid == Some(self_pid) {
+                    return;
+                }
+
+                let source_app = owner.owner_name.clone();
+                let bundle_id = owner.pid.and_then(bundle_id_for_pid);
+                if assistant.is_app_blacklisted(source_app.as_deref(), bundle_id.as_deref()) {
+                    return;
+                }
+                let candidate_kind =
+                    match read_ax_selected_text_with_hint(owner.pid, Some(event_logical)) {
+                        AxSelectionRead::ExplicitlyEmpty => return,
+                        AxSelectionRead::Selected(captured) => {
+                            if !is_analyzable_selection(&captured.text) {
+                                return;
+                            }
+                            ResolvedCandidateKind::Text {
+                                text: captured.text,
+                                context_sentence: captured.context_sentence,
+                                source_app,
+                            }
+                        }
+                        AxSelectionRead::Unavailable => {
+                            if let Some(name) = owner.owner_name.as_deref() {
+                                if is_non_text_window_owner(name.trim()) {
+                                    return;
+                                }
+                            }
+                            let context_window =
+                                read_ax_text_window_at_position(owner.pid, event_logical);
+                            ResolvedCandidateKind::Deferred {
+                                source_pid: owner.pid,
+                                source_app,
+                                context_window,
+                            }
+                        }
+                    };
+
+                let app_main = app.clone();
+                let assistant_main = Arc::clone(assistant);
+                let inside_flag = Arc::clone(pill_pointer_inside);
+                let _ = app.run_on_main_thread(move || {
+                    if !assistant_main.is_popup_enabled() || assistant_main.is_exiting() {
+                        return;
+                    }
+                    if is_in_own_visible_windows(&app_main, event_logical, down_logical) {
+                        return;
+                    }
+                    let Some(pill) = app_main.get_webview_window(SELECTION_PILL_WINDOW_LABEL) else {
+                        return;
+                    };
+
+                    let cursor = resolve_physical_cursor(&pill, event_logical);
+                    let (pending, preview_text) = match candidate_kind {
+                        ResolvedCandidateKind::Text {
+                            text,
+                            context_sentence,
+                            source_app,
+                        } => (
+                            PendingSelection::Resolved {
+                                text: text.clone(),
+                                context_sentence,
+                                source_app,
+                                cursor,
+                            },
+                            Some(text),
+                        ),
+                        ResolvedCandidateKind::Deferred {
+                            source_pid,
+                            source_app,
+                            context_window,
+                        } => (
+                            PendingSelection::DeferredCopy {
+                                cursor,
+                                source_pid,
+                                source_app,
+                                context_window,
+                            },
+                            None,
+                        ),
+                    };
+
+                    let recommended_mode = recommend_selection_mode(preview_text.as_deref());
+                    let _ = assistant_main.record_pending(pending);
+                    inside_flag.store(false, Ordering::Release);
+                    let payload = SelectionCandidatePayload {
+                        preview_text,
+                        recommended_mode,
+                        cursor,
+                    };
+                    let _ = app_main.emit(SELECTION_CANDIDATE_EVENT, &payload);
+
+                    if let Err(err) =
+                        show_pill_window_near_cursor(&pill, cursor, DEFAULT_WINDOW_MARGIN)
+                    {
+                        eprintln!("selection pill placement failed: {err}");
+                    }
+                });
+            }
+        },
     }
 }
 
@@ -422,6 +501,7 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
 
     let worker_app = app;
     let worker_assistant = Arc::clone(&assistant);
+    let pill_pointer_inside = Arc::new(AtomicBool::new(false));
     std::thread::Builder::new()
         .name("ga-selection-worker".into())
         .spawn(move || {
@@ -429,7 +509,12 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                 if worker_assistant.is_exiting() {
                     break;
                 }
-                handle_worker_dispatch(&worker_app, &worker_assistant, dispatch);
+                handle_worker_dispatch(
+                    &worker_app,
+                    &worker_assistant,
+                    &pill_pointer_inside,
+                    dispatch,
+                );
             }
         })
         .expect("spawn selection worker thread");
@@ -441,6 +526,7 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                 epoch: Instant::now(),
                 assistant: Arc::clone(&assistant),
                 has_active_press: AtomicBool::new(false),
+                last_hover_ms: AtomicU64::new(0),
                 detector: Mutex::new(SelectionGestureDetector::new()),
                 down_logical: Mutex::new(None),
                 tap_port: AtomicPtr::new(std::ptr::null_mut()),
@@ -451,6 +537,7 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
             let event_mask: CGEventMask = (1u64 << K_CG_EVENT_LEFT_MOUSE_DOWN)
                 | (1u64 << K_CG_EVENT_LEFT_MOUSE_UP)
                 | (1u64 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
+                | (1u64 << K_CG_EVENT_MOUSE_MOVED)
                 | (1u64 << K_CG_EVENT_LEFT_MOUSE_DRAGGED)
                 | (1u64 << K_CG_EVENT_KEY_DOWN)
                 | (1u64 << K_CG_EVENT_SCROLL_WHEEL);

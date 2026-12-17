@@ -280,4 +280,33 @@ mod tests {
         assert!(!state.has_pending());
         assert!(!state.expire_generation(gen4));
     }
+
+    #[test]
+    fn word_popover_guards_track_pin_and_input_active_and_reset_cleanly() {
+        let state = SelectionAssistantState::new();
+        assert!(!state.is_word_popover_pinned());
+        assert!(!state.is_word_popover_input_active());
+        assert!(!state.should_keep_word_popover_open());
+
+        state.set_word_popover_pinned(true);
+        assert!(state.is_word_popover_pinned());
+        assert!(!state.is_word_popover_input_active());
+        assert!(state.should_keep_word_popover_open());
+
+        state.set_word_popover_pinned(false);
+        assert!(!state.should_keep_word_popover_open());
+
+        state.set_word_popover_input_active(true);
+        assert!(!state.is_word_popover_pinned());
+        assert!(state.is_word_popover_input_active());
+        assert!(state.should_keep_word_popover_open());
+
+        state.set_word_popover_pinned(true);
+        assert!(state.should_keep_word_popover_open());
+
+        state.reset_word_popover_guards();
+        assert!(!state.is_word_popover_pinned());
+        assert!(!state.is_word_popover_input_active());
+        assert!(!state.should_keep_word_popover_open());
+    }
 }
