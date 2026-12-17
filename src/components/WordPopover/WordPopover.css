@@ -259,7 +259,6 @@
 }
 
 .wp-meta-disclosure:hover .wp-meta-trigger,
-.wp-meta-disclosure:focus-within .wp-meta-trigger,
 .wp-meta-disclosure.is-open .wp-meta-trigger {
   background: rgba(52, 211, 153, 0.16);
   border-color: rgba(52, 211, 153, 0.38);
@@ -288,7 +287,6 @@
 }
 
 .wp-meta-disclosure:hover .wp-meta-popover,
-.wp-meta-disclosure:focus-within .wp-meta-popover,
 .wp-meta-disclosure.is-open .wp-meta-popover {
   opacity: 1;
   pointer-events: auto;

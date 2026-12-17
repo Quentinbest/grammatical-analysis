@@ -672,7 +672,7 @@ describe("WordPopover regressions", () => {
       });
 
       expect(invokeMock).toHaveBeenCalledWith("resize_word_popover", {
-        height: Math.ceil(30 + 260 + 40 + 16),
+        height: Math.ceil(30 + 260 + 46 + 16),
       });
 
       const resizeCallsBeforeMdx = invokeMock.mock.calls.filter(
@@ -701,5 +701,99 @@ describe("WordPopover regressions", () => {
       globalThis.ResizeObserver = originalResizeObserver;
       vi.useRealTimers();
     }
+  });
+
+  it("keeps input_active synced across follow-up submit, MDX tab switch, drawer toggles, and ignores local Escape while typing", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    const inputActiveCalls = () =>
+      invokeMock.mock.calls
+        .filter(([cmd]) => cmd === "set_word_popover_input_active")
+        .map(([, args]) => (args as { active: boolean }).active);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      emitEvent("selection://word-lookup", {
+        word: "sanction",
+        contextSentence: null,
+        sourceApp: "Safari",
+      });
+    });
+    await flushMicrotasks();
+
+    const followupToggle = container.querySelector(
+      '[data-testid="wp-followup-toggle"]',
+    ) as HTMLButtonElement;
+    act(() => {
+      followupToggle.click();
+    });
+    const followupInput = container.querySelector(
+      'input[aria-label="Custom follow-up question"]',
+    ) as HTMLInputElement;
+    act(() => {
+      followupInput.focus();
+      followupInput.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+    });
+    expect(inputActiveCalls()).toEqual([true]);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(invokeMock).not.toHaveBeenCalledWith("dismiss_word_popover");
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(followupInput, "用法是什么");
+      followupInput.dispatchEvent(new Event("input", { bubbles: true }));
+      followupInput.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(inputActiveCalls()).toEqual([true, false]);
+
+    const manualToggle = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("补充原句"),
+    ) as HTMLButtonElement;
+    act(() => {
+      manualToggle.click();
+    });
+    const manualInput = container.querySelector(
+      'input[placeholder*="原句"]',
+    ) as HTMLInputElement;
+    act(() => {
+      manualInput.focus();
+      manualInput.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+    });
+    expect(inputActiveCalls()).toEqual([true, false, true]);
+
+    const dictToggle = Array.from(container.querySelectorAll(".wp-drawer-tab")).find((b) =>
+      b.textContent?.includes("词典释义"),
+    ) as HTMLButtonElement;
+    if (dictToggle) {
+      act(() => {
+        dictToggle.click();
+      });
+      expect(inputActiveCalls()).toEqual([true, false, true]);
+    }
+
+    const oaldTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("OALD 10"),
+    ) as HTMLButtonElement | undefined;
+    if (oaldTab) {
+      act(() => {
+        oaldTab.click();
+      });
+      await flushMicrotasks();
+      expect(inputActiveCalls()).toEqual([true, false, true, false]);
+    }
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
   });
 });

@@ -1,4 +1,4 @@
-import { type FormEvent, Fragment, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   type DictStatus,
   WORD_FOLLOWUP_PRESETS,
@@ -66,21 +66,52 @@ export function WordPopoverContent({
   const [metaOpen, setMetaOpen] = useState(false);
   const [drawerOverride, setDrawerOverride] = useState<PopoverDrawer | null>(null);
   const [followupDraft, setFollowupDraft] = useState("");
+  const activeInputRef = useRef<"manual" | "followup" | null>(null);
+  const followupInputRef = useRef<HTMLInputElement | null>(null);
   const followup = useWordFollowup({
     scopeKey: state.requestId,
     requestIdPrefix: "word-fu-wp-",
     transport: followupTransport,
   });
 
+  const clearActiveInput = useCallback(
+    (expected?: "manual" | "followup") => {
+      if (activeInputRef.current === null) {
+        return;
+      }
+      if (expected !== undefined && activeInputRef.current !== expected) {
+        return;
+      }
+      activeInputRef.current = null;
+      onInputActiveChange?.(false);
+    },
+    [onInputActiveChange],
+  );
+
+  const handleInputFocus = useCallback(
+    (which: "manual" | "followup") => {
+      activeInputRef.current = which;
+      onRequestFocus?.();
+      onInputActiveChange?.(true);
+    },
+    [onInputActiveChange, onRequestFocus],
+  );
+
   useEffect(() => {
     setMetaOpen(false);
   }, [state.requestId]);
 
   useEffect(() => {
+    if (activeDictTabId !== "ecdict") {
+      clearActiveInput();
+    }
+  }, [activeDictTabId, clearActiveInput]);
+
+  useEffect(() => {
     return () => {
-      onInputActiveChange?.(false);
+      clearActiveInput();
     };
-  }, [onInputActiveChange]);
+  }, [clearActiveInput]);
 
   const offlineEntry = state.offline?.kind === "hit" ? state.offline.entry : null;
   const {
@@ -115,7 +146,7 @@ export function WordPopoverContent({
   const toggleDrawer = (target: Exclude<PopoverDrawer, "none">) => {
     const next: PopoverDrawer = activeDrawer === target ? "none" : target;
     if (next !== "followup") {
-      onInputActiveChange?.(false);
+      clearActiveInput("followup");
     }
     setDrawerOverride(next);
   };
@@ -126,7 +157,7 @@ export function WordPopoverContent({
       if (next) {
         onRequestFocus?.();
       } else {
-        onInputActiveChange?.(false);
+        clearActiveInput("manual");
       }
       return next;
     });
@@ -140,7 +171,7 @@ export function WordPopoverContent({
     }
     setShowManualCtx(false);
     setManualCtxDraft("");
-    onInputActiveChange?.(false);
+    clearActiveInput("manual");
     onSubmitManualContext(cleaned);
   };
 
@@ -175,6 +206,8 @@ export function WordPopoverContent({
       return;
     }
     setFollowupDraft("");
+    followupInputRef.current?.blur();
+    clearActiveInput("followup");
     triggerFollowup(cleaned);
   };
 
@@ -244,7 +277,15 @@ export function WordPopoverContent({
               aria-label="查看词条详情"
               aria-expanded={metaOpen}
               data-testid="wp-meta-trigger"
-              onClick={() => setMetaOpen((prev) => !prev)}
+              onClick={(event) => {
+                const trigger = event.currentTarget;
+                setMetaOpen((prev) => {
+                  if (prev) {
+                    trigger.blur();
+                  }
+                  return !prev;
+                });
+              }}
             >
               详情
             </button>
@@ -480,11 +521,8 @@ export function WordPopoverContent({
                   type="text"
                   className="wp-manual-input"
                   value={manualCtxDraft}
-                  onFocus={() => {
-                    onRequestFocus?.();
-                    onInputActiveChange?.(true);
-                  }}
-                  onBlur={() => onInputActiveChange?.(false)}
+                  onFocus={() => handleInputFocus("manual")}
+                  onBlur={() => clearActiveInput("manual")}
                   onChange={(e) => setManualCtxDraft(e.target.value)}
                   placeholder="粘贴包含该词的原句以获得语境精讲..."
                   autoFocus
@@ -667,12 +705,10 @@ export function WordPopoverContent({
                     <input
                       type="text"
                       className="wp-manual-input"
+                      ref={followupInputRef}
                       value={followupDraft}
-                      onFocus={() => {
-                        onRequestFocus?.();
-                        onInputActiveChange?.(true);
-                      }}
-                      onBlur={() => onInputActiveChange?.(false)}
+                      onFocus={() => handleInputFocus("followup")}
+                      onBlur={() => clearActiveInput("followup")}
                       onChange={(e) => setFollowupDraft(e.target.value)}
                       placeholder="输入追问，如用法或近义词区别..."
                       aria-label="Custom follow-up question"

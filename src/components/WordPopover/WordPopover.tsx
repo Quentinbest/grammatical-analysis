@@ -85,6 +85,7 @@ export function WordPopover() {
   const selectedProviderIdRef = useRef<ProviderId | null>(null);
   selectedProviderIdRef.current = selectedProviderId;
   const [isPinned, setIsPinned] = useState(false);
+  const inputActiveRef = useRef(false);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -175,6 +176,7 @@ export function WordPopover() {
     void listen("word-popover://dismissed", () => {
       if (active) {
         setIsPinned(false);
+        inputActiveRef.current = false;
         lastReportedHeightRef.current = null;
         wordLookup.reset();
         extraDicts.handleSelectTab("ecdict");
@@ -196,7 +198,7 @@ export function WordPopover() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isPinned) {
+      if (event.key === "Escape" && !isPinned && !inputActiveRef.current) {
         void invoke("dismiss_word_popover").catch(() => {});
       }
     };
@@ -215,6 +217,10 @@ export function WordPopover() {
   }, []);
 
   const handleInputActiveChange = useCallback((active: boolean) => {
+    if (inputActiveRef.current === active) {
+      return;
+    }
+    inputActiveRef.current = active;
     if (isTauriRuntime()) {
       void invoke("set_word_popover_input_active", { active }).catch(() => {});
     }
@@ -319,7 +325,7 @@ export function WordPopover() {
         if (contentHeight <= 0) {
           return;
         }
-        const desiredHeight = Math.ceil(30 + contentHeight + (showFooter ? 40 : 0) + 16);
+        const desiredHeight = Math.ceil(30 + contentHeight + (showFooter ? 46 : 0) + 16);
         const prev = lastReportedHeightRef.current;
         if (prev === null || Math.abs(desiredHeight - prev) >= RESIZE_MIN_DELTA_PX) {
           lastReportedHeightRef.current = desiredHeight;
