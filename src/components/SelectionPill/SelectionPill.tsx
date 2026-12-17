@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import type { SelectionMode } from "../../domain/wordLookup.ts";
 import "../../styles/tokens.css";
 
@@ -8,84 +8,171 @@ function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-interface ParsedCandidate {
-  readonly previewText: string | null;
-  readonly recommendedMode: SelectionMode;
+interface PillActionSpec {
+  readonly mode: SelectionMode;
+  readonly label: string;
+  readonly renderIcon: () => ReactNode;
 }
 
-function parseCandidatePayload(payload: unknown): ParsedCandidate {
-  if (typeof payload === "string" && payload.trim().length > 0) {
-    return { previewText: payload.trim(), recommendedMode: "grammar" };
+const PILL_ACTIONS: readonly PillActionSpec[] = [
+  {
+    mode: "word",
+    label: "词语释义",
+    renderIcon: () => (
+      <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.6" />
+        <path
+          d="M13.2 13.2L17 17"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+        <path
+          d="M7 8.5h4M7 10.7h2.6"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  {
+    mode: "grammar",
+    label: "句型分析",
+    renderIcon: () => (
+      <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path
+          d="M4 5.5h5.5M4 10h12M4 14.5h8.5"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+        />
+        <path
+          d="M12.5 5.5h3.5v4.5M14.5 14.5h1.5"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity="0.65"
+        />
+        <circle cx="12.5" cy="5.5" r="1.4" fill="currentColor" />
+      </svg>
+    ),
+  },
+];
+
+interface PillPointerPayload {
+  readonly inside: boolean;
+  readonly x: number;
+  readonly y: number;
+}
+
+function parseRecommendedMode(payload: unknown): SelectionMode | null {
+  if (typeof payload !== "object" || payload === null) {
+    return null;
   }
-  if (typeof payload === "object" && payload !== null) {
-    let previewText: string | null = null;
-    if ("previewText" in payload && typeof payload.previewText === "string") {
-      const trimmed = payload.previewText.trim();
-      if (trimmed.length > 0) {
-        previewText = trimmed;
-      }
-    } else if ("text" in payload && typeof payload.text === "string") {
-      const trimmed = payload.text.trim();
-      if (trimmed.length > 0) {
-        previewText = trimmed;
-      }
-    }
-    const recommendedMode: SelectionMode =
-      "recommendedMode" in payload && payload.recommendedMode === "word" ? "word" : "grammar";
-    return { previewText, recommendedMode };
+  const record = payload as Record<string, unknown>;
+  const hasPreview =
+    typeof record.previewText === "string" && record.previewText.trim().length > 0;
+  if (!hasPreview) {
+    return null;
   }
-  return { previewText: null, recommendedMode: "grammar" };
+  if (record.recommendedMode === "word") {
+    return "word";
+  }
+  if (record.recommendedMode === "grammar") {
+    return "grammar";
+  }
+  return null;
+}
+
+function parsePointerPayload(payload: unknown): PillPointerPayload | null {
+  if (typeof payload !== "object" || payload === null) {
+    return null;
+  }
+  const record = payload as Record<string, unknown>;
+  if (
+    typeof record.inside !== "boolean" ||
+    typeof record.x !== "number" ||
+    typeof record.y !== "number"
+  ) {
+    return null;
+  }
+  return { inside: record.inside, x: record.x, y: record.y };
 }
 
 export function SelectionPill() {
-  const [previewText, setPreviewText] = useState<string | null>(null);
-  const [recommendedMode, setRecommendedMode] = useState<SelectionMode>("grammar");
+  const [recommendedMode, setRecommendedMode] = useState<SelectionMode | null>(null);
+  const [hoveredMode, setHoveredMode] = useState<SelectionMode | null>(null);
 
-  const handleConfirm = useCallback((mode: SelectionMode) => {
-    if (!isTauriRuntime()) {
-      return;
+  const resetInteractionState = useCallback(() => {
+    setHoveredMode(null);
+    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
     }
-    void invoke("confirm_selection_pill", { mode }).catch(() => {});
   }, []);
 
+  const handleConfirm = useCallback(
+    (mode: SelectionMode) => {
+      resetInteractionState();
+      if (!isTauriRuntime()) {
+        return;
+      }
+      void invoke("confirm_selection_pill", { mode }).catch(() => {});
+    },
+    [resetInteractionState],
+  );
+
   const handleDismiss = useCallback(() => {
+    resetInteractionState();
     if (!isTauriRuntime()) {
       return;
     }
     void invoke("dismiss_selection_pill").catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        handleDismiss();
-      } else if (event.key === "Enter") {
-        handleConfirm(recommendedMode);
-      } else if (event.key === "1") {
-        handleConfirm("word");
-      } else if (event.key === "2") {
-        handleConfirm("grammar");
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleConfirm, handleDismiss, recommendedMode]);
+  }, [resetInteractionState]);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
       return undefined;
     }
     let active = true;
-    let unlisten: (() => void) | null = null;
+    let unlistenCandidate: (() => void) | null = null;
+    let unlistenPointer: (() => void) | null = null;
 
     void listen<unknown>("selection://candidate", (event) => {
-      const parsed = parseCandidatePayload(event.payload);
-      setPreviewText(parsed.previewText);
-      setRecommendedMode(parsed.recommendedMode);
+      resetInteractionState();
+      setRecommendedMode(parseRecommendedMode(event.payload));
     })
       .then((fn) => {
         if (active) {
-          unlisten = fn;
+          unlistenCandidate = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+
+    void listen<unknown>("selection-pill://pointer", (event) => {
+      const payload = parsePointerPayload(event.payload);
+      if (!payload || !payload.inside) {
+        setHoveredMode(null);
+        return;
+      }
+      const hit =
+        typeof document !== "undefined" && typeof document.elementFromPoint === "function"
+          ? document.elementFromPoint(payload.x, payload.y)
+          : null;
+      const actionEl = hit?.closest<HTMLElement>(".selection-pill-action") ?? null;
+      const mode = actionEl?.dataset.mode;
+      if (mode === "word" || mode === "grammar") {
+        setHoveredMode(mode);
+      } else {
+        setHoveredMode(null);
+      }
+    })
+      .then((fn) => {
+        if (active) {
+          unlistenPointer = fn;
         } else {
           fn();
         }
@@ -94,63 +181,48 @@ export function SelectionPill() {
 
     return () => {
       active = false;
-      unlisten?.();
+      unlistenCandidate?.();
+      unlistenPointer?.();
     };
-  }, []);
+  }, [resetInteractionState]);
 
   return (
     <div className="selection-pill-root">
-      <div className="selection-pill" role="toolbar" aria-label="Selection actions">
-        <button
-          type="button"
-          className={`selection-pill-action${recommendedMode === "word" ? " is-recommended" : ""}`}
-          data-mode="word"
-          title={previewText ? `词语释义：${previewText}` : "查询选中英文词语释义"}
-          onClick={() => handleConfirm("word")}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M3 2.5h7.5a2 2 0 0 1 2 2v9H5a2 2 0 0 0-2 2v-13Z"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M5.5 6h4.5M5.5 8.8h3.2"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
-          </svg>
-          <span className="selection-pill-label">词语释义</span>
-        </button>
+      <div
+        className={`selection-pill${hoveredMode !== null ? " has-hover" : ""}`}
+        role="toolbar"
+        aria-label="Selection actions"
+      >
+        {PILL_ACTIONS.map((action) => (
+          <button
+            key={action.mode}
+            type="button"
+            className={`selection-pill-action${recommendedMode === action.mode ? " is-recommended" : ""}${hoveredMode === action.mode ? " is-hovered" : ""}`}
+            data-mode={action.mode}
+            aria-label={action.label}
+            onMouseEnter={() => setHoveredMode(action.mode)}
+            onMouseLeave={() => setHoveredMode((curr) => (curr === action.mode ? null : curr))}
+            onClick={() => handleConfirm(action.mode)}
+          >
+            {action.renderIcon()}
+            <span className="selection-pill-label">{action.label}</span>
+          </button>
+        ))}
         <span className="selection-pill-divider" aria-hidden="true" />
-        <button
-          type="button"
-          className={`selection-pill-action${recommendedMode === "grammar" ? " is-recommended" : ""}`}
-          data-mode="grammar"
-          title={previewText ? `句型分析：${previewText}` : "分析选中英文句型"}
-          onClick={() => handleConfirm("grammar")}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M5.2 2.5H3.3v11h1.9M10.8 2.5h1.9v11h-1.9M6.2 8h3.6"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-          <span className="selection-pill-label">句型分析</span>
-        </button>
         <button
           type="button"
           className="selection-pill-dismiss"
           aria-label="Dismiss selection popup"
-          title="关闭"
           onClick={handleDismiss}
         >
-          ×
+          <svg width="11" height="11" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path
+              d="M5.5 5.5l9 9M14.5 5.5l-9 9"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+            />
+          </svg>
         </button>
       </div>
     </div>
