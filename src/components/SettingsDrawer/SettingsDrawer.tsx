@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { UI_COPY } from "../../domain/copy.ts";
 import {
   type ActionId,
@@ -52,6 +52,7 @@ export interface SettingsDrawerProps {
   readonly history: readonly HistoryEntry[];
   readonly wordLookups?: readonly WordLookupEntry[];
   readonly isDragOver?: boolean;
+  readonly topBanner?: ReactNode;
   readonly onClose: () => void;
   readonly onSaveProvider: (config: ProviderConfig, apiKey?: string) => Promise<void>;
   readonly onSaveAction: (action: CustomAction) => Promise<void>;
@@ -146,6 +147,7 @@ export function SettingsDrawer({
   history,
   wordLookups = [],
   isDragOver = false,
+  topBanner,
   onClose,
   onSaveProvider,
   onSaveAction,
@@ -414,6 +416,7 @@ export function SettingsDrawer({
         </nav>
 
         <div className="drawer-body">
+          {topBanner ? <div style={{ marginBottom: "10px", flexShrink: 0 }}>{topBanner}</div> : null}
           {tab === "general" ? (
             <GeneralTab
               selectionPopupEnabled={selectionPopupEnabled}
