@@ -26,6 +26,7 @@ const BLINDSPOT_MIN_COUNT = 3;
 const WEEKLY_WINDOW_MS = 7 * 86_400_000;
 const MS_PER_DAY = 86_400_000;
 const STORY_WORD_LIMIT = 10;
+const UNDO_DELETE_DELAY_MS = 5_000;
 
 export interface VocabTabProps {
   readonly wordLookups: readonly WordLookupEntry[];
@@ -41,6 +42,11 @@ export interface VocabTabProps {
 interface ReviewFeedback {
   readonly rating: FsrsRatingValue;
   readonly fsrs: FsrsCardState | null;
+}
+
+interface PendingVocabDelete {
+  readonly entryId: string;
+  readonly word: string;
 }
 
 function isTauriRuntime(): boolean {
@@ -87,6 +93,65 @@ export function VocabTab({
   const [ratingByWord, setRatingByWord] = useState<Readonly<Record<string, ReviewFeedback>>>({});
   const [ratingPendingWord, setRatingPendingWord] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingVocabDelete | null>(null);
+  const pendingDeleteRef = useRef<PendingVocabDelete | null>(null);
+  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onDeleteWordLookupRef = useRef(onDeleteWordLookup);
+  onDeleteWordLookupRef.current = onDeleteWordLookup;
+
+  const flushPendingDelete = useCallback(() => {
+    if (deleteTimerRef.current !== null) {
+      clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = null;
+    }
+    const current = pendingDeleteRef.current;
+    if (current !== null) {
+      pendingDeleteRef.current = null;
+      setPendingDelete(null);
+      void onDeleteWordLookupRef.current?.(current.entryId);
+    }
+  }, []);
+
+  const scheduleDelete = useCallback(
+    (entry: WordLookupEntry) => {
+      flushPendingDelete();
+      const next: PendingVocabDelete = { entryId: entry.id, word: entry.word };
+      pendingDeleteRef.current = next;
+      setPendingDelete(next);
+      deleteTimerRef.current = setTimeout(() => {
+        deleteTimerRef.current = null;
+        if (pendingDeleteRef.current?.entryId === next.entryId) {
+          pendingDeleteRef.current = null;
+          setPendingDelete(null);
+          void onDeleteWordLookupRef.current?.(next.entryId);
+        }
+      }, UNDO_DELETE_DELAY_MS);
+    },
+    [flushPendingDelete],
+  );
+
+  const cancelPendingDelete = useCallback(() => {
+    if (deleteTimerRef.current !== null) {
+      clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = null;
+    }
+    pendingDeleteRef.current = null;
+    setPendingDelete(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (deleteTimerRef.current !== null) {
+        clearTimeout(deleteTimerRef.current);
+        deleteTimerRef.current = null;
+      }
+      const current = pendingDeleteRef.current;
+      if (current !== null) {
+        pendingDeleteRef.current = null;
+        void onDeleteWordLookupRef.current?.(current.entryId);
+      }
+    };
+  }, []);
 
   const storyReview = useVocabStoryReview({ transport: storyTransport });
   const storyProviderId = selectedProviderId ?? providers[0]?.id ?? null;
@@ -225,7 +290,7 @@ export function VocabTab({
   }, [filterMode, wordLookups, backendBlindspots, backendWeekly]);
 
   const needle = vocabFilter.trim().toLowerCase();
-  const filtered = needle
+  const needleFiltered = needle
     ? modeFiltered.filter(
         (item) =>
           item.wordLower.includes(needle) ||
@@ -233,6 +298,9 @@ export function VocabTab({
           item.contextNote.toLowerCase().includes(needle),
       )
     : modeFiltered;
+  const filtered = pendingDelete
+    ? needleFiltered.filter((item) => item.id !== pendingDelete.entryId)
+    : needleFiltered;
 
   const handleGenerateStory = () => {
     setReviewError(null);
@@ -558,7 +626,7 @@ export function VocabTab({
                   {entry.lookupCount > 1 || entry.sourceSentence ? (
                     <button
                       type="button"
-                      className="vocab-delete-btn"
+                      className="vocab-expand-btn"
                       aria-label={`Contexts for ${entry.word}`}
                       title="查看多语境原句"
                       onClick={() => void toggleContexts(entry.wordLower)}
@@ -572,7 +640,7 @@ export function VocabTab({
                       className="vocab-delete-btn"
                       aria-label={`Delete ${entry.word}`}
                       title="删除记录"
-                      onClick={() => void onDeleteWordLookup(entry.id)}
+                      onClick={() => scheduleDelete(entry)}
                     >
                       ×
                     </button>
@@ -641,6 +709,15 @@ export function VocabTab({
           })
         )}
       </div>
+
+      {pendingDelete ? (
+        <div className="vocab-undo-toast" role="status">
+          <span>已移除「{pendingDelete.word}」</span>
+          <button type="button" className="vocab-undo-btn" onClick={cancelPendingDelete}>
+            撤销
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
