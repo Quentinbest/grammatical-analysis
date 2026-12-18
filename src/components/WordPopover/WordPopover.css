@@ -1081,3 +1081,15 @@
 .wp-escalation-status {
   white-space: nowrap;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-skel-bar {
+    animation: none;
+  }
+
+  .wp-shell *,
+  .wp-shell *::before,
+  .wp-shell *::after {
+    transition: none;
+  }
+}

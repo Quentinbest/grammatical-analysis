@@ -1,7 +1,9 @@
+import { useRef } from "react";
 import type { CardTheme, CustomAction } from "../domain/types.ts";
 import type { AnalysisStreamState } from "../hooks/useAnalysisStream.ts";
 import { CustomTemplateSandbox } from "./CustomTemplateSandbox/index.ts";
 import { ErrorBanner } from "./ErrorBanner.tsx";
+import { GrammarStageProgress } from "./GrammarStageProgress.tsx";
 import { UnifiedCard } from "./UnifiedCard/index.ts";
 
 function escapeHtml(text: string): string {
@@ -54,6 +56,18 @@ export function GrammarStage({
   onSpeak,
   onOpenSettings,
 }: GrammarStageProps) {
+  const startedAtRef = useRef<number | null>(null);
+  const streamRequestIdRef = useRef<string | null>(null);
+  if (state.kind === "streaming") {
+    if (startedAtRef.current === null || streamRequestIdRef.current !== state.requestId) {
+      startedAtRef.current = Date.now();
+      streamRequestIdRef.current = state.requestId;
+    }
+  } else {
+    startedAtRef.current = null;
+    streamRequestIdRef.current = null;
+  }
+
   const resultAction =
     state.kind === "ready" || state.kind === "fallback"
       ? ((state.actionId ? actions.find((a) => a.id === state.actionId) : null) ?? activeAction)
@@ -76,28 +90,11 @@ export function GrammarStage({
       ) : null}
 
       {state.kind === "streaming" ? (
-        <section className="stage-panel" aria-live="polite">
-          <div className="stream-status">
-            <span>
-              {state.streamedText.length === 0
-                ? "Waiting for model response..."
-                : "Streaming analysis..."}
-            </span>
-            {state.streamedText.length > 0 ? <span>{state.streamedText.length} chars</span> : null}
-          </div>
-          {state.hits.length > 0 ? (
-            <div className="stream-hits">
-              {state.hits.map((hit, idx) => (
-                <span key={`${hit.chapter}-${idx}`} className="book-chip">
-                  {hit.chapter} · {hit.section}
-                </span>
-              ))}
-            </div>
-          ) : null}
-          {state.streamedText.length > 0 ? (
-            <pre className="stream-preview">{state.streamedText}</pre>
-          ) : null}
-        </section>
+        <GrammarStageProgress
+          streamedText={state.streamedText}
+          hits={state.hits}
+          startedAtMs={startedAtRef.current ?? Date.now()}
+        />
       ) : null}
 
       {state.kind === "error" ? (
