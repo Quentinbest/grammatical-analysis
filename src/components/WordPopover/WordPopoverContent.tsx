@@ -9,6 +9,7 @@ import {
 import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
 import { type WordFollowupTransport, useWordFollowup } from "../../hooks/useWordFollowup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
+import { ErrorBanner, openSettingsWindow } from "../ErrorBanner.tsx";
 
 const INITIAL_EN_DEF_LIMIT = 2;
 const INITIAL_ZH_GROUP_LIMIT = 3;
@@ -431,14 +432,13 @@ export function WordPopoverContent({
             ) : null}
 
             {state.llm.kind === "error" ? (
-              <div className="wp-inline-state wp-inline-error" role="alert">
-                <span>
-                  [{state.llm.code}] {state.llm.message}
-                </span>
-                <button type="button" className="wp-link-btn" onClick={onRetryLlm}>
-                  重试
-                </button>
-              </div>
+              <ErrorBanner
+                code={state.llm.code}
+                message={state.llm.message}
+                compact
+                onRetry={onRetryLlm}
+                onOpenSettings={openSettingsWindow}
+              />
             ) : null}
 
             {state.llm.kind === "idle" ? (
@@ -466,16 +466,14 @@ export function WordPopoverContent({
             ) : null}
 
             {state.escalation.kind === "error" ? (
-              <div className="wp-inline-state wp-inline-error" role="alert">
-                <span>
-                  深度辨析失败 [{state.escalation.code}] {state.escalation.message}
-                </span>
-                {onEscalate ? (
-                  <button type="button" className="wp-link-btn" onClick={() => onEscalate()}>
-                    重试
-                  </button>
-                ) : null}
-              </div>
+              <ErrorBanner
+                code={state.escalation.code}
+                message={state.escalation.message}
+                prefix="深度辨析失败"
+                compact
+                onRetry={onEscalate ? () => onEscalate() : undefined}
+                onOpenSettings={openSettingsWindow}
+              />
             ) : null}
           </section>
 
@@ -761,20 +759,15 @@ export function WordPopoverContent({
 
                       {followup.state.kind === "error" ? (
                         (() => {
-                          const retryQuestion = followup.state.question;
+                          const { code, message, question } = followup.state;
                           return (
-                            <div className="wp-inline-state wp-inline-error" role="alert">
-                              <span>
-                                [{followup.state.code}] {followup.state.message}
-                              </span>
-                              <button
-                                type="button"
-                                className="wp-link-btn"
-                                onClick={() => triggerFollowup(retryQuestion)}
-                              >
-                                重试
-                              </button>
-                            </div>
+                            <ErrorBanner
+                              code={code}
+                              message={message}
+                              compact
+                              onRetry={() => triggerFollowup(question)}
+                              onOpenSettings={openSettingsWindow}
+                            />
                           );
                         })()
                       ) : null}
