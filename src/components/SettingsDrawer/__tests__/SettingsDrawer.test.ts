@@ -40,6 +40,16 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
+async function clickSettingsTab(container: HTMLElement, labelPrefix: string): Promise<void> {
+  const tabBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".drawer-tabs button")).find(
+    (b) => b.textContent?.trim().startsWith(labelPrefix),
+  );
+  expect(tabBtn).toBeDefined();
+  await act(async () => {
+    tabBtn?.click();
+  });
+}
+
 describe("SettingsDrawer and App regressions", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -447,7 +457,7 @@ describe("SettingsDrawer and App regressions", () => {
     await flushMicrotasks();
     expect(analyzedProviders).toEqual(["prov-anthropic-haiku-55"]);
 
-    // Open SettingsDrawer, test model chips & Background Selection Assistant toggle
+    // Open SettingsDrawer, test Background Selection Assistant toggle on 通用 tab, then model chips on Providers tab
     const settingsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".app-footer-bar button"),
     ).find((b) => b.textContent?.trim() === "Settings");
@@ -456,6 +466,7 @@ describe("SettingsDrawer and App regressions", () => {
     });
     await flushMicrotasks();
 
+    await clickSettingsTab(container, "通用");
     const assistantSwitch = container.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Background Selection Assistant"]',
     );
@@ -474,6 +485,7 @@ describe("SettingsDrawer and App regressions", () => {
     });
     expect(assistantSwitch?.getAttribute("aria-checked")).toBe("true");
 
+    await clickSettingsTab(container, "Providers");
     const geminiPresetBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".drawer-presets button"),
     ).find((b) => b.textContent?.trim() === "Gemini");
@@ -723,6 +735,7 @@ describe("SettingsDrawer and App regressions", () => {
     });
     await flushMicrotasks();
 
+    await clickSettingsTab(container, "通用");
     const group = container.querySelector('[role="group"][aria-label="Main window size preset"]');
     expect(group).not.toBeNull();
     const buttons = Array.from(group?.querySelectorAll("button") ?? []);
@@ -792,6 +805,7 @@ describe("SettingsDrawer and App regressions", () => {
       });
       await flushMicrotasks();
 
+      await clickSettingsTab(container, "通用");
       const buttons = Array.from(
         container.querySelectorAll('[role="group"][aria-label="Main window size preset"] button'),
       );
@@ -805,5 +819,134 @@ describe("SettingsDrawer and App regressions", () => {
         Reflect.deleteProperty(window, "localStorage");
       }
     }
+  });
+
+  it("renders the 3 global settings rows only on the 通用 tab and not on Providers or History", async () => {
+    invokeMock.mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(
+        createElement(SettingsDrawer, {
+          isOpen: true,
+          standalone: true,
+          theme: "oxford-navy",
+          providers: [],
+          configuredKeyRefs: [],
+          actions: [],
+          history: [],
+          onClose: () => {},
+          onSaveProvider: async () => {},
+          onSaveAction: async () => {},
+          onSelectHistory: () => {},
+          onRefreshHistory: async () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const tabLabels = Array.from(container.querySelectorAll(".drawer-tabs button")).map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(tabLabels[0]).toBe("通用");
+    expect(tabLabels[1]).toBe("Providers (0)");
+
+    expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(0);
+
+    await clickSettingsTab(container, "通用");
+    expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(3);
+    expect(
+      container.querySelector('button[role="switch"][aria-label="Background Selection Assistant"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('button[role="switch"][aria-label="Frosted Glass Window"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[role="group"][aria-label="Main window size preset"]'),
+    ).not.toBeNull();
+
+    await clickSettingsTab(container, "History");
+    expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(0);
+  });
+
+  it("groups providers by vendor with VendorIcon data-vendor on rows, presets, and editor header, and collapses Advanced fields", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    const providers: ProviderConfig[] = [
+      {
+        kind: "ollama",
+        id: "prov-ollama" as ProviderId,
+        name: "Local Ollama",
+        baseUrl: "http://localhost:11434",
+        model: "qwen2.5:14b",
+      },
+      {
+        kind: "anthropic",
+        id: "prov-anthropic" as ProviderId,
+        name: "Anthropic · Claude",
+        baseUrl: "https://api.anthropic.com",
+        apiKeyRef: "key:anthropic",
+        model: "claude-haiku-5-5",
+      },
+      {
+        kind: "openai-compatible",
+        id: "prov-openai" as ProviderId,
+        name: "OpenAI · GPT-6.2 Sol",
+        baseUrl: "https://api.openai.com/v1",
+        apiKeyRef: "key:openai",
+        model: "gpt-6.2-sol",
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        createElement(SettingsDrawer, {
+          isOpen: true,
+          standalone: true,
+          theme: "oxford-navy",
+          providers,
+          configuredKeyRefs: ["key:openai"],
+          actions: [],
+          history: [],
+          onClose: () => {},
+          onSaveProvider: async () => {},
+          onSaveAction: async () => {},
+          onSelectHistory: () => {},
+          onRefreshHistory: async () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const groupLabels = Array.from(container.querySelectorAll(".providers-group-label")).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(groupLabels).toEqual(["OpenAI", "Anthropic", "Local"]);
+
+    const rows = Array.from(container.querySelectorAll<HTMLButtonElement>(".providers-list-item"));
+    expect(rows.map((r) => r.querySelector("[data-vendor]")?.getAttribute("data-vendor"))).toEqual([
+      "openai",
+      "anthropic",
+      "ollama",
+    ]);
+
+    const presetButtons = Array.from(container.querySelectorAll(".drawer-presets button"));
+    expect(presetButtons.length).toBeGreaterThan(0);
+    expect(presetButtons.every((btn) => btn.querySelector("[data-vendor]") !== null)).toBe(true);
+
+    expect(
+      container.querySelector('.providers-editor-header [data-vendor]')?.getAttribute("data-vendor"),
+    ).toBe("ollama");
+
+    await act(async () => {
+      rows[0]?.click();
+    });
+    expect(
+      container.querySelector('.providers-editor-header [data-vendor]')?.getAttribute("data-vendor"),
+    ).toBe("openai");
+
+    const advanced = container.querySelector<HTMLDetailsElement>("details.provider-advanced");
+    expect(advanced).not.toBeNull();
+    expect(advanced?.open).toBe(false);
+    expect(advanced?.querySelector("select")).not.toBeNull();
+    expect(advanced?.textContent).toContain("API Key Reference");
   });
 });
