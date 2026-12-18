@@ -84,6 +84,7 @@ describe("VocabTab Variant A", () => {
     act(() => {
       root.unmount();
     });
+    vi.useRealTimers();
     container.remove();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
@@ -410,5 +411,141 @@ describe("VocabTab Variant A", () => {
     const renderedContexts = container.querySelectorAll(".vocab-context-item");
     expect(renderedContexts).toHaveLength(5);
     expect(container.textContent).toContain("Ubiquitous context sentence #5.");
+  });
+
+  it("uses vocab-expand-btn on context expand buttons instead of vocab-delete-btn", async () => {
+    invokeMock.mockImplementation(async () => []);
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          formatTimestamp: () => "刚刚",
+          onDeleteWordLookup: vi.fn(async () => {}),
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const expandBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Contexts for ubiquitous"]',
+    );
+    expect(expandBtn).not.toBeNull();
+    expect(expandBtn?.classList.contains("vocab-expand-btn")).toBe(true);
+    expect(expandBtn?.classList.contains("vocab-delete-btn")).toBe(false);
+  });
+
+  it("defers deletion behind an Undo toast and restores entry when cancelled", async () => {
+    vi.useFakeTimers();
+    invokeMock.mockImplementation(async () => []);
+    const onDelete = vi.fn(async () => {});
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          formatTimestamp: () => "刚刚",
+          onDeleteWordLookup: onDelete,
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const deleteBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete ubiquitous"]',
+    );
+    act(() => {
+      deleteBtn?.click();
+    });
+
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-vocab-word="ubiquitous"]')).toBeNull();
+    const toast = container.querySelector<HTMLElement>('.vocab-undo-toast[role="status"]');
+    expect(toast).not.toBeNull();
+    expect(toast?.textContent).toContain("ubiquitous");
+
+    const undoBtn = toast?.querySelector<HTMLButtonElement>(".vocab-undo-btn");
+    expect(undoBtn?.textContent?.trim()).toBe("撤销");
+    act(() => {
+      undoBtn?.click();
+    });
+
+    expect(container.querySelector('[data-vocab-word="ubiquitous"]')).not.toBeNull();
+    expect(container.querySelector(".vocab-undo-toast")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it("commits deletion after 5000ms and flushes prior pending delete when another starts", async () => {
+    vi.useFakeTimers();
+    invokeMock.mockImplementation(async () => []);
+    const onDelete = vi.fn(async () => {});
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          formatTimestamp: () => "刚刚",
+          onDeleteWordLookup: onDelete,
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Delete ubiquitous"]')?.click();
+    });
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(onDelete).not.toHaveBeenCalled();
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Delete candor"]')?.click();
+    });
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onDelete).toHaveBeenCalledWith("wl-1");
+
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(onDelete).toHaveBeenCalledTimes(2);
+    expect(onDelete).toHaveBeenLastCalledWith("wl-3");
+    expect(container.querySelector(".vocab-undo-toast")).toBeNull();
+  });
+
+  it("flushes pending deletion on unmount", async () => {
+    vi.useFakeTimers();
+    invokeMock.mockImplementation(async () => []);
+    const onDelete = vi.fn(async () => {});
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          formatTimestamp: () => "刚刚",
+          onDeleteWordLookup: onDelete,
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Delete candor"]')?.click();
+    });
+    expect(onDelete).not.toHaveBeenCalled();
+
+    act(() => {
+      root.unmount();
+    });
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onDelete).toHaveBeenCalledWith("wl-3");
   });
 });
