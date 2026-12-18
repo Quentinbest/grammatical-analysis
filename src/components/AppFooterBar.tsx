@@ -1,3 +1,4 @@
+import { UI_COPY } from "../domain/copy.ts";
 import {
   type ActionId,
   type CardTheme,
@@ -81,8 +82,13 @@ export function AppFooterBar({
 
       <ThemePicker theme={theme} onSelectTheme={onSelectTheme} />
 
-      <button type="button" className="app-btn" title="Settings (Cmd+,)" onClick={onOpenSettings}>
-        Settings
+      <button
+        type="button"
+        className="app-btn"
+        title={UI_COPY.settingsButtonTitle}
+        onClick={onOpenSettings}
+      >
+        {UI_COPY.settings}
       </button>
     </footer>
   );

@@ -116,7 +116,7 @@ describe("SettingsDrawer and App regressions", () => {
     await flushMicrotasks();
 
     const settingsBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Settings",
+      (b) => b.textContent?.trim() === "设置",
     );
     await act(async () => {
       settingsBtn?.click();
@@ -174,7 +174,7 @@ describe("SettingsDrawer and App regressions", () => {
     await flushMicrotasks();
 
     const settingsBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Settings",
+      (b) => b.textContent?.trim() === "设置",
     );
     await act(async () => {
       settingsBtn?.click();
@@ -229,7 +229,7 @@ describe("SettingsDrawer and App regressions", () => {
     await flushMicrotasks();
 
     const settingsBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Settings",
+      (b) => b.textContent?.trim() === "设置",
     );
     await act(async () => {
       settingsBtn?.click();
@@ -460,7 +460,7 @@ describe("SettingsDrawer and App regressions", () => {
     // Open SettingsDrawer, test Background Selection Assistant toggle on 通用 tab, then model chips on Providers tab
     const settingsBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".app-footer-bar button"),
-    ).find((b) => b.textContent?.trim() === "Settings");
+    ).find((b) => b.textContent?.trim() === "设置");
     await act(async () => {
       settingsBtn?.click();
     });
@@ -485,7 +485,7 @@ describe("SettingsDrawer and App regressions", () => {
     });
     expect(assistantSwitch?.getAttribute("aria-checked")).toBe("true");
 
-    await clickSettingsTab(container, "Providers");
+    await clickSettingsTab(container, "模型服务");
     const geminiPresetBtn = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".drawer-presets button"),
     ).find((b) => b.textContent?.trim() === "Gemini");
@@ -848,7 +848,7 @@ describe("SettingsDrawer and App regressions", () => {
       b.textContent?.trim(),
     );
     expect(tabLabels[0]).toBe("通用");
-    expect(tabLabels[1]).toBe("Providers (0)");
+    expect(tabLabels[1]).toBe("模型服务 (0)");
 
     expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(0);
 
@@ -864,7 +864,7 @@ describe("SettingsDrawer and App regressions", () => {
       container.querySelector('[role="group"][aria-label="Main window size preset"]'),
     ).not.toBeNull();
 
-    await clickSettingsTab(container, "History");
+    await clickSettingsTab(container, "分析历史");
     expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(0);
   });
 
@@ -947,6 +947,6 @@ describe("SettingsDrawer and App regressions", () => {
     expect(advanced).not.toBeNull();
     expect(advanced?.open).toBe(false);
     expect(advanced?.querySelector("select")).not.toBeNull();
-    expect(advanced?.textContent).toContain("API Key Reference");
+    expect(advanced?.textContent).toContain("API Key 引用");
   });
 });
