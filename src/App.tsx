@@ -308,6 +308,7 @@ export function App() {
               }
             }}
             onSpeak={speakText}
+            onOpenSettings={handleOpenSettings}
           />
         )}
       </main>

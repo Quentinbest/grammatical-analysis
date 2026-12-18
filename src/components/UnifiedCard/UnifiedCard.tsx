@@ -45,6 +45,7 @@ import {
   type TokenId,
 } from "../../domain/types.ts";
 import "../../styles/tokens.css";
+import { ErrorBanner } from "../ErrorBanner.tsx";
 import { buildConstituentInteractionProps } from "./tokenInteraction.ts";
 
 export interface UnifiedCardProps {
@@ -236,9 +237,12 @@ function FallbackCardView({
       {card.meaning.trim().length > 0 ? (
         <div className="translation-box">{card.meaning}</div>
       ) : null}
-      <div className="caveat-strip" role="status">
-        结构化解析降级：{card.parseError}
-      </div>
+      <ErrorBanner
+        code="protocol"
+        message={card.parseError}
+        prefix="结构化解析降级"
+        compact
+      />
       {card.rawText.trim().length > 0 ? (
         <pre className="fallback-raw">{card.rawText}</pre>
       ) : null}
