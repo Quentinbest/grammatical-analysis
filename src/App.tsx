@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppFooterBar } from "./components/AppFooterBar.tsx";
 import { AppTopbar } from "./components/AppTopbar.tsx";
 import { GrammarStage } from "./components/GrammarStage.tsx";
@@ -26,6 +26,7 @@ import { useExtraDictTabs } from "./hooks/useExtraDictTabs.tsx";
 import { useHeuristicGlossMode } from "./hooks/useHeuristicGlossMode.ts";
 import { useMdxDragDrop } from "./hooks/useMdxDragDrop.ts";
 import { type SelectionErrorEvent, useSelectionEvents } from "./hooks/useSelectionEvents.ts";
+import { useWindowShortcuts } from "./hooks/useWindowShortcuts.ts";
 import { useWordLookup } from "./hooks/useWordLookup.ts";
 import "./styles/tokens.css";
 
@@ -46,6 +47,7 @@ export function App() {
   const [wordQuery, setWordQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [captureError, setCaptureError] = useState<SelectionErrorEvent | null>(null);
+  const topbarInputRef = useRef<HTMLInputElement>(null);
 
   const { isDragOver, globalImportProgress } = useMdxDragDrop();
   const { enabled: heuristicGlossMode } = useHeuristicGlossMode();
@@ -190,6 +192,13 @@ export function App() {
     }
   };
 
+  useWindowShortcuts({
+    onOpenSettings: handleOpenSettings,
+    onSelectGrammarMode: () => setActiveView("grammar"),
+    onSelectWordMode: () => setActiveView("word"),
+    onFocusInput: () => topbarInputRef.current?.focus(),
+  });
+
   const isWordStreaming =
     wordLookup.state.kind === "active" && wordLookup.state.llm.kind === "streaming";
 
@@ -198,6 +207,7 @@ export function App() {
       <AppTopbar
         activeView={activeView}
         onChangeView={setActiveView}
+        inputRef={topbarInputRef}
         sentence={sentence}
         onChangeSentence={setSentence}
         wordQuery={wordQuery}
