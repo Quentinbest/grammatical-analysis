@@ -40,13 +40,13 @@
   --gap-fg: #70b5ff;
   --gap-bg: rgba(112, 181, 255, 0.13);
   --gap-bd: rgba(112, 181, 255, 0.48);
-  --gap-badge-bg: #3b82f6;
+  --gap-badge-bg: #2563eb;
   --gap-badge-fg: #ffffff;
-  --gap2-badge-bg: #10b981;
+  --gap2-badge-bg: #047857;
   --gap2-bd: rgba(16, 185, 129, 0.50);
   --gap2-bg: rgba(16, 185, 129, 0.13);
   --gap2-fg: #34d399;
-  --gap3-badge-bg: #f59e0b;
+  --gap3-badge-bg: #b45309;
   --gap3-bd: rgba(245, 158, 11, 0.50);
   --gap3-bg: rgba(245, 158, 11, 0.13);
   --gap3-fg: #fbbf24;
@@ -513,8 +513,10 @@ html:not([data-window-view="selection-pill"]):not([data-window-view="word-popove
 .audio-btn {
   margin-top: 6px;
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border: none;
   background: transparent;
   color: var(--text-sub);
@@ -992,8 +994,10 @@ html:not([data-window-view="selection-pill"]):not([data-window-view="word-popove
   background: transparent;
   color: var(--text-sub);
   cursor: pointer;
-  width: 18px;
-  height: 18px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 4px;
   display: inline-flex;
   align-items: center;
