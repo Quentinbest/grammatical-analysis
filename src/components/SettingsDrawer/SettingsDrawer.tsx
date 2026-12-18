@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type FormEvent, useEffect, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import {
   type ActionId,
   type CardId,
@@ -312,13 +313,13 @@ export function SettingsDrawer({
 
     const id = actionDraft.id.trim();
     if (!isActionId(id)) {
-      setErrorMessage("Action ID is required.");
+      setErrorMessage(UI_COPY.actionIdRequired);
       return;
     }
 
     const name = actionDraft.name.trim();
     if (!name) {
-      setErrorMessage("Action name is required.");
+      setErrorMessage(UI_COPY.actionNameRequired);
       return;
     }
 
@@ -342,7 +343,7 @@ export function SettingsDrawer({
     try {
       await onSaveAction(action);
       setActionDirty(false);
-      setStatusMessage(`Saved action "${name}".`);
+      setStatusMessage(`${UI_COPY.actionSavedPrefix}“${name}”。`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
@@ -353,10 +354,10 @@ export function SettingsDrawer({
   const panel = (
     <aside className={`drawer-panel${standalone ? " is-standalone" : ""}`}>
       <header className="drawer-header" data-tauri-drag-region={standalone ? "" : undefined}>
-        <h2 data-tauri-drag-region={standalone ? "" : undefined}>Settings &amp; History</h2>
+        <h2 data-tauri-drag-region={standalone ? "" : undefined}>{UI_COPY.settingsTitle}</h2>
         {standalone ? null : (
           <button type="button" className="app-btn" onClick={onClose}>
-            Close
+            {UI_COPY.close}
           </button>
         )}
       </header>
@@ -367,21 +368,21 @@ export function SettingsDrawer({
             className={`app-btn${tab === "general" ? " primary" : ""}`}
             onClick={() => setTab("general")}
           >
-            通用
+            {UI_COPY.tabGeneral}
           </button>
           <button
             type="button"
             className={`app-btn${tab === "providers" ? " primary" : ""}`}
             onClick={() => setTab("providers")}
           >
-            Providers ({providers.length})
+            {UI_COPY.tabProviders} ({providers.length})
           </button>
           <button
             type="button"
             className={`app-btn${tab === "actions" ? " primary" : ""}`}
             onClick={() => setTab("actions")}
           >
-            Actions ({actions.length})
+            {UI_COPY.tabActions} ({actions.length})
           </button>
           <button
             type="button"
@@ -391,7 +392,7 @@ export function SettingsDrawer({
               void onRefreshHistory();
             }}
           >
-            History ({history.length})
+            {UI_COPY.tabHistory} ({history.length})
           </button>
           <button
             type="button"
@@ -401,14 +402,14 @@ export function SettingsDrawer({
               void onRefreshWordLookups?.();
             }}
           >
-            查词记录 ({wordLookups.length})
+            {UI_COPY.tabVocab} ({wordLookups.length})
           </button>
           <button
             type="button"
             className={`app-btn${tab === "word-settings" ? " primary" : ""}`}
             onClick={() => setTab("word-settings")}
           >
-            词典与隐私
+            {UI_COPY.tabWordSettings}
           </button>
         </nav>
 
@@ -463,13 +464,13 @@ export function SettingsDrawer({
                     setActionDirty(true);
                   }}
                 >
-                  + Add Custom Action
+                  {UI_COPY.addCustomAction}
                 </button>
               </div>
 
               <form className="drawer-form" onSubmit={(e) => void handleActionSubmit(e)}>
                 <label className="drawer-field">
-                  Action Name
+                  {UI_COPY.actionName}
                   <input
                     type="text"
                     value={actionDraft.name}
@@ -477,12 +478,12 @@ export function SettingsDrawer({
                       setActionDirty(true);
                       setActionDraft((prev) => ({ ...prev, name: e.target.value }));
                     }}
-                    placeholder="e.g. Compact HTML Card"
+                    placeholder={UI_COPY.actionNamePlaceholder}
                   />
                 </label>
 
                 <label className="drawer-field">
-                  Render Mode
+                  {UI_COPY.renderMode}
                   <select
                     value={actionDraft.renderMode}
                     onChange={(e) => {
@@ -493,13 +494,13 @@ export function SettingsDrawer({
                       }
                     }}
                   >
-                    <option value="unified-3layer">Unified 3-Layer Card</option>
-                    <option value="custom-html">Custom HTML Sandbox (DOMPurify + Shadow DOM)</option>
+                    <option value="unified-3layer">{UI_COPY.renderModeUnified}</option>
+                    <option value="custom-html">{UI_COPY.renderModeCustomHtml}</option>
                   </select>
                 </label>
 
                 <label className="drawer-field">
-                  System Prompt
+                  {UI_COPY.systemPrompt}
                   <textarea
                     value={actionDraft.systemPrompt}
                     onChange={(e) => {
@@ -512,7 +513,7 @@ export function SettingsDrawer({
                 {actionDraft.renderMode === "custom-html" ? (
                   <>
                     <label className="drawer-field">
-                      HTML Template (supports {"{{sourceText}}"} and {"{{content}}"})
+                      {UI_COPY.htmlTemplateLabel}
                       <textarea
                         value={actionDraft.htmlTemplate}
                         onChange={(e) => {
@@ -522,7 +523,7 @@ export function SettingsDrawer({
                       />
                     </label>
                     <label className="drawer-field">
-                      CSS Template (scoped inside Shadow DOM)
+                      {UI_COPY.cssTemplateLabel}
                       <textarea
                         value={actionDraft.cssTemplate}
                         onChange={(e) => {
@@ -538,7 +539,7 @@ export function SettingsDrawer({
                 {errorMessage ? <div className="drawer-error">{errorMessage}</div> : null}
 
                 <button type="submit" className="app-btn primary" disabled={saving}>
-                  {saving ? "Saving..." : "Save Action"}
+                  {saving ? UI_COPY.saving : UI_COPY.saveAction}
                 </button>
               </form>
             </>
@@ -547,7 +548,7 @@ export function SettingsDrawer({
           {tab === "history" ? (
             <div className="drawer-list">
               {history.length === 0 ? (
-                <div className="empty-state">No saved analyses yet.</div>
+                <div className="empty-state">{UI_COPY.noSavedAnalyses}</div>
               ) : (
                 history.map((entry) => (
                   <button

@@ -1,4 +1,5 @@
 import { type FormEvent, Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import {
   type DictStatus,
   WORD_FOLLOWUP_PRESETS,
@@ -628,7 +629,7 @@ export function WordPopoverContent({
                                 className="wp-more-btn"
                                 onClick={() => setEnExpanded((v) => !v)}
                               >
-                                {enExpanded ? "收起" : "more"}
+                                {enExpanded ? UI_COPY.collapse : UI_COPY.expand}
                               </button>
                             ) : null}
                           </li>
@@ -654,7 +655,7 @@ export function WordPopoverContent({
                                   className="wp-more-btn"
                                   onClick={() => setZhExpanded((v) => !v)}
                                 >
-                                  {zhExpanded ? "收起" : "more"}
+                                  {zhExpanded ? UI_COPY.collapse : UI_COPY.expand}
                                 </button>
                               ) : null}
                             </span>
