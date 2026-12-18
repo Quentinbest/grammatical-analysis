@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import { isProviderId, type ProviderId } from "../../domain/types.ts";
 import type { WordLookupTriggerEvent } from "../../domain/wordLookup.ts";
 import { useExtraDictTabs } from "../../hooks/useExtraDictTabs.tsx";
@@ -458,7 +459,12 @@ export function WordPopover() {
 
       {showFooter ? (
         <footer ref={footerRef} className="wp-footer">
-          <div className="wp-seg-control" role="tablist" aria-label="Dictionary sources">
+          <div
+            className="wp-seg-control"
+            role="tablist"
+            aria-label="Dictionary sources"
+            onKeyDown={(e) => handleRovingKeyDown(e.currentTarget, e, '[role="tab"]:not(:disabled)', "horizontal", true)}
+          >
             {allTabs.map((tab) => {
               const active = tab.id === effectiveTabId;
               return (

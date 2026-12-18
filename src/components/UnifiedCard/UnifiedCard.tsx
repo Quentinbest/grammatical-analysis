@@ -45,6 +45,7 @@ import {
   type TokenId,
 } from "../../domain/types.ts";
 import "../../styles/tokens.css";
+import { buildConstituentInteractionProps } from "./tokenInteraction.ts";
 
 export interface UnifiedCardProps {
   readonly card: GrammarCard;
@@ -540,6 +541,12 @@ function StructuredCardView({
     return `${focused ? " is-focused" : ""}${focused && isLocked ? " is-locked" : ""}${locked ? " selected" : ""}`;
   };
 
+  const tokenHandlers = {
+    onHover: handleHoverToken,
+    onLeave: handleLeaveToken,
+    onActivate: handleClickToken,
+  };
+
   const renderWordToken = (token: MainToken | SubToken) => {
     const isMain = token.kind === "token";
     const subTypeClass = microSubClassForRole(token.role);
@@ -550,19 +557,8 @@ function StructuredCardView({
       <span
         key={token.id}
         className={`tok ${isMain ? "main-tok" : "sub-tok"} u-${token.role}${hasNote ? "" : " no-note"}${focusClassesFor(token.id)}`}
-        data-tok-id={token.id}
-        data-has-note={hasNote ? "true" : undefined}
         data-antecedent-idx={antIdx !== undefined && showGapLayer ? String(antIdx) : undefined}
-        onMouseEnter={hasNote ? () => handleHoverToken(token.id) : undefined}
-        onMouseLeave={hasNote ? () => handleLeaveToken(token.id) : undefined}
-        onClick={
-          hasNote
-            ? (event) => {
-                event.stopPropagation();
-                handleClickToken(token.id);
-              }
-            : undefined
-        }
+        {...buildConstituentInteractionProps(token.id, hasNote, tokenHandlers)}
       >
         {token.text}
         {antIdx !== undefined && showGapLayer ? (
@@ -586,18 +582,7 @@ function StructuredCardView({
         </span>
         <span
           className={`conn-oval${hasNote ? " conn-interactive" : ""}${focusClassesFor(connector.id)}`}
-          data-tok-id={connector.id}
-          data-has-note={hasNote ? "true" : undefined}
-          onMouseEnter={hasNote ? () => handleHoverToken(connector.id) : undefined}
-          onMouseLeave={hasNote ? () => handleLeaveToken(connector.id) : undefined}
-          onClick={
-            hasNote
-              ? (event) => {
-                  event.stopPropagation();
-                  handleClickToken(connector.id);
-                }
-              : undefined
-          }
+          {...buildConstituentInteractionProps(connector.id, hasNote, tokenHandlers)}
         >
           {connector.text}
           <ConnectorOvalSvg />
@@ -621,19 +606,8 @@ function StructuredCardView({
           <span
             key={item.id}
             className={`gap-slot${idxCls ? ` ${idxCls}` : ""}${hasNote ? "" : " no-note"}${focusClassesFor(item.id)}`}
-            data-tok-id={item.id}
-            data-has-note={hasNote ? "true" : undefined}
             data-gap-idx={String(item.index)}
-            onMouseEnter={hasNote ? () => handleHoverToken(item.id) : undefined}
-            onMouseLeave={hasNote ? () => handleLeaveToken(item.id) : undefined}
-            onClick={
-              hasNote
-                ? (event) => {
-                    event.stopPropagation();
-                    handleClickToken(item.id);
-                  }
-                : undefined
-            }
+            {...buildConstituentInteractionProps(item.id, hasNote, tokenHandlers)}
           >
             □<span className={`idx-dot ${idxCls}`}>{item.index}</span>
           </span>

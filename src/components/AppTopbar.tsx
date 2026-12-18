@@ -1,4 +1,5 @@
 import type { FormEvent } from "react";
+import { handleRovingKeyDown } from "../domain/rovingFocus.ts";
 import type { SelectionMode } from "../domain/wordLookup.ts";
 
 export interface AppTopbarProps {
@@ -33,7 +34,12 @@ export function AppTopbar({
   return (
     <header className="app-topbar" data-tauri-drag-region>
       <div className="topbar-mode-row" data-tauri-drag-region>
-        <div className="mode-segmented" role="tablist" aria-label="Workspace mode">
+        <div
+          className="mode-segmented"
+          role="tablist"
+          aria-label="Workspace mode"
+          onKeyDown={(e) => handleRovingKeyDown(e.currentTarget, e, '[role="tab"]:not(:disabled)', "horizontal", true)}
+        >
           <button
             type="button"
             role="tab"

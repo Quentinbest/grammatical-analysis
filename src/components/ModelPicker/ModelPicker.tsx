@@ -4,6 +4,7 @@ import {
   formatShortModelLabel,
   resolveVendorId,
 } from "../../domain/modelCatalog.ts";
+import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import type { ProviderConfig, ProviderId } from "../../domain/types.ts";
 import { VendorIcon } from "../VendorIcon/index.ts";
 
@@ -90,7 +91,9 @@ export function ModelPicker({
       if (event.key === "Escape") {
         event.stopPropagation();
         setOpen(false);
+        return;
       }
+      handleRovingKeyDown(rootRef.current, event, '[role="option"]:not(:disabled)', "vertical");
     };
     document.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown, true);
