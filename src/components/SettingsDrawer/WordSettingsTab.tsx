@@ -45,6 +45,7 @@ export function WordSettingsTab({
   const [progress, setProgress] = useState<MdxImportProgress | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmingDictId, setConfirmingDictId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -382,14 +383,36 @@ export function WordSettingsTab({
               >
                 {d.enabled ? "已启用" : "已停用"}
               </button>
-              <button
-                type="button"
-                className="vocab-delete-btn"
-                aria-label={`Remove ${d.title}`}
-                onClick={() => void handleRemoveDict(d.id)}
-              >
-                ×
-              </button>
+              {confirmingDictId === d.id ? (
+                <div className="dict-confirm-actions">
+                  <button
+                    type="button"
+                    className="dict-confirm-btn"
+                    onClick={() => {
+                      setConfirmingDictId(null);
+                      void handleRemoveDict(d.id);
+                    }}
+                  >
+                    确认移除？
+                  </button>
+                  <button
+                    type="button"
+                    className="app-btn"
+                    onClick={() => setConfirmingDictId(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="vocab-delete-btn"
+                  aria-label={`Remove ${d.title}`}
+                  onClick={() => setConfirmingDictId(d.id)}
+                >
+                  ×
+                </button>
+              )}
             </div>
           ))}
         </div>
