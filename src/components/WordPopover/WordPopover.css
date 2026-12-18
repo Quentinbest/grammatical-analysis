@@ -95,7 +95,7 @@
 .wp-dragbar-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
 }
 
 .wp-pin-btn,
@@ -104,8 +104,10 @@
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.70);
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -218,8 +220,10 @@
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.07);
   color: rgba(255, 255, 255, 0.84);
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -430,7 +434,7 @@
 }
 
 .wp-manual-input::placeholder {
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .wp-manual-input:focus {
