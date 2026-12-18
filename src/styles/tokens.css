@@ -324,6 +324,11 @@ html:not([data-window-view="selection-pill"]):not([data-window-view="word-popove
   color: var(--text-main);
 }
 
+html:not([data-window-view="selection-pill"]) :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--btn-active-bd);
+  outline-offset: 2px;
+}
+
 html:not([data-window-view="selection-pill"]):not([data-window-view="word-popover"]) body {
   margin: 0;
   padding: 0;

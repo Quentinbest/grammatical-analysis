@@ -4,6 +4,7 @@ import {
   formatWordLookupsAsAnkiTsv,
   formatWordLookupsAsMarkdown,
 } from "../../domain/exportWordLookups.ts";
+import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import type { ProviderConfig, ProviderId } from "../../domain/types.ts";
 import type {
   DueReviewWord,
@@ -426,7 +427,12 @@ export function VocabTab({
 
   return (
     <div className="vocab-tab-body">
-      <div className="vocab-filter-pills" role="tablist" aria-label="Vocab review filters">
+      <div
+        className="vocab-filter-pills"
+        role="tablist"
+        aria-label="Vocab review filters"
+        onKeyDown={(e) => handleRovingKeyDown(e.currentTarget, e, '[role="tab"]:not(:disabled)', "horizontal", true)}
+      >
         <button
           type="button"
           role="tab"
