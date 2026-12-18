@@ -1,6 +1,7 @@
 import type { CardTheme, CustomAction } from "../domain/types.ts";
 import type { AnalysisStreamState } from "../hooks/useAnalysisStream.ts";
 import { CustomTemplateSandbox } from "./CustomTemplateSandbox/index.ts";
+import { ErrorBanner } from "./ErrorBanner.tsx";
 import { UnifiedCard } from "./UnifiedCard/index.ts";
 
 function escapeHtml(text: string): string {
@@ -40,6 +41,7 @@ export interface GrammarStageProps {
   readonly onAnalyzeClipboard: () => void;
   readonly onRetry: (sourceText: string) => void;
   readonly onSpeak: (text: string) => void;
+  readonly onOpenSettings?: () => void;
 }
 
 export function GrammarStage({
@@ -50,6 +52,7 @@ export function GrammarStage({
   onAnalyzeClipboard,
   onRetry,
   onSpeak,
+  onOpenSettings,
 }: GrammarStageProps) {
   const resultAction =
     state.kind === "ready" || state.kind === "fallback"
@@ -98,14 +101,12 @@ export function GrammarStage({
       ) : null}
 
       {state.kind === "error" ? (
-        <div className="error-banner" role="alert">
-          <span>
-            <strong>[{state.code}]</strong> {state.message}
-          </span>
-          <button type="button" className="app-btn" onClick={() => onRetry(state.sourceText)}>
-            Retry
-          </button>
-        </div>
+        <ErrorBanner
+          code={state.code}
+          message={state.message}
+          onRetry={() => onRetry(state.sourceText)}
+          onOpenSettings={onOpenSettings}
+        />
       ) : null}
 
       {state.kind === "ready" || state.kind === "fallback" ? (

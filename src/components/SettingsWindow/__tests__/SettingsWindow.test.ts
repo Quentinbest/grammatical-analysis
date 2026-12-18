@@ -142,4 +142,42 @@ describe("SettingsWindow", () => {
 
     expect(storyRequests).toEqual([{ providerId: "prov-openai" }]);
   });
+
+  it("renders a retryable error banner when initial load rejects", async () => {
+    let shouldFail = true;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (shouldFail) {
+        throw new Error(`sqlite locked on ${cmd}`);
+      }
+      if (cmd === "list_providers") return [];
+      if (cmd === "list_api_key_refs") return [];
+      if (cmd === "list_actions") return [];
+      if (cmd === "list_history") return [];
+      if (cmd === "list_word_lookups") return [];
+      if (cmd === "get_selected_provider_id") return null;
+      return [];
+    });
+
+    await act(async () => {
+      root.render(createElement(SettingsWindow));
+    });
+    await flushMicrotasks();
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain("sqlite locked");
+
+    const retryBtn = Array.from(alert?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
+      (b) => b.textContent?.trim() === "重试",
+    );
+    expect(retryBtn).toBeDefined();
+
+    shouldFail = false;
+    await act(async () => {
+      retryBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
 });

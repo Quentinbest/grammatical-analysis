@@ -24,6 +24,7 @@ import {
   syncNativeWindowTheme,
 } from "../../domain/windowAppearance.ts";
 import type { WordLookupEntry } from "../../domain/wordLookup.ts";
+import { ErrorBanner } from "../ErrorBanner.tsx";
 import { type HistoryEntry, SettingsDrawer } from "../SettingsDrawer/index.ts";
 import "../../styles/tokens.css";
 
@@ -37,8 +38,10 @@ export function SettingsWindow() {
   const [history, setHistory] = useState<readonly HistoryEntry[]>([]);
   const [wordLookups, setWordLookups] = useState<readonly WordLookupEntry[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
+  const loadInitialData = useCallback(async () => {
+    setLoadError(null);
     try {
       const [provs, keyRefs, acts, hist, lookups, savedProviderId] = await Promise.all([
         invoke<ProviderConfig[]>("list_providers"),
@@ -58,12 +61,14 @@ export function SettingsWindow() {
           ? provs.find((p) => p.id === savedProviderId)
           : undefined;
       setSelectedProviderId(matched ? matched.id : (provs[0]?.id ?? null));
-    } catch {}
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    }
   }, []);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadInitialData();
+  }, [loadInitialData]);
 
   useEffect(() => {
     applyDocumentTheme(theme);
@@ -124,7 +129,7 @@ export function SettingsWindow() {
 
     void listen("settings://data-updated", () => {
       if (active) {
-        void loadAll();
+        void loadInitialData();
       }
     }).then((fn) => {
       if (active) {
@@ -160,7 +165,7 @@ export function SettingsWindow() {
       unlistenRefresh?.();
       unlistenPreferences?.();
     };
-  }, [loadAll]);
+  }, [loadInitialData]);
 
   const handleSaveProvider = useCallback(
     async (config: ProviderConfig, apiKey?: string) => {
@@ -168,28 +173,28 @@ export function SettingsWindow() {
       if (apiKey !== undefined && config.kind !== "ollama" && config.apiKeyRef.trim()) {
         await invoke("set_api_key", { keyRef: config.apiKeyRef, secretValue: apiKey });
       }
-      await loadAll();
+      await loadInitialData();
       await emit("settings://data-updated");
     },
-    [loadAll],
+    [loadInitialData],
   );
 
   const handleSaveAction = useCallback(
     async (action: CustomAction) => {
       await invoke("upsert_action", { action });
-      await loadAll();
+      await loadInitialData();
       await emit("settings://data-updated");
     },
-    [loadAll],
+    [loadInitialData],
   );
 
   const handleDeleteWordLookup = useCallback(
     async (id: string) => {
       await invoke("delete_word_lookup", { id });
-      await loadAll();
+      await loadInitialData();
       await emit("settings://data-updated");
     },
-    [loadAll],
+    [loadInitialData],
   );
 
   const handleSelectHistory = useCallback((entry: HistoryEntry) => {
@@ -203,27 +208,43 @@ export function SettingsWindow() {
   }, []);
 
   return (
-    <SettingsDrawer
-      isOpen={true}
-      standalone={true}
-      theme={theme}
-      windowMaterial={windowMaterial}
-      onChangeWindowMaterial={setWindowMaterial}
-      providers={providers}
-      selectedProviderId={selectedProviderId ?? providers[0]?.id ?? null}
-      configuredKeyRefs={configuredKeyRefs}
-      actions={actions}
-      history={history}
-      wordLookups={wordLookups}
-      isDragOver={isDragOver}
-      onClose={() => void invoke("close_settings_window").catch(() => {})}
-      onSaveProvider={handleSaveProvider}
-      onSaveAction={handleSaveAction}
-      onSelectHistory={handleSelectHistory}
-      onRefreshHistory={loadAll}
-      onSelectWordLookup={handleSelectWordLookup}
-      onRefreshWordLookups={loadAll}
-      onDeleteWordLookup={handleDeleteWordLookup}
-    />
+    <>
+      {loadError ? (
+        <div
+          data-card-theme={theme}
+          style={{ position: "fixed", top: "36px", left: "16px", right: "16px", zIndex: 50 }}
+        >
+          <ErrorBanner
+            code="storage"
+            message={loadError}
+            prefix="加载设置失败"
+            compact
+            onRetry={() => void loadInitialData()}
+          />
+        </div>
+      ) : null}
+      <SettingsDrawer
+        isOpen={true}
+        standalone={true}
+        theme={theme}
+        windowMaterial={windowMaterial}
+        onChangeWindowMaterial={setWindowMaterial}
+        providers={providers}
+        selectedProviderId={selectedProviderId ?? providers[0]?.id ?? null}
+        configuredKeyRefs={configuredKeyRefs}
+        actions={actions}
+        history={history}
+        wordLookups={wordLookups}
+        isDragOver={isDragOver}
+        onClose={() => void invoke("close_settings_window").catch(() => {})}
+        onSaveProvider={handleSaveProvider}
+        onSaveAction={handleSaveAction}
+        onSelectHistory={handleSelectHistory}
+        onRefreshHistory={loadInitialData}
+        onSelectWordLookup={handleSelectWordLookup}
+        onRefreshWordLookups={loadInitialData}
+        onDeleteWordLookup={handleDeleteWordLookup}
+      />
+    </>
   );
 }
