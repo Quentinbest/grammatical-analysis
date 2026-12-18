@@ -429,13 +429,13 @@ export function SettingsDrawer({
             />
           ) : null}
 
-          {tab === "providers" ? (
+          <div hidden={tab !== "providers"} style={tab === "providers" ? { display: "contents" } : undefined}>
             <ProvidersTab
               providers={providers}
               configuredKeyRefs={configuredKeyRefs}
               onSaveProvider={onSaveProvider}
             />
-          ) : null}
+          </div>
 
           {tab === "actions" ? (
             <>

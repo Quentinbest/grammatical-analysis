@@ -93,7 +93,12 @@ export function ModelPicker({
         setOpen(false);
         return;
       }
-      handleRovingKeyDown(rootRef.current, event, '[role="option"]:not(:disabled)', "vertical");
+      const root = rootRef.current;
+      const active = document.activeElement;
+      if (!root || !(active instanceof Node) || !root.contains(active)) {
+        return;
+      }
+      handleRovingKeyDown(root, event, '[role="option"]:not(:disabled)', "vertical");
     };
     document.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown, true);
