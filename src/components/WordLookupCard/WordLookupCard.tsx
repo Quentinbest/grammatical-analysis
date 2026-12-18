@@ -1,4 +1,5 @@
 import { type FormEvent, Fragment, type ReactNode, useState } from "react";
+import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import {
   type DictStatus,
   WORD_FOLLOWUP_PRESETS,
@@ -512,7 +513,12 @@ export function WordLookupCard({
         </div>
 
         <section className="word-col-reference word-offline-panel">
-          <div className="word-dict-tabs" role="tablist" aria-label="Dictionary sources">
+          <div
+            className="word-dict-tabs"
+            role="tablist"
+            aria-label="Dictionary sources"
+            onKeyDown={(e) => handleRovingKeyDown(e.currentTarget, e, '[role="tab"]:not(:disabled)', "horizontal", true)}
+          >
             {allTabs.map((tab) => {
               const active = tab.id === effectiveTabId;
               return (

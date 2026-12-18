@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import { CARD_THEMES, type CardTheme, getThemeDefinition } from "../../domain/themes.ts";
 
 export interface ThemePickerProps {
@@ -49,7 +50,9 @@ export function ThemePicker({ theme, onSelectTheme }: ThemePickerProps) {
       if (event.key === "Escape") {
         event.stopPropagation();
         setOpen(false);
+        return;
       }
+      handleRovingKeyDown(rootRef.current, event, '[role="option"]:not(:disabled)', "vertical");
     };
     document.addEventListener("mousedown", onOutsideEvent);
     window.addEventListener("keydown", onKeyDown, true);

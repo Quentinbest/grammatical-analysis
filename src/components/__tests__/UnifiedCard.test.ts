@@ -1170,4 +1170,70 @@ describe("UnifiedCard", () => {
       { id: "c6", paddingLeft: "62px" },
     ]);
   });
+
+  it("exposes role=button and tabIndex=0 on interactive tokens and opens popover via Enter and Space", () => {
+    const card = parseGrammarCard(
+      {
+        meaning: "测试键盘激活。",
+        parts: [
+          { kind: "token", id: "t1", text: "The book", role: "subj", antecedentIndex: 1, note: "主句主语。" },
+          { kind: "token", id: "t2", text: "fell", role: "pred", note: "" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "让步",
+            items: [
+              { kind: "connector", id: "t3", text: "though", badge: "连词", note: "让步连词。" },
+              { kind: "gap", id: "g1", index: 1, note: "空位说明。" },
+            ],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "The book fell.",
+      },
+      "The book fell though.",
+    );
+    expect(card.kind).toBe("structured");
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card, theme: "oxford-navy" }));
+    });
+
+    const interactiveTok = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    const plainTok = container.querySelector<HTMLElement>('[data-tok-id="t2"]');
+    const connectorTok = container.querySelector<HTMLElement>('[data-tok-id="t3"]');
+    const gapTok = container.querySelector<HTMLElement>('[data-tok-id="g1"]');
+
+    expect(interactiveTok?.getAttribute("role")).toBe("button");
+    expect(interactiveTok?.tabIndex).toBe(0);
+    expect(plainTok?.getAttribute("role")).toBeNull();
+    expect(plainTok?.getAttribute("tabindex")).toBeNull();
+    expect(connectorTok?.tabIndex).toBe(0);
+    expect(gapTok?.tabIndex).toBe(0);
+
+    expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
+
+    act(() => {
+      interactiveTok?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const popoverAfterEnter = container.querySelector<HTMLElement>('[data-constituent-popover="true"]');
+    expect(popoverAfterEnter).not.toBeNull();
+    expect(popoverAfterEnter?.dataset.locked).toBe("true");
+    expect(popoverAfterEnter?.textContent).toContain("主句主语。");
+
+    act(() => {
+      interactiveTok?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
+
+    act(() => {
+      gapTok?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    expect(container.querySelector('[data-constituent-popover="true"]')?.textContent).toContain("空位说明。");
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
+  });
 });
