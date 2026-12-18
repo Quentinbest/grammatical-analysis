@@ -208,12 +208,21 @@ export function SettingsWindow() {
   }, []);
 
   return (
-    <>
-      {loadError ? (
-        <div
-          data-card-theme={theme}
-          style={{ position: "fixed", top: "36px", left: "16px", right: "16px", zIndex: 50 }}
-        >
+    <SettingsDrawer
+      isOpen={true}
+      standalone={true}
+      theme={theme}
+      windowMaterial={windowMaterial}
+      onChangeWindowMaterial={setWindowMaterial}
+      providers={providers}
+      selectedProviderId={selectedProviderId ?? providers[0]?.id ?? null}
+      configuredKeyRefs={configuredKeyRefs}
+      actions={actions}
+      history={history}
+      wordLookups={wordLookups}
+      isDragOver={isDragOver}
+      topBanner={
+        loadError ? (
           <ErrorBanner
             code="storage"
             message={loadError}
@@ -221,30 +230,16 @@ export function SettingsWindow() {
             compact
             onRetry={() => void loadInitialData()}
           />
-        </div>
-      ) : null}
-      <SettingsDrawer
-        isOpen={true}
-        standalone={true}
-        theme={theme}
-        windowMaterial={windowMaterial}
-        onChangeWindowMaterial={setWindowMaterial}
-        providers={providers}
-        selectedProviderId={selectedProviderId ?? providers[0]?.id ?? null}
-        configuredKeyRefs={configuredKeyRefs}
-        actions={actions}
-        history={history}
-        wordLookups={wordLookups}
-        isDragOver={isDragOver}
-        onClose={() => void invoke("close_settings_window").catch(() => {})}
-        onSaveProvider={handleSaveProvider}
-        onSaveAction={handleSaveAction}
-        onSelectHistory={handleSelectHistory}
-        onRefreshHistory={loadInitialData}
-        onSelectWordLookup={handleSelectWordLookup}
-        onRefreshWordLookups={loadInitialData}
-        onDeleteWordLookup={handleDeleteWordLookup}
-      />
-    </>
+        ) : undefined
+      }
+      onClose={() => void invoke("close_settings_window").catch(() => {})}
+      onSaveProvider={handleSaveProvider}
+      onSaveAction={handleSaveAction}
+      onSelectHistory={handleSelectHistory}
+      onRefreshHistory={loadInitialData}
+      onSelectWordLookup={handleSelectWordLookup}
+      onRefreshWordLookups={loadInitialData}
+      onDeleteWordLookup={handleDeleteWordLookup}
+    />
   );
 }
