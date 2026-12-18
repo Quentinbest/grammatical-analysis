@@ -81,7 +81,7 @@ export function AppFooterBar({
 
       <ThemePicker theme={theme} onSelectTheme={onSelectTheme} />
 
-      <button type="button" className="app-btn" onClick={onOpenSettings}>
+      <button type="button" className="app-btn" title="Settings (Cmd+,)" onClick={onOpenSettings}>
         Settings
       </button>
     </footer>
