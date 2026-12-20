@@ -259,8 +259,19 @@
 
 .vocab-item-row {
   display: flex;
-  align-items: stretch;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
+}
+
+.vocab-item-row > .app-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .vocab-item-main {
@@ -284,18 +295,25 @@
 
 .vocab-expand-btn {
   border: 1px solid var(--btn-bd);
-  background: var(--btn-bg);
+  background: transparent;
   color: var(--text-sub);
-  border-radius: 8px;
+  border-radius: 7px;
   width: 28px;
+  height: 28px;
   min-width: 28px;
   min-height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1;
   flex-shrink: 0;
 }
 
 .vocab-expand-btn:hover {
+  background: var(--btn-bg);
   color: var(--text-main);
   border-color: var(--text-sub);
 }
@@ -303,15 +321,24 @@
 .vocab-delete-btn {
   border: 1px solid var(--btn-bd);
   background: var(--btn-bg);
-  color: var(--text-sub);
-  border-radius: 8px;
+  color: var(--btn-fg);
+  border-radius: 7px;
   width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   font-size: 14px;
+  line-height: 1;
   flex-shrink: 0;
 }
 
 .vocab-delete-btn:hover {
+  background: var(--warn-bg);
   color: var(--warn-fg);
   border-color: var(--warn-bd);
 }
@@ -354,12 +381,26 @@
   flex-shrink: 0;
 }
 
+.dict-confirm-actions > .app-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .dict-confirm-btn {
   border: 1px solid var(--warn-bd);
   background: var(--warn-bg);
   color: var(--warn-fg);
   border-radius: 7px;
-  padding: 5px 9px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 600;

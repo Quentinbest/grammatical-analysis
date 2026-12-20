@@ -17,7 +17,7 @@ interface PillActionSpec {
 const PILL_ACTIONS: readonly PillActionSpec[] = [
   {
     mode: "word",
-    label: "词语释义",
+    label: "查词",
     renderIcon: () => (
       <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.6" />
@@ -38,7 +38,7 @@ const PILL_ACTIONS: readonly PillActionSpec[] = [
   },
   {
     mode: "grammar",
-    label: "句型分析",
+    label: "句型",
     renderIcon: () => (
       <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path

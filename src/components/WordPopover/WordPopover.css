@@ -43,8 +43,8 @@
 
 .wp-dragbar {
   flex-shrink: 0;
-  height: 24px;
-  padding: 0 12px;
+  min-height: 36px;
+  padding: 4px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -101,14 +101,14 @@
 .wp-pin-btn,
 .wp-close-btn {
   appearance: none;
-  border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.70);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.76);
   width: 28px;
   height: 28px;
   min-width: 28px;
   min-height: 28px;
-  border-radius: 999px;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -121,7 +121,8 @@
 
 .wp-pin-btn:hover,
 .wp-close-btn:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
   color: rgba(255, 255, 255, 0.96);
 }
 
@@ -141,7 +142,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px 14px 12px;
+  padding: 6px 14px 12px;
 }
 
 .wp-measure-inner {
