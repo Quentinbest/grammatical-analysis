@@ -80,7 +80,7 @@ export function GrammarStage({
         <section className="stage-panel empty-state">
           <p>
             {UI_COPY.emptyStateBeforeAction}
-            <strong>{UI_COPY.modeGrammar}</strong>
+            <strong>{UI_COPY.pillGrammar}</strong>
             {UI_COPY.emptyStateBetweenActionAndShortcut}
             <kbd>Alt+E</kbd> / <kbd>Cmd+Shift+E</kbd>
             {UI_COPY.emptyStateAfterShortcut}

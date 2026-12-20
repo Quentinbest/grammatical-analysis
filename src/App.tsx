@@ -6,6 +6,7 @@ import { AppTopbar } from "./components/AppTopbar.tsx";
 import { GrammarStage } from "./components/GrammarStage.tsx";
 import { type HistoryEntry, SettingsDrawer } from "./components/SettingsDrawer/index.ts";
 import { WordLookupCard } from "./components/WordLookupCard/index.ts";
+import { UI_COPY } from "./domain/copy.ts";
 import type { CardTheme } from "./domain/types.ts";
 import {
   WINDOW_MATERIAL_STORAGE_KEY,
@@ -257,7 +258,7 @@ export function App() {
           wordLookup.state.kind === "idle" ? (
             <section className="stage-panel empty-state">
               <p>
-                在任意应用中划选英文单词或短语并点击 <strong>词语释义</strong>，或在上方输入单词查询离线释义与语境精讲。
+                在任意应用中划选英文单词或短语并点击 <strong>{UI_COPY.pillWord}</strong>，或在上方输入单词查询离线释义与语境精讲。
               </p>
             </section>
           ) : (

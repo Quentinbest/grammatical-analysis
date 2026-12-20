@@ -672,7 +672,7 @@ describe("WordPopover regressions", () => {
       });
 
       expect(invokeMock).toHaveBeenCalledWith("resize_word_popover", {
-        height: Math.ceil(30 + 260 + 46 + 16),
+        height: Math.ceil(42 + 260 + 46 + 18),
       });
 
       const resizeCallsBeforeMdx = invokeMock.mock.calls.filter(

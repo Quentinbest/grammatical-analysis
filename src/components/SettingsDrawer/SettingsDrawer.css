@@ -296,7 +296,7 @@
 .vocab-expand-btn {
   border: 1px solid var(--btn-bd);
   background: transparent;
-  color: var(--text-sub);
+  color: var(--text-main);
   border-radius: 7px;
   width: 28px;
   height: 28px;
