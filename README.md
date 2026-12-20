@@ -2,10 +2,9 @@
 
 在 Mac 上读英文时，选中一句话，折叠从句，找出主语和谓语。遇到一词多义，还可以把单词放回原句，结合上下文判断它的意思。
 
-[![宣传片封面：穿过树林的光映在河面上，例句中的主句谓语 turns 被标出](docs/media/cover.jpg)](docs/media/grammatical-analysis.mp4)
+https://github.com/user-attachments/assets/37ecf84e-2f5e-45e7-987f-95f85fe1fa15
 
-**[观看或下载宣传片](docs/media/grammatical-analysis.mp4)** · 30 秒 · MP4 · 约 39 MB
-如果 GitHub 没有显示播放器，点击文件页的 **Download raw file** 即可在本地播放。
+宣传片 · 30 秒 · 1080p · [下载 4K 原片（MP4，约 39 MB）](https://github.com/Quentinbest/grammatical-analysis/raw/refs/heads/main/docs/media/grammatical-analysis.mp4)
 
 [入门教程](#入门教程) · [操作指南](#操作指南) · [技术参考](#技术参考) · [工作原理](#工作原理)
 
