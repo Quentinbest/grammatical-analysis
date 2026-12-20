@@ -1,0 +1,109 @@
+.err-banner {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-bd);
+  color: var(--warn-fg);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.err-banner.is-compact {
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  gap: 6px;
+}
+
+.err-banner-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.err-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.err-banner-title {
+  font-weight: 600;
+  color: var(--warn-fg);
+}
+
+.err-banner-guidance {
+  font-size: 11.5px;
+  color: var(--text-sub);
+  word-break: break-word;
+}
+
+.err-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.err-banner-btn {
+  appearance: none;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.2;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  background: var(--btn-bg);
+  border: 1px solid var(--btn-bd);
+  color: var(--btn-fg);
+  white-space: nowrap;
+}
+
+.err-banner.is-compact .err-banner-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.err-banner-btn.is-primary {
+  background: var(--btn-active-bg);
+  border-color: var(--btn-active-bg);
+  color: var(--btn-active-fg);
+}
+
+.err-banner-details {
+  border-top: 1px solid var(--frame-bd);
+  padding-top: 6px;
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.err-banner-summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--text-sub);
+}
+
+.err-banner-raw {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--btn-bg);
+  border: 1px solid var(--frame-bd);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--warn-fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow: auto;
+}

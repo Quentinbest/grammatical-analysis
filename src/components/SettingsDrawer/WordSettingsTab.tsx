@@ -5,6 +5,7 @@ import type { ProviderConfig } from "../../domain/types.ts";
 import type { DictStatus } from "../../domain/wordLookup.ts";
 import { formatShortDictLabel, type ImportedDictRecord } from "../../hooks/useExtraDictTabs.tsx";
 import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
+import { ErrorBanner } from "../ErrorBanner.tsx";
 
 const PREF_WORD_LOOKUP_PROVIDER_ID = "word_lookup_provider_id";
 const PREF_WORD_ESCALATION_PROVIDER_ID = "word_escalation_provider_id";
@@ -45,12 +46,14 @@ export function WordSettingsTab({
   const [progress, setProgress] = useState<MdxImportProgress | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [confirmingDictId, setConfirmingDictId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!isTauriRuntime()) {
       return;
     }
+    setLoadError(null);
     try {
       const [prefs, bl, imported, kStatus] = await Promise.all([
         invoke<Record<string, string>>("get_app_preferences"),
@@ -63,7 +66,9 @@ export function WordSettingsTab({
       setBlacklistText(bl.join("\n"));
       setDicts(imported);
       setKaikkiStatus(kStatus);
-    } catch {}
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    }
   }, []);
 
   useEffect(() => {
@@ -257,6 +262,15 @@ export function WordSettingsTab({
   return (
     <div className="drawer-form" style={{ gap: "16px" }}>
       {status ? <div className="drawer-status">{status}</div> : null}
+      {loadError ? (
+        <ErrorBanner
+          code="storage"
+          message={loadError}
+          prefix="加载词典设置失败"
+          compact
+          onRetry={() => void loadAll()}
+        />
+      ) : null}
       {error ? <div className="drawer-error">{error}</div> : null}
 
       <label className="drawer-field">
