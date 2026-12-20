@@ -1,3 +1,4 @@
+import { UI_COPY } from "../../domain/copy.ts";
 import {
   GLASS_WINDOW_MATERIALS,
   type GlassWindowMaterial,
@@ -32,10 +33,8 @@ export function GeneralTab({
     <div className="general-tab-body">
       <div className="drawer-assistant-row">
         <div className="drawer-assistant-info">
-          <span className="drawer-assistant-title">Background Selection Assistant</span>
-          <span className="drawer-assistant-desc">
-            Show floating confirmation pill when selecting English sentences
-          </span>
+          <span className="drawer-assistant-title">{UI_COPY.selectionAssistantTitle}</span>
+          <span className="drawer-assistant-desc">{UI_COPY.selectionAssistantDesc}</span>
         </div>
         <button
           type="button"
@@ -45,13 +44,13 @@ export function GeneralTab({
           className={`app-btn${selectionPopupEnabled ? " primary" : ""}`}
           onClick={() => void onToggleSelectionPopup()}
         >
-          {selectionPopupEnabled ? "Enabled" : "Paused"}
+          {selectionPopupEnabled ? UI_COPY.enabled : UI_COPY.disabled}
         </button>
       </div>
 
       <div className="drawer-assistant-row">
         <div className="drawer-assistant-info">
-          <span className="drawer-assistant-title">Frosted Glass Window</span>
+          <span className="drawer-assistant-title">{UI_COPY.frostedGlassTitle}</span>
           <span className="drawer-assistant-desc">
             {glassEnabled
               ? (GLASS_WINDOW_MATERIALS.find((entry) => entry.id === windowMaterial)?.description ??
@@ -86,7 +85,7 @@ export function GeneralTab({
             className={`app-btn${glassEnabled ? " primary" : ""}`}
             onClick={() => onChangeWindowMaterial?.(glassEnabled ? "solid" : lastGlassMaterial)}
           >
-            {glassEnabled ? "On" : "Off"}
+            {glassEnabled ? UI_COPY.on : UI_COPY.off}
           </button>
         </div>
       </div>

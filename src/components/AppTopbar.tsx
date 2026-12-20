@@ -1,4 +1,5 @@
 import type { FormEvent, RefObject } from "react";
+import { UI_COPY } from "../domain/copy.ts";
 import { handleRovingKeyDown } from "../domain/rovingFocus.ts";
 import type { SelectionMode } from "../domain/wordLookup.ts";
 
@@ -78,7 +79,7 @@ export function AppTopbar({
           placeholder={
             activeView === "word"
               ? "输入英文单词或短语查词..."
-              : "Paste an English sentence or select text in any app..."
+              : UI_COPY.sentenceInputPlaceholder
           }
           aria-label={
             activeView === "word" ? "English word to look up" : "English sentence to analyze"
@@ -87,7 +88,7 @@ export function AppTopbar({
         {activeView === "word" ? (
           isWordStreaming ? (
             <button type="button" className="app-btn" onClick={onCancelWord}>
-              Cancel
+              {UI_COPY.cancel}
             </button>
           ) : (
             <button
@@ -100,11 +101,11 @@ export function AppTopbar({
           )
         ) : isGrammarStreaming ? (
           <button type="button" className="app-btn" onClick={onCancelGrammar}>
-            Cancel
+            {UI_COPY.cancel}
           </button>
         ) : (
           <button type="submit" className="app-btn primary" disabled={!canAnalyzeGrammar}>
-            Analyze
+            {UI_COPY.analyze}
           </button>
         )}
       </form>

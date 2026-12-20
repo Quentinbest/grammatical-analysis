@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import {
   MODEL_PRESETS,
   type ModelPreset,
@@ -212,7 +213,7 @@ export function ProvidersTab({
 
     const id = providerDraft.id.trim();
     if (!isProviderId(id)) {
-      setErrorMessage("Provider ID is required.");
+      setErrorMessage(UI_COPY.providerIdRequired);
       return;
     }
 
@@ -220,7 +221,7 @@ export function ProvidersTab({
     const baseUrl = providerDraft.baseUrl.trim();
     const model = providerDraft.model.trim();
     if (!name || !baseUrl || !model) {
-      setErrorMessage("Name, Base URL, and Model are required.");
+      setErrorMessage(UI_COPY.providerFieldsRequired);
       return;
     }
 
@@ -270,7 +271,7 @@ export function ProvidersTab({
         apiKeySecret: "",
       }));
       setProviderDirty(false);
-      setStatusMessage(`Saved provider "${name}".`);
+      setStatusMessage(`${UI_COPY.providerSavedPrefix}“${name}”。`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
@@ -320,7 +321,7 @@ export function ProvidersTab({
             setErrorMessage(null);
           }}
         >
-          + Add Provider
+          {UI_COPY.addProvider}
         </button>
       </div>
 
@@ -330,7 +331,7 @@ export function ProvidersTab({
             <VendorIcon vendor={activeDraftVendor} size={18} />
             <div className="providers-editor-heading">
               <span className="providers-editor-title">
-                {providerDraft.name.trim() || "New Provider"}
+                {providerDraft.name.trim() || UI_COPY.newProvider}
               </span>
               <span className="providers-editor-subtitle">
                 {VENDOR_META[activeDraftVendor].label}
@@ -339,7 +340,7 @@ export function ProvidersTab({
           </div>
 
           <div className="drawer-presets providers-presets-compact">
-            <span className="drawer-presets-label">Quick Presets:</span>
+            <span className="drawer-presets-label">{UI_COPY.quickPresets}</span>
             {QUICK_PRESETS.map((preset) => (
               <button
                 key={preset.label}
@@ -355,7 +356,7 @@ export function ProvidersTab({
 
           {vendorModelPresets.length > 0 ? (
             <div className="drawer-model-chips providers-presets-compact" aria-label="Vendor models">
-              <span className="drawer-presets-label">Models:</span>
+              <span className="drawer-presets-label">{UI_COPY.vendorModels}</span>
               {vendorModelPresets.map((modelPreset) => (
                 <button
                   key={modelPreset.id}
@@ -371,7 +372,7 @@ export function ProvidersTab({
           ) : null}
 
           <label className="drawer-field">
-            Display Name
+            {UI_COPY.displayName}
             <input
               type="text"
               value={providerDraft.name}
@@ -379,12 +380,12 @@ export function ProvidersTab({
                 setProviderDirty(true);
                 setProviderDraft((prev) => ({ ...prev, name: e.target.value }));
               }}
-              placeholder="e.g. OpenAI · GPT-6.2 Sol"
+              placeholder={UI_COPY.displayNamePlaceholder}
             />
           </label>
 
           <label className="drawer-field">
-            Model
+            {UI_COPY.modelId}
             <input
               type="text"
               value={providerDraft.model}
@@ -397,7 +398,7 @@ export function ProvidersTab({
           </label>
 
           <label className="drawer-field">
-            Base URL
+            {UI_COPY.baseUrl}
             <input
               type="text"
               value={providerDraft.baseUrl}
@@ -411,7 +412,8 @@ export function ProvidersTab({
 
           {providerDraft.kind !== "ollama" ? (
             <label className="drawer-field">
-              API Key {hasSavedKey ? "(Saved — enter new value to replace)" : "(Optional)"}
+              {UI_COPY.apiKey}{" "}
+              {hasSavedKey ? UI_COPY.apiKeySavedHint : UI_COPY.apiKeyOptionalHint}
               <input
                 type="password"
                 value={providerDraft.apiKeySecret}
@@ -425,10 +427,10 @@ export function ProvidersTab({
           ) : null}
 
           <details className="provider-advanced">
-            <summary>Advanced</summary>
+            <summary>{UI_COPY.advanced}</summary>
             <div className="provider-advanced-fields">
               <label className="drawer-field">
-                Provider Kind
+                {UI_COPY.providerKind}
                 <select
                   value={providerDraft.kind}
                   onChange={(e) => {
@@ -443,15 +445,15 @@ export function ProvidersTab({
                     }
                   }}
                 >
-                  <option value="ollama">Ollama (Local)</option>
-                  <option value="openai-compatible">OpenAI-Compatible (Local / Cloud)</option>
-                  <option value="anthropic">Anthropic (Cloud)</option>
+                  <option value="ollama">{UI_COPY.providerKindOllama}</option>
+                  <option value="openai-compatible">{UI_COPY.providerKindOpenAiCompatible}</option>
+                  <option value="anthropic">{UI_COPY.providerKindAnthropic}</option>
                 </select>
               </label>
 
               {providerDraft.kind !== "ollama" ? (
                 <label className="drawer-field">
-                  API Key Reference
+                  {UI_COPY.apiKeyRef}
                   <input
                     type="text"
                     value={providerDraft.apiKeyRef}
@@ -459,7 +461,7 @@ export function ProvidersTab({
                       setProviderDirty(true);
                       setProviderDraft((prev) => ({ ...prev, apiKeyRef: e.target.value }));
                     }}
-                    placeholder="key:openai (leave empty for local LM Studio)"
+                    placeholder={UI_COPY.apiKeyRefPlaceholder}
                   />
                 </label>
               ) : null}
@@ -470,7 +472,7 @@ export function ProvidersTab({
           {errorMessage ? <div className="drawer-error">{errorMessage}</div> : null}
 
           <button type="submit" className="app-btn primary" disabled={saving}>
-            {saving ? "Saving..." : "Save Provider"}
+            {saving ? UI_COPY.saving : UI_COPY.saveProvider}
           </button>
         </form>
       </div>

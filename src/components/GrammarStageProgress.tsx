@@ -32,17 +32,17 @@ export function GrammarStageProgress({
   const statusLabel = charCount === 0 ? "正在等待模型响应…" : "正在接收模型输出…";
 
   return (
-    <section className="stage-panel gsp-card" aria-live="polite">
+    <section className="stage-panel gsp-card">
       <div className="gsp-status">
-        <span className="gsp-status-label">{statusLabel}</span>
-        <span className="gsp-meta">
+        <span className="gsp-status-label" aria-live="polite">{statusLabel}</span>
+        <span className="gsp-meta" aria-live="off">
           <span>{elapsedSeconds.toFixed(1)}s</span>
           {charCount > 0 ? <span>· {charCount} 字符</span> : null}
         </span>
       </div>
 
       {elapsedSeconds >= SLOW_THRESHOLD_SECONDS ? (
-        <p className="gsp-slow-note">耗时较长，可继续等待或点击取消</p>
+        <p className="gsp-slow-note" aria-live="polite">耗时较长，可继续等待或点击取消</p>
       ) : null}
 
       {hits.length > 0 ? (

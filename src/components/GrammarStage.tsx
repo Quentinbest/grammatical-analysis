@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { UI_COPY } from "../domain/copy.ts";
 import type { CardTheme, CustomAction } from "../domain/types.ts";
 import type { AnalysisStreamState } from "../hooks/useAnalysisStream.ts";
 import { CustomTemplateSandbox } from "./CustomTemplateSandbox/index.ts";
@@ -78,8 +79,11 @@ export function GrammarStage({
       {state.kind === "idle" ? (
         <section className="stage-panel empty-state">
           <p>
-            Select an English sentence in any app and click <strong>句型分析</strong>, press{" "}
-            <kbd>Alt+E</kbd> / <kbd>Cmd+Shift+E</kbd>, or enter a sentence above.
+            {UI_COPY.emptyStateBeforeAction}
+            <strong>{UI_COPY.modeGrammar}</strong>
+            {UI_COPY.emptyStateBetweenActionAndShortcut}
+            <kbd>Alt+E</kbd> / <kbd>Cmd+Shift+E</kbd>
+            {UI_COPY.emptyStateAfterShortcut}
           </p>
           <div className="empty-state-actions">
             <button type="button" className="app-btn" onClick={onAnalyzeClipboard}>
