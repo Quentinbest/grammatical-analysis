@@ -1,10 +1,11 @@
-import type { FormEvent } from "react";
+import type { FormEvent, RefObject } from "react";
 import { handleRovingKeyDown } from "../domain/rovingFocus.ts";
 import type { SelectionMode } from "../domain/wordLookup.ts";
 
 export interface AppTopbarProps {
   readonly activeView: SelectionMode;
   readonly onChangeView: (view: SelectionMode) => void;
+  readonly inputRef?: RefObject<HTMLInputElement | null>;
   readonly sentence: string;
   readonly onChangeSentence: (value: string) => void;
   readonly wordQuery: string;
@@ -20,6 +21,7 @@ export interface AppTopbarProps {
 export function AppTopbar({
   activeView,
   onChangeView,
+  inputRef,
   sentence,
   onChangeSentence,
   wordQuery,
@@ -45,6 +47,7 @@ export function AppTopbar({
             role="tab"
             aria-selected={activeView === "grammar"}
             className={`mode-tab-btn${activeView === "grammar" ? " active" : ""}`}
+            title="句型分析 (Cmd+1)"
             onClick={() => onChangeView("grammar")}
           >
             句型分析
@@ -54,6 +57,7 @@ export function AppTopbar({
             role="tab"
             aria-selected={activeView === "word"}
             className={`mode-tab-btn${activeView === "word" ? " active" : ""}`}
+            title="词语释义 (Cmd+2)"
             onClick={() => onChangeView("word")}
           >
             词语释义
@@ -62,6 +66,7 @@ export function AppTopbar({
       </div>
       <form className="topbar-input-row" onSubmit={onSubmit}>
         <input
+          ref={inputRef}
           type="text"
           className="sentence-input"
           value={activeView === "word" ? wordQuery : sentence}
