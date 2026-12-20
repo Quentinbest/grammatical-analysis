@@ -328,7 +328,7 @@ export function WordPopover() {
           return;
         }
         const footerHeight = showFooter ? footerRef.current?.offsetHeight || 46 : 0;
-        const desiredHeight = Math.ceil(30 + contentHeight + footerHeight + 16);
+        const desiredHeight = Math.ceil(42 + contentHeight + footerHeight + 18);
         const prev = lastReportedHeightRef.current;
         if (prev === null || Math.abs(desiredHeight - prev) >= RESIZE_MIN_DELTA_PX) {
           lastReportedHeightRef.current = desiredHeight;

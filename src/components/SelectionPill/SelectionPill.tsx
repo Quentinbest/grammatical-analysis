@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import type { SelectionMode } from "../../domain/wordLookup.ts";
 import "../../styles/tokens.css";
 
@@ -17,7 +18,7 @@ interface PillActionSpec {
 const PILL_ACTIONS: readonly PillActionSpec[] = [
   {
     mode: "word",
-    label: "词语释义",
+    label: UI_COPY.pillWord,
     renderIcon: () => (
       <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.6" />
@@ -38,7 +39,7 @@ const PILL_ACTIONS: readonly PillActionSpec[] = [
   },
   {
     mode: "grammar",
-    label: "句型分析",
+    label: UI_COPY.pillGrammar,
     renderIcon: () => (
       <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
         <path

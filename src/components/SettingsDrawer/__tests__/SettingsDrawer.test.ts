@@ -554,12 +554,12 @@ describe("SettingsDrawer and App regressions", () => {
     const grammarBtn = container.querySelector<HTMLButtonElement>(
       '.selection-pill-action[data-mode="grammar"]',
     );
-    expect(wordBtn?.getAttribute("aria-label")).toBe("词语释义");
-    expect(grammarBtn?.getAttribute("aria-label")).toBe("句型分析");
+    expect(wordBtn?.getAttribute("aria-label")).toBe("查词");
+    expect(grammarBtn?.getAttribute("aria-label")).toBe("句型");
     expect(wordBtn?.getAttribute("title")).toBeNull();
     expect(grammarBtn?.getAttribute("title")).toBeNull();
-    expect(wordBtn?.querySelector(".selection-pill-label")?.textContent).toBe("词语释义");
-    expect(grammarBtn?.querySelector(".selection-pill-label")?.textContent).toBe("句型分析");
+    expect(wordBtn?.querySelector(".selection-pill-label")?.textContent).toBe("查词");
+    expect(grammarBtn?.querySelector(".selection-pill-label")?.textContent).toBe("句型");
     expect(wordBtn?.querySelector("svg")).not.toBeNull();
     expect(grammarBtn?.querySelector("svg")).not.toBeNull();
 

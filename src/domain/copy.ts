@@ -11,8 +11,10 @@ export const UI_COPY = {
   expand: "展开",
   collapse: "收起",
 
-  // Topbar and footer
+  // Topbar, pill, and footer
   modeGrammar: "句型分析",
+  pillWord: "查词",
+  pillGrammar: "句型",
   sentenceInputPlaceholder: "粘贴英文句子，或在任意应用中划词…",
   settings: "设置",
   settingsButtonTitle: "设置 (Cmd+,)",
