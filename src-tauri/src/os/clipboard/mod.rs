@@ -149,19 +149,22 @@ pub fn capture_selected_text_with_interval<P: ClipboardPort + ?Sized>(
 
     let deadline = Instant::now() + Duration::from_millis(poll_timeout_ms);
     let interval = Duration::from_millis(poll_interval_ms);
+    let mut saw_change = false;
 
     loop {
         if port.change_count()? != before {
-            let Some(current) = port.read_text()? else {
-                return Err(ClipboardError::EmptySelection);
-            };
-            if current.trim().is_empty() {
-                return Err(ClipboardError::EmptySelection);
+            saw_change = true;
+            if let Some(current) = port.read_text()? {
+                if !current.trim().is_empty() {
+                    return Ok(current);
+                }
             }
-            return Ok(current);
         }
 
         if Instant::now() >= deadline {
+            if saw_change {
+                return Err(ClipboardError::EmptySelection);
+            }
             return Err(ClipboardError::CaptureTimeout {
                 timeout_ms: poll_timeout_ms,
             });
