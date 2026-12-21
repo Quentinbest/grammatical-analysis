@@ -250,11 +250,22 @@ fn parse_frontmatter(content: &str) -> (CardFrontmatter, &str) {
     let header = &rest[..block_end];
     let body = &rest[body_start..];
     let mut fm = CardFrontmatter::default();
+    let mut in_triggers_list = false;
 
     for line in header.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
+        }
+        if in_triggers_list {
+            if let Some(item) = trimmed.strip_prefix('-') {
+                let clean = unquote(item.trim());
+                if !clean.is_empty() {
+                    fm.triggers.push(clean.to_string());
+                }
+                continue;
+            }
+            in_triggers_list = false;
         }
         let Some((key, raw_val)) = trimmed.split_once(':') else {
             continue;
@@ -265,11 +276,15 @@ fn parse_frontmatter(content: &str) -> (CardFrontmatter, &str) {
             "id" if !val.is_empty() => fm.id = Some(val.to_string()),
             "topic" if !val.is_empty() => fm.topic = Some(val.to_string()),
             "triggers" => {
-                let inner = val.trim_start_matches('[').trim_end_matches(']');
-                for item in inner.split(',') {
-                    let clean = unquote(item.trim());
-                    if !clean.is_empty() {
-                        fm.triggers.push(clean.to_string());
+                if val.is_empty() {
+                    in_triggers_list = true;
+                } else {
+                    let inner = val.trim_start_matches('[').trim_end_matches(']');
+                    for item in inner.split(',') {
+                        let clean = unquote(item.trim());
+                        if !clean.is_empty() {
+                            fm.triggers.push(clean.to_string());
+                        }
                     }
                 }
             }

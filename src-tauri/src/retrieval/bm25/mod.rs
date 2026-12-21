@@ -361,13 +361,14 @@ Fronting negative adverbs like never triggers auxiliary inversion.
         .expect("bom card");
         fs::write(
             dir.join("second.md"),
-            "---\nid: card-dup\ntopic: inversion\ntriggers: dupunique\n---\n# Second Card\n\n## Overview\nBeta body.\n",
+            "---\nid: card-dup\ntopic: inversion\ntriggers:\n  - dupunique\n  - yamlseqtoken\n---\n# Second Card\n\n## Overview\nBeta body.\n",
         )
         .expect("dup card");
 
         let retriever = Bm25BookRetriever::from_corpus_dir(&dir).expect("load resilient corpus");
         assert_eq!(retriever.document_count(), 2);
         assert_eq!(retriever.route_count(), 2);
+        assert!(!retriever.retrieve("yamlseqtoken", 2).is_empty());
         let hits = retriever.retrieve("Overview Alpha Beta", 5);
         assert_eq!(hits.len(), 2);
         assert!(hits.iter().all(|h| h.section == "Overview"));
