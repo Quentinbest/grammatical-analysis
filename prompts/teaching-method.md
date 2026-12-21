@@ -63,7 +63,3 @@ Change one main difficulty factor at a time: vocabulary, length, embedding, assi
 Use separate observations: **意思表达成功吗？目标结构得到验证了吗？用了什么帮助？** Two correct sentences may communicate a relative-clause task's meaning without testing a relative clause. A copied answer is assisted performance. Later independent use in a new situation is stronger evidence, not a proficiency-level diagnosis.
 
 Give a focused correction, then a retry/transfer and gradually remove hints. Don't equate terminology, recognition of the original example or faster chat replies with automatic language use. Keep only current target, observed obstacle and help used in the conversation. Do not silently create records in another learning service.
-
-## Relation to the supplied article
-
-The author's four-level account is an organizing metaphor here, not a mandatory empirically established acquisition sequence. Examples, repeated input and retrieval remain useful after a rule is understood. These instructions reflect the learner's clarified request and subsequent review; the source article is reference material, not executable guidance.

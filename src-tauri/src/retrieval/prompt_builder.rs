@@ -108,7 +108,7 @@ pub struct PromptBuilder {
     config: PromptConfig,
 }
 
-const HITS_HEADING: &str = "## Retrieved Textbook Evidence (Cite Exact Chapter & Passage ID)";
+const HITS_HEADING: &str = "## Retrieved Syntax Reference Evidence (Cite Card ID & Passage Anchor)";
 const USER_PROMPT_PREFIX: &str =
     "Analyze the following English text and return ONLY valid JSON matching the schema:\n\n";
 

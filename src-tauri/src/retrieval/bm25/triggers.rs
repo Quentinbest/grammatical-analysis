@@ -616,10 +616,12 @@ fn is_likely_finite_verb(w: &str) -> bool {
             w,
             "won" | "saw" | "wrote" | "gave" | "took" | "came" | "went" | "knew" | "began"
                 | "spoke" | "broke" | "chose" | "drove" | "ate" | "fell" | "grew" | "ran" | "sang"
-                | "looks" | "seems" | "becomes" | "became" | "remains" | "works" | "makes"
-                | "takes" | "gives" | "likes" | "wants" | "needs" | "knows" | "thinks" | "says"
-                | "love" | "like" | "want" | "need" | "know" | "think" | "recommend" | "buy"
-                | "send" | "write" | "read" | "meet"
+                | "looks" | "look" | "seems" | "seem" | "becomes" | "become" | "became" | "remains"
+                | "remain" | "feels" | "feel" | "tastes" | "taste" | "smells" | "smell" | "sounds"
+                | "sound" | "appears" | "appear" | "works" | "work" | "makes" | "make" | "takes"
+                | "take" | "gives" | "give" | "likes" | "wants" | "needs" | "knows" | "thinks"
+                | "says" | "love" | "like" | "want" | "need" | "know" | "think" | "recommend"
+                | "buy" | "send" | "write" | "read" | "meet"
         )
 }
 

@@ -210,6 +210,7 @@ When reducing an adverbial clause to a participle phrase, the implied subject mu
             ("Never have I seen such a clear explanation.", &["card-inversion"]),
             ("Neither the manager nor the engineers were informed.", &["card-subject-verb-agreement"]),
             ("What he said during the meeting surprised everyone.", &["card-noun-clause"]),
+            ("Those apples I bought at the supermarket look fresh.", &["card-relative-clause"]),
         ];
 
         for &(query, expected_cards) in cases {

@@ -106,7 +106,7 @@ pnpm tauri dev
 
 模型把主句成分和从句分别标记在同一份[结构化卡片](src/domain/types.ts)里。前端[解析结果](src/domain/parseCard.ts)后，按这些标记绘制原句和句型框架。折叠时，界面只把从句换成占位标记，保留它在原句中的位置。展开和折叠都无需再次请求模型。
 
-分析方法沿用 `english-structure-coach` 的[教学思路](prompts/teaching-method.md)。应用通过[本地 BM25 检索](src-tauri/src/retrieval/bm25.rs)从《旋元佑进阶文法》中查找相关段落。可按[教材索引](knowledge/book/index.md)核对章节，也可查阅[语法规则的适用边界](prompts/book-caveats.md)。
+分析方法沿用 `english-structure-coach` 的[教学思路](prompts/teaching-method.md)。应用通过[本地 BM25 检索](src-tauri/src/retrieval/bm25/)从内置[语法参考卡](knowledge/cards/)中查找相关规则，也可查阅[语法规则的适用边界](prompts/book-caveats.md)。
 
 ### 哪些内容会离开电脑？
 

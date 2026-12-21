@@ -8,7 +8,7 @@ Identify the action and delimit material, including Chinese instructions, quotat
 
 Preserve original wording. Explain nonstandard text's likely meaning, uncertainty and register. If correcting a learner error, label the corrected version and identify which version is analyzed. Separate standard-usage errors from optional style improvements. Do not erase dialect or character voice in comprehension mode.
 
-Cross-check interpretation against attachment, idioms, scope, time, modality, reference and lexical complementation. Show consequential alternatives when the context cannot decide. Find relevant book passages as specified in SKILL.md, then give the whole meaning, outer structure and useful internal relations. Recombine the blocks. Cite the actual key rule; new examples and supplemental explanations must not masquerade as textbook quotations.
+Cross-check interpretation against attachment, idioms, scope, time, modality, reference and lexical complementation. Show consequential alternatives when the context cannot decide. Consult relevant retrieved syntax reference cards as specified in SKILL.md, then give the whole meaning, outer structure and useful internal relations. Recombine the blocks. Cite the actual key rule; new examples and supplemental explanations must not masquerade as quoted reference cards.
 
 A fragment such as `The green apple on the table` can be an answer or noun phrase but is not an independent finite declarative clause. Embedded finite verbs do not make the containing phrase a full assertion.
 
