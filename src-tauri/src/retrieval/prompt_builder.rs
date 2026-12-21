@@ -320,7 +320,7 @@ mod tests {
         let assembled = builder.build("While walking home, the rain started.", &sample_hits());
 
         assert!(assembled.included_caveats, "book-caveats.md must always be included");
-        assert!(assembled.system_prompt.contains("教材解释与实际用法的边界"));
+        assert!(assembled.system_prompt.contains("语法解释与实际用法的边界"));
         assert!(assembled.system_prompt.contains("减化不能一律机械执行"));
         assert!(assembled.system_prompt.contains("ch25-b0118"));
         assert!(assembled.system_prompt.contains("StructuredGrammarCard"));
@@ -417,7 +417,7 @@ mod tests {
         assert!(assembled.truncated);
         assert!(assembled.total_chars <= tiny_cap);
         assert!(
-            assembled.system_prompt.contains("教材解释与实际用法的边界"),
+            assembled.system_prompt.contains("语法解释与实际用法的边界"),
             "test precondition: heading fits inside tiny_cap"
         );
         assert!(

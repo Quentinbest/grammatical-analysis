@@ -120,12 +120,12 @@ mod tests {
 
     use super::*;
 
-    fn workspace_book_dir() -> PathBuf {
+    fn workspace_cards_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("repo root")
             .join("knowledge")
-            .join("book")
+            .join("cards")
     }
 
     fn make_temp_corpus_dir(label: &str) -> PathBuf {
@@ -179,17 +179,17 @@ When reducing an adverbial clause to a participle phrase, the implied subject mu
     }
 
     #[test]
-    fn loads_full_textbook_index_and_chapters() {
+    fn loads_clean_room_cards_corpus() {
         let retriever =
-            Bm25BookRetriever::from_book_dir(&workspace_book_dir()).expect("load book corpus");
+            Bm25BookRetriever::from_corpus_dir(&workspace_cards_dir()).expect("load cards corpus");
         assert!(
-            retriever.document_count() >= 300,
-            "expected >= 300 sections, got {}",
+            retriever.document_count() >= 20,
+            "expected >= 20 sections, got {}",
             retriever.document_count()
         );
         assert!(
-            retriever.route_count() >= 20,
-            "expected >= 20 index topic routes, got {}",
+            retriever.route_count() >= 10,
+            "expected >= 10 topic routes, got {}",
             retriever.route_count()
         );
     }
@@ -197,35 +197,35 @@ When reducing an adverbial clause to a participle phrase, the implied subject mu
     #[test]
     fn top_3_recall_on_ten_curated_grammar_queries() {
         let retriever =
-            Bm25BookRetriever::from_book_dir(&workspace_book_dir()).expect("load book corpus");
+            Bm25BookRetriever::from_corpus_dir(&workspace_cards_dir()).expect("load cards corpus");
 
         let cases: &[(&str, &[&str])] = &[
-            ("While walking home, the rain started.", &["ch25"]),
-            ("The book Maya recommended won a prize.", &["ch19"]),
-            ("He resigned, which surprised everyone on the team.", &["ch19"]),
-            ("The quarterly report was written by the committee.", &["ch10"]),
-            ("He stopped smoking after the doctor warned him.", &["ch13", "ch14"]),
-            ("She is used to working late on Fridays.", &["ch14", "ch13"]),
-            ("If I were you, I would accept the fellowship.", &["ch12"]),
-            ("Never have I seen such a clear explanation.", &["ch21"]),
-            ("Neither the manager nor the engineers were informed.", &["ch20"]),
-            ("What he said during the meeting surprised everyone.", &["ch17"]),
+            ("While walking home, the rain started.", &["card-reduced-adverbial"]),
+            ("The book Maya recommended won a prize.", &["card-relative-clause"]),
+            ("He resigned, which surprised everyone on the team.", &["card-relative-clause"]),
+            ("The quarterly report was written by the committee.", &["card-passive-voice"]),
+            ("He stopped smoking after the doctor warned him.", &["card-gerund-infinitive"]),
+            ("She is used to working late on Fridays.", &["card-gerund-infinitive"]),
+            ("If I were you, I would accept the fellowship.", &["card-subjunctive"]),
+            ("Never have I seen such a clear explanation.", &["card-inversion"]),
+            ("Neither the manager nor the engineers were informed.", &["card-subject-verb-agreement"]),
+            ("What he said during the meeting surprised everyone.", &["card-noun-clause"]),
         ];
 
-        for &(query, expected_chapters) in cases {
+        for &(query, expected_cards) in cases {
             let hits = retriever.retrieve(query, 3);
             assert!(
                 !hits.is_empty(),
                 "query `{query}` returned no retrieval hits"
             );
-            let found_chapters: Vec<&str> = hits.iter().map(|h| h.chapter.as_str()).collect();
+            let found_cards: Vec<&str> = hits.iter().map(|h| h.chapter.as_str()).collect();
             let matched = hits
                 .iter()
-                .any(|h| expected_chapters.contains(&h.chapter.as_str()));
+                .any(|h| expected_cards.contains(&h.chapter.as_str()));
             assert!(
                 matched,
                 "query `{query}` expected one of {:?} in top-3, got {:?}",
-                expected_chapters, found_chapters
+                expected_cards, found_cards
             );
             assert!(
                 hits[0].passage_id.is_some(),
@@ -236,21 +236,29 @@ When reducing an adverbial clause to a participle phrase, the implied subject mu
     }
 
     #[test]
-    fn chinese_grammar_queries_match_expected_chapters() {
+    fn chinese_grammar_queries_match_expected_cards() {
         let retriever =
-            Bm25BookRetriever::from_book_dir(&workspace_book_dir()).expect("load book corpus");
+            Bm25BookRetriever::from_corpus_dir(&workspace_cards_dir()).expect("load cards corpus");
 
         let hits = retriever.retrieve("关系从句 省略 受词位置", 3);
-        assert!(hits.iter().any(|h| h.chapter == "ch19"), "hits: {:?}", hits);
+        assert!(
+            hits.iter().any(|h| h.chapter == "card-relative-clause"),
+            "hits: {:?}",
+            hits
+        );
 
         let hits = retriever.retrieve("副词子句减化 悬垂修饰语", 3);
-        assert!(hits.iter().any(|h| h.chapter == "ch25"), "hits: {:?}", hits);
+        assert!(
+            hits.iter().any(|h| h.chapter == "card-reduced-adverbial"),
+            "hits: {:?}",
+            hits
+        );
     }
 
     #[test]
     fn empty_query_or_zero_limit_returns_empty() {
         let retriever =
-            Bm25BookRetriever::from_book_dir(&workspace_book_dir()).expect("load book corpus");
+            Bm25BookRetriever::from_corpus_dir(&workspace_cards_dir()).expect("load cards corpus");
         assert!(retriever.retrieve("   ", 3).is_empty());
         assert!(retriever
             .retrieve("While walking home, the rain started.", 0)
@@ -286,9 +294,23 @@ When reducing an adverbial clause to a participle phrase, the implied subject mu
 
     #[test]
     fn from_corpus_dir_delegates_to_legacy_book_layout_and_rejects_empty_dir() {
-        let legacy = Bm25BookRetriever::from_corpus_dir(&workspace_book_dir())
+        let legacy_dir = make_temp_corpus_dir("legacy");
+        fs::create_dir_all(legacy_dir.join("chapters")).expect("create chapters dir");
+        fs::write(
+            legacy_dir.join("index.md"),
+            "## Topic routes\n| Topic | Chapters |\n|---|---|\n| relative clause | [ch19](chapters/ch19.md) |\n",
+        )
+        .expect("write legacy index");
+        fs::write(
+            legacy_dir.join("chapters").join("ch19.md"),
+            "# Relative Clauses\n\n## Zero Relative\n<a id=\"ch19-b0001\"></a>\nOmitted object pronoun.\n",
+        )
+        .expect("write legacy chapter");
+
+        let legacy = Bm25BookRetriever::from_corpus_dir(&legacy_dir)
             .expect("from_corpus_dir should delegate to legacy book layout");
-        assert!(legacy.document_count() >= 300);
+        assert_eq!(legacy.document_count(), 1);
+        let _ = fs::remove_dir_all(&legacy_dir);
 
         let empty_dir = make_temp_corpus_dir("empty");
         let err = Bm25BookRetriever::from_corpus_dir(&empty_dir).unwrap_err();
