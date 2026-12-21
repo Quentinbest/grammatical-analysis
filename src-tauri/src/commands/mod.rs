@@ -22,7 +22,7 @@ mod tests {
     use crate::domain::types::ProviderConfig;
     use crate::llm::CancellationToken;
     use crate::os::selection_monitor::SelectionAssistantState;
-    use crate::storage::Storage;
+    use crate::storage::{InMemorySecretStore, Storage};
 
     use super::state::{resolve_api_key, resolve_resource_dir, AppState};
 
@@ -39,7 +39,7 @@ mod tests {
 
     #[test]
     fn resolve_api_key_does_not_leak_openai_env_to_custom_provider() {
-        let storage = Storage::open_in_memory().expect("in-memory db");
+        let secrets = InMemorySecretStore::new();
         let custom_provider = ProviderConfig::OpenaiCompatible {
             id: "prov-custom-thirdparty".into(),
             name: "Third Party".into(),
@@ -49,7 +49,7 @@ mod tests {
         };
 
         std::env::set_var("OPENAI_API_KEY", "sk-openai-personal-secret");
-        let resolved = resolve_api_key(&storage, &custom_provider).expect("resolve");
+        let resolved = resolve_api_key(&secrets, &custom_provider).expect("resolve");
         assert_eq!(resolved, None);
 
         let openai_provider = ProviderConfig::OpenaiCompatible {
@@ -59,7 +59,7 @@ mod tests {
             api_key_ref: "key:openai".into(),
             model: "gpt-4.1-mini".into(),
         };
-        let resolved_openai = resolve_api_key(&storage, &openai_provider).expect("resolve openai");
+        let resolved_openai = resolve_api_key(&secrets, &openai_provider).expect("resolve openai");
         assert_eq!(
             resolved_openai.as_deref(),
             Some("sk-openai-personal-secret")

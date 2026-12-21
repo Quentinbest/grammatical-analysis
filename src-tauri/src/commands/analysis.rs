@@ -106,7 +106,7 @@ pub async fn run_analysis(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("action not found: {}", request.action_id))?;
 
-    let api_key = resolve_api_key(&state.storage, &provider)?;
+    let api_key = resolve_api_key(state.secrets.as_ref(), &provider)?;
     let hits = state.retrieve_context(source_text, 4);
     if cancel.is_cancelled() {
         let _ = channel.send(AnalysisStreamEvent::Failed {

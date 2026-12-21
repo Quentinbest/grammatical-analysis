@@ -10,7 +10,11 @@ use crate::llm::{build_http_client, CancellationToken, ProviderError};
 use crate::retrieval::{
     load_default_retriever, retrieve_book_context, Bm25BookRetriever, PromptBuilder, PromptConfig,
 };
-use crate::storage::Storage;
+use crate::storage::{SecretStore, Storage};
+#[cfg(test)]
+use crate::storage::InMemorySecretStore;
+#[cfg(not(test))]
+use crate::storage::{KeychainSecretStore, DEFAULT_KEYCHAIN_SERVICE};
 
 #[derive(Debug, Clone)]
 enum InFlightEntry {
@@ -111,6 +115,7 @@ impl Drop for InFlightGuard<'_> {
 
 pub struct AppState {
     pub storage: Arc<Storage>,
+    pub secrets: Arc<dyn SecretStore>,
     pub dict: Arc<DictManager>,
     pub kaikki: Arc<KaikkiManager>,
     pub mdict: Arc<MdictRegistry>,
@@ -120,6 +125,17 @@ pub struct AppState {
     pub(super) http_client: OnceLock<reqwest::Client>,
     pub(super) in_flight: InFlightRegistry,
     pub(super) word_in_flight: InFlightRegistry,
+}
+
+fn default_secret_store() -> Arc<dyn SecretStore> {
+    #[cfg(test)]
+    {
+        Arc::new(InMemorySecretStore::new())
+    }
+    #[cfg(not(test))]
+    {
+        Arc::new(KeychainSecretStore::new(DEFAULT_KEYCHAIN_SERVICE))
+    }
 }
 
 impl AppState {
@@ -140,6 +156,15 @@ impl AppState {
         resource_dir: Option<PathBuf>,
         dict_path: PathBuf,
     ) -> Self {
+        Self::with_paths_and_secrets(storage, resource_dir, dict_path, default_secret_store())
+    }
+
+    pub fn with_paths_and_secrets(
+        storage: Arc<Storage>,
+        resource_dir: Option<PathBuf>,
+        dict_path: PathBuf,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
         let dict_dir = dict_path.parent().unwrap_or_else(|| Path::new("."));
         let kaikki_path = dict_dir.join(DEFAULT_KAIKKI_FILENAME);
         let mdict_index_dir = dict_dir.join("mdx");
@@ -147,6 +172,7 @@ impl AppState {
         let _ = mdict.load_from_storage(&storage);
         Self {
             storage,
+            secrets,
             dict: Arc::new(DictManager::new(dict_path)),
             kaikki: Arc::new(KaikkiManager::new(kaikki_path)),
             mdict,
@@ -245,7 +271,7 @@ pub(super) fn resolve_resource_dir(
 }
 
 pub(super) fn resolve_api_key(
-    storage: &Storage,
+    secrets: &dyn SecretStore,
     provider: &ProviderConfig,
 ) -> Result<Option<String>, String> {
     let key_ref = match provider {
@@ -259,7 +285,7 @@ pub(super) fn resolve_api_key(
         return Ok(None);
     }
 
-    if let Some(stored) = storage.get_api_key(trimmed).map_err(|e| e.to_string())? {
+    if let Some(stored) = secrets.get(trimmed).map_err(|e| e.to_string())? {
         return Ok(Some(stored));
     }
 

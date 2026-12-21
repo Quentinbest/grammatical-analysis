@@ -263,7 +263,7 @@ pub async fn run_vocab_story_review(
     };
 
     let model_label = provider_model_name(&provider).to_string();
-    let api_key = resolve_api_key(&state.storage, &provider).map_err(|msg| {
+    let api_key = resolve_api_key(state.secrets.as_ref(), &provider).map_err(|msg| {
         let _ = channel.send(VocabStoryStreamEvent::Failed {
             code: "auth".into(),
             message: msg.clone(),
