@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::tokenizer::tokenize;
@@ -95,17 +96,31 @@ pub(super) fn load_corpus_dir(corpus_dir: &Path) -> Result<LoadedCorpus, Retriev
 
     let mut sections = Vec::new();
     let mut chapter_routes: HashMap<String, Vec<String>> = HashMap::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
 
     for path in md_paths {
-        let content = fs::read_to_string(&path).map_err(|source| RetrievalError::Io {
-            path: path.clone(),
-            source,
-        })?;
+        let content = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(source) if source.kind() == io::ErrorKind::InvalidData => {
+                eprintln!(
+                    "skipping non-UTF-8 markdown file {}: {source}",
+                    path.display()
+                );
+                continue;
+            }
+            Err(source) => {
+                return Err(RetrievalError::Io {
+                    path: path.clone(),
+                    source,
+                });
+            }
+        };
         let (frontmatter, body) = parse_frontmatter(&content);
-        let doc_key = frontmatter
+        let base_key = frontmatter
             .id
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| derive_doc_key(corpus_dir, &path));
+        let doc_key = disambiguate_doc_key(&base_key, &mut seen_ids);
 
         let mut route_tokens = Vec::new();
         if let Some(topic) = &frontmatter.topic {
@@ -166,7 +181,12 @@ fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Retr
         let path = entry.path();
         if path.is_dir() {
             collect_markdown_files(&path, out)?;
-        } else if path.extension().and_then(|s| s.to_str()) == Some("md") {
+        } else if path.extension().and_then(|s| s.to_str()) == Some("md")
+            && !path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|name| name.starts_with("._"))
+        {
             out.push(path);
         }
     }
@@ -187,7 +207,23 @@ fn derive_doc_key(root: &Path, path: &Path) -> String {
     }
 }
 
+fn disambiguate_doc_key(base: &str, seen: &mut HashSet<String>) -> String {
+    if seen.insert(base.to_string()) {
+        return base.to_string();
+    }
+    let mut suffix = 2usize;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        if seen.insert(candidate.clone()) {
+            eprintln!("duplicate corpus card id `{base}`; disambiguated to `{candidate}`");
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
 fn parse_frontmatter(content: &str) -> (CardFrontmatter, &str) {
+    let content = content.strip_prefix('\u{FEFF}').unwrap_or(content);
     let rest = if let Some(stripped) = content.strip_prefix("---\r\n") {
         stripped
     } else if let Some(stripped) = content.strip_prefix("---\n") {
@@ -331,6 +367,7 @@ fn parse_chapter_sections(chapter_id: &str, content: &str) -> Vec<RawSection> {
     let mut current_passage_id: Option<String> = None;
     let mut current_body = String::new();
     let mut pending_passage_id: Option<String> = None;
+    let mut in_code_fence = false;
 
     let flush = |sections: &mut Vec<RawSection>,
                  chapter_title: &str,
@@ -354,56 +391,62 @@ fn parse_chapter_sections(chapter_id: &str, content: &str) -> Vec<RawSection> {
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.starts_with("> 教材原文") {
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_code_fence = !in_code_fence;
             continue;
         }
-        if let Some(pid) = parse_passage_anchor(trimmed) {
-            pending_passage_id = Some(pid);
-            continue;
-        }
-        if trimmed.starts_with("<!-- ") && trimmed.ends_with(" -->") {
-            continue;
-        }
-
-        if let Some((level, heading_text)) = parse_markdown_heading(trimmed) {
-            flush(
-                &mut sections,
-                &chapter_title,
-                &current_title,
-                &current_passage_id,
-                &mut current_body,
-            );
-
-            let clean_heading = strip_html_tags(heading_text);
-            match level {
-                1 => {
-                    chapter_title = clean_heading.clone();
-                    h2_title = None;
-                    h3_title = None;
-                    current_title = clean_heading;
-                }
-                2 => {
-                    h2_title = Some(clean_heading.clone());
-                    h3_title = None;
-                    current_title = clean_heading;
-                }
-                3 => {
-                    h3_title = Some(clean_heading.clone());
-                    current_title = match &h2_title {
-                        Some(p) => format!("{p} > {clean_heading}"),
-                        None => clean_heading,
-                    };
-                }
-                _ => {
-                    current_title = match (&h2_title, &h3_title) {
-                        (_, Some(p3)) => format!("{p3} > {clean_heading}"),
-                        (Some(p2), None) => format!("{p2} > {clean_heading}"),
-                        (None, None) => clean_heading,
-                    };
-                }
+        if !in_code_fence {
+            if trimmed.starts_with("> 教材原文") {
+                continue;
             }
-            current_passage_id = pending_passage_id.take();
-            continue;
+            if let Some(pid) = parse_passage_anchor(trimmed) {
+                pending_passage_id = Some(pid);
+                continue;
+            }
+            if trimmed.starts_with("<!-- ") && trimmed.ends_with(" -->") {
+                continue;
+            }
+
+            if let Some((level, heading_text)) = parse_markdown_heading(trimmed) {
+                flush(
+                    &mut sections,
+                    &chapter_title,
+                    &current_title,
+                    &current_passage_id,
+                    &mut current_body,
+                );
+
+                let clean_heading = strip_html_tags(heading_text);
+                match level {
+                    1 => {
+                        chapter_title = clean_heading.clone();
+                        h2_title = None;
+                        h3_title = None;
+                        current_title = clean_heading;
+                    }
+                    2 => {
+                        h2_title = Some(clean_heading.clone());
+                        h3_title = None;
+                        current_title = clean_heading;
+                    }
+                    3 => {
+                        h3_title = Some(clean_heading.clone());
+                        current_title = match &h2_title {
+                            Some(p) => format!("{p} > {clean_heading}"),
+                            None => clean_heading,
+                        };
+                    }
+                    _ => {
+                        current_title = match (&h2_title, &h3_title) {
+                            (_, Some(p3)) => format!("{p3} > {clean_heading}"),
+                            (Some(p2), None) => format!("{p2} > {clean_heading}"),
+                            (None, None) => clean_heading,
+                        };
+                    }
+                }
+                current_passage_id = pending_passage_id.take();
+                continue;
+            }
         }
 
         if current_passage_id.is_none() {

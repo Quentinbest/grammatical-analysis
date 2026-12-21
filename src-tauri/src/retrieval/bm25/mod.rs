@@ -331,7 +331,6 @@ Fronting negative adverbs like never triggers auxiliary inversion.
         assert_eq!(inv_hits.len(), 1);
         assert_eq!(inv_hits[0].chapter, "card-inversion");
 
-        // Failed reload preserves the active retriever.
         let missing_dir = dir_b.join("does-not-exist");
         assert!(service
             .reload_from(CorpusSource::BundledCards(missing_dir))
@@ -341,7 +340,6 @@ Fronting negative adverbs like never triggers auxiliary inversion.
             1
         );
 
-        // Clearing disables retrieval without re-running lazy init.
         service.clear();
         assert!(service
             .retrieve("The book Maya recommended won a prize.", 2)
@@ -349,5 +347,30 @@ Fronting negative adverbs like never triggers auxiliary inversion.
 
         let _ = fs::remove_dir_all(&dir_a);
         let _ = fs::remove_dir_all(&dir_b);
+    }
+
+    #[test]
+    fn loader_skips_non_utf8_and_parses_bom_duplicate_ids_and_code_fences() {
+        let dir = make_temp_corpus_dir("edge-cases");
+        fs::write(dir.join("._appledouble.md"), [0xFF, 0xFE, 0x00, 0x01]).expect("appledouble");
+        fs::write(dir.join("broken.md"), [0xFF, 0xFE, 0xFD]).expect("non-utf8");
+        fs::write(
+            dir.join("bom.md"),
+            "\u{FEFF}---\r\nid: card-dup\r\ntopic: relative-clause\r\ntriggers: bomunique\r\n---\r\n# BOM Card\r\n\r\n## Overview\r\n```python\r\n# not a heading\r\nx = 1\r\n```\r\nAlpha body.\r\n",
+        )
+        .expect("bom card");
+        fs::write(
+            dir.join("second.md"),
+            "---\nid: card-dup\ntopic: inversion\ntriggers: dupunique\n---\n# Second Card\n\n## Overview\nBeta body.\n",
+        )
+        .expect("dup card");
+
+        let retriever = Bm25BookRetriever::from_corpus_dir(&dir).expect("load resilient corpus");
+        assert_eq!(retriever.document_count(), 2);
+        assert_eq!(retriever.route_count(), 2);
+        let hits = retriever.retrieve("Overview Alpha Beta", 5);
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(|h| h.section == "Overview"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
