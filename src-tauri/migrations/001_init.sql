@@ -8,12 +8,6 @@ CREATE TABLE IF NOT EXISTS providers (
     updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
-CREATE TABLE IF NOT EXISTS api_keys (
-    key_ref TEXT PRIMARY KEY NOT NULL,
-    secret_value TEXT NOT NULL,
-    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
-);
-
 CREATE TABLE IF NOT EXISTS custom_actions (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,

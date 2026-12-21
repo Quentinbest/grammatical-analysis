@@ -285,7 +285,11 @@ pub(super) fn resolve_api_key(
         return Ok(None);
     }
 
-    if let Some(stored) = secrets.get(trimmed).map_err(|e| e.to_string())? {
+    if let Some(stored) = secrets
+        .get(trimmed)
+        .map_err(|e| e.to_string())?
+        .filter(|v| !v.trim().is_empty())
+    {
         return Ok(Some(stored));
     }
 

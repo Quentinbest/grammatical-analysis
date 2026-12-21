@@ -22,7 +22,7 @@ mod tests {
     use crate::domain::types::ProviderConfig;
     use crate::llm::CancellationToken;
     use crate::os::selection_monitor::SelectionAssistantState;
-    use crate::storage::{InMemorySecretStore, Storage};
+    use crate::storage::{InMemorySecretStore, SecretStore, Storage};
 
     use super::state::{resolve_api_key, resolve_resource_dir, AppState};
 
@@ -62,6 +62,14 @@ mod tests {
         let resolved_openai = resolve_api_key(&secrets, &openai_provider).expect("resolve openai");
         assert_eq!(
             resolved_openai.as_deref(),
+            Some("sk-openai-personal-secret")
+        );
+
+        secrets.set("key:openai", "   ").expect("seed empty secret");
+        let resolved_after_blank =
+            resolve_api_key(&secrets, &openai_provider).expect("resolve fallback");
+        assert_eq!(
+            resolved_after_blank.as_deref(),
             Some("sk-openai-personal-secret")
         );
     }

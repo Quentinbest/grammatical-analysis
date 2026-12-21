@@ -169,6 +169,10 @@ pub fn set_api_key(
             .upsert_api_key_ref(trimmed_ref)
             .map_err(|e| e.to_string())?;
     }
+    state
+        .storage
+        .delete_legacy_api_key_if_present(trimmed_ref)
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
