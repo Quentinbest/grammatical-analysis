@@ -65,6 +65,26 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: Materialize Apple notarization API key when secrets are present
+        id: apple-notarize-key
+        shell: bash
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_PRIVATE_KEY: ${{ secrets.APPLE_API_KEY_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_PRIVATE_KEY" ]; then
+            key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY}.p8"
+            if [[ "$APPLE_API_KEY_PRIVATE_KEY" == *"BEGIN PRIVATE KEY"* ]]; then
+              printf '%s\n' "$APPLE_API_KEY_PRIVATE_KEY" > "$key_path"
+            else
+              printf '%s' "$APPLE_API_KEY_PRIVATE_KEY" | base64 --decode > "$key_path"
+            fi
+            chmod 600 "$key_path"
+            echo "key_path=$key_path" >> "$GITHUB_OUTPUT"
+          else
+            echo "key_path=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Configure updater signing override when secrets are present
         id: updater-config
         shell: bash
@@ -88,7 +108,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+          APPLE_API_KEY_PATH: ${{ steps.apple-notarize-key.outputs.key_path }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -98,3 +118,8 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: --target universal-apple-darwin ${{ steps.updater-config.outputs.extra_args }}
+
+      - name: Clean up temporary notarization key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP"/AuthKey_*.p8 src-tauri/tauri.updater.override.json
