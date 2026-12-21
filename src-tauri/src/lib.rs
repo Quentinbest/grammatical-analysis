@@ -151,6 +151,7 @@ pub fn run() {
                 _ => response.status(404).body(b"not found".to_vec()).unwrap(),
             }
         })
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
