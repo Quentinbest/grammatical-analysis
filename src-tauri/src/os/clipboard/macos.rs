@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use super::{
     ClipboardError, ClipboardSnapshot, PasteboardRepresentation, MAX_SNAPSHOT_BYTES,
-    PASTEBOARD_TYPE_AUTO_GENERATED, PASTEBOARD_TYPE_CONCEALED, PASTEBOARD_TYPE_TRANSIENT,
-    PASTEBOARD_TYPE_UTF8_PLAIN_TEXT,
+    PASTEBOARD_TYPE_AUTO_GENERATED, PASTEBOARD_TYPE_CONCEALED, PASTEBOARD_TYPE_RESTORE_MARKER,
+    PASTEBOARD_TYPE_TRANSIENT, PASTEBOARD_TYPE_UTF8_PLAIN_TEXT,
 };
 
 const LIGHTWEIGHT_TYPES: &[&str] = &[
@@ -286,7 +286,6 @@ pub(super) fn snapshot() -> Result<ClipboardSnapshot, ClipboardError> {
             return Ok(ClipboardSnapshot::Empty);
         }
 
-        // First pass: skip concealed or transient pasteboard contents.
         for idx in 0..item_count {
             let item = msg_send_ptr_usize(pb_items, c"objectAtIndex:", idx);
             if item.is_null() {
@@ -297,17 +296,27 @@ pub(super) fn snapshot() -> Result<ClipboardSnapshot, ClipboardError> {
                 continue;
             }
             let type_count = msg_send_usize_0(types, c"count");
+            let mut has_transient = false;
+            let mut has_own_restore_marker = false;
             for t_idx in 0..type_count {
                 let uti_ns = msg_send_ptr_usize(types, c"objectAtIndex:", t_idx);
                 if let Some(uti) = nsstring_to_string(uti_ns) {
-                    if uti == PASTEBOARD_TYPE_CONCEALED || uti == PASTEBOARD_TYPE_TRANSIENT {
+                    if uti == PASTEBOARD_TYPE_CONCEALED {
                         return Ok(ClipboardSnapshot::SensitiveSkipped);
+                    }
+                    if uti == PASTEBOARD_TYPE_TRANSIENT {
+                        has_transient = true;
+                    }
+                    if uti == PASTEBOARD_TYPE_RESTORE_MARKER {
+                        has_own_restore_marker = true;
                     }
                 }
             }
+            if has_transient && !has_own_restore_marker {
+                return Ok(ClipboardSnapshot::SensitiveSkipped);
+            }
         }
 
-        // Second pass: collect representations up to MAX_SNAPSHOT_BYTES.
         let mut snapshot_items: Vec<Vec<PasteboardRepresentation>> =
             Vec::with_capacity(item_count);
         let mut total_bytes: usize = 0;
@@ -330,7 +339,10 @@ pub(super) fn snapshot() -> Result<ClipboardSnapshot, ClipboardError> {
                 let Some(uti) = nsstring_to_string(uti_ns) else {
                     continue;
                 };
-                if uti == PASTEBOARD_TYPE_AUTO_GENERATED {
+                if uti == PASTEBOARD_TYPE_AUTO_GENERATED
+                    || uti == PASTEBOARD_TYPE_TRANSIENT
+                    || uti == PASTEBOARD_TYPE_RESTORE_MARKER
+                {
                     continue;
                 }
                 if over_cap && !is_lightweight_type(&uti) {
@@ -367,7 +379,11 @@ pub(super) fn snapshot() -> Result<ClipboardSnapshot, ClipboardError> {
 
         snapshot_items.retain(|reps| !reps.is_empty());
         if snapshot_items.is_empty() {
-            Ok(ClipboardSnapshot::Empty)
+            if over_cap {
+                Ok(ClipboardSnapshot::OversizedSkipped)
+            } else {
+                Ok(ClipboardSnapshot::Empty)
+            }
         } else {
             Ok(ClipboardSnapshot::Items(snapshot_items))
         }
@@ -376,7 +392,7 @@ pub(super) fn snapshot() -> Result<ClipboardSnapshot, ClipboardError> {
 
 pub(super) fn restore(snapshot: ClipboardSnapshot) -> Result<(), ClipboardError> {
     match snapshot {
-        ClipboardSnapshot::SensitiveSkipped => Ok(()),
+        ClipboardSnapshot::SensitiveSkipped | ClipboardSnapshot::OversizedSkipped => Ok(()),
         ClipboardSnapshot::Empty => {
             let _pool = AutoreleasePool::new();
             unsafe {
@@ -413,6 +429,7 @@ pub(super) fn restore(snapshot: ClipboardSnapshot) -> Result<(), ClipboardError>
 
                 let transient_uti = nsstring_from_str(PASTEBOARD_TYPE_TRANSIENT);
                 let autogen_uti = nsstring_from_str(PASTEBOARD_TYPE_AUTO_GENERATED);
+                let restore_marker_uti = nsstring_from_str(PASTEBOARD_TYPE_RESTORE_MARKER);
                 let empty_data = nsdata_from_bytes(&[]);
 
                 for item_reps in items {
@@ -456,6 +473,14 @@ pub(super) fn restore(snapshot: ClipboardSnapshot) -> Result<(), ClipboardError>
                                 autogen_uti,
                             );
                         }
+                        if !restore_marker_uti.is_null() {
+                            let _ = msg_send_bool_ptr_ptr(
+                                pb_item,
+                                c"setData:forType:",
+                                empty_data,
+                                restore_marker_uti,
+                            );
+                        }
                     }
 
                     msg_send_void_ptr(objects, c"addObject:", pb_item);
@@ -483,10 +508,16 @@ pub(super) fn read_text() -> Result<Option<String>, ClipboardError> {
                 "failed to construct NSString UTI".to_string(),
             ));
         }
-        let ns_str = msg_send_ptr_ptr(pb, c"stringForType:", uti);
-        let Some(text) = nsstring_to_string(ns_str) else {
+        let ns_data = msg_send_ptr_ptr(pb, c"dataForType:", uti);
+        if ns_data.is_null() {
             return Ok(None);
-        };
+        }
+        let len = msg_send_usize_0(ns_data, c"length");
+        if len == 0 {
+            return Ok(None);
+        }
+        let bytes = nsdata_to_vec(ns_data, len);
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         if text.is_empty() {
             Ok(None)
         } else {
