@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-use tauri_plugin_sql::{Migration, MigrationKind};
 
 use crate::commands::AppState;
 use crate::dict::DEFAULT_DICT_FILENAME;
@@ -32,10 +31,7 @@ use crate::os::selection_monitor::{
     frontmost_app_identity, hide_pill_window, start_selection_monitor, SelectionAssistantState,
 };
 use crate::os::tray::{setup_tray, show_and_focus_main};
-use crate::storage::{
-    Storage, INIT_MIGRATION_SQL, PHASE2_WORD_LOOKUP_MIGRATION_SQL, VOCAB_REVIEW_MIGRATION_SQL,
-    WORD_LOOKUP_MIGRATION_SQL,
-};
+use crate::storage::Storage;
 
 const MODIFIER_SETTLE_DELAY: Duration = Duration::from_millis(120);
 
@@ -115,33 +111,6 @@ fn neutralize_dark_media_query(css: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let migrations = vec![
-        Migration {
-            version: 1,
-            description: "init_grammatical_analysis_schema",
-            sql: INIT_MIGRATION_SQL,
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 2,
-            description: "add_word_lookups_table",
-            sql: WORD_LOOKUP_MIGRATION_SQL,
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 3,
-            description: "phase2_word_lookup_cache_contexts_prefs_dicts",
-            sql: PHASE2_WORD_LOOKUP_MIGRATION_SQL,
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 4,
-            description: "vocab_review_indexes",
-            sql: VOCAB_REVIEW_MIGRATION_SQL,
-            kind: MigrationKind::Up,
-        },
-    ];
-
     let assistant = Arc::new(SelectionAssistantState::new());
     let assistant_for_hotkey = Arc::clone(&assistant);
     let assistant_for_window = Arc::clone(&assistant);
@@ -182,11 +151,6 @@ pub fn run() {
                 _ => response.status(404).body(b"not found".to_vec()).unwrap(),
             }
         })
-        .plugin(
-            tauri_plugin_sql::Builder::default()
-                .add_migrations("sqlite:grammatical_analysis.db", migrations)
-                .build(),
-        )
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
