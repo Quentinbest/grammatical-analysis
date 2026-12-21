@@ -65,6 +65,20 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: Configure updater signing override when secrets are present
+        id: updater-config
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$TAURI_UPDATER_PUBKEY" ]; then
+            node -e 'const fs=require("fs"); fs.writeFileSync("src-tauri/tauri.updater.override.json", JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: process.env.TAURI_UPDATER_PUBKEY } } }, null, 2));'
+            echo "extra_args=--config src-tauri/tauri.updater.override.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "extra_args=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build, sign, notarize, and publish Universal macOS release
         uses: tauri-apps/tauri-action@v0
         env:
@@ -83,4 +97,4 @@ jobs:
           releaseBody: "Signed Universal macOS build (`arm64` + `x86_64`). See release assets for the `.dmg` installer and `latest.json` updater manifest."
           releaseDraft: true
           prerelease: false
-          args: --target universal-apple-darwin
+          args: --target universal-apple-darwin ${{ steps.updater-config.outputs.extra_args }}
