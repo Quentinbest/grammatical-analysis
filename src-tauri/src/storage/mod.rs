@@ -1,4 +1,5 @@
 pub mod fsrs;
+pub mod secrets;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,6 +12,10 @@ use sha2::{Digest, Sha256};
 
 use crate::domain::types::{CustomAction, ProviderConfig, RenderMode};
 pub use fsrs::{word_card_id, FsrsCardState, FsrsRating, MS_PER_DAY, WORD_CARD_PREFIX};
+pub use secrets::{
+    migrate_sqlite_api_keys_once, InMemorySecretStore, KeychainSecretStore, MigrationReport,
+    SecretError, SecretStore, DEFAULT_KEYCHAIN_SERVICE, PREF_SECRETS_MIGRATED_V1,
+};
 
 pub const INIT_MIGRATION_SQL: &str = include_str!("../../migrations/001_init.sql");
 pub const WORD_LOOKUP_MIGRATION_SQL: &str = include_str!("../../migrations/002_word_lookup.sql");
@@ -238,6 +243,7 @@ impl Storage {
         conn.execute_batch(WORD_LOOKUP_MIGRATION_SQL)?;
         conn.execute_batch(PHASE2_WORD_LOOKUP_MIGRATION_SQL)?;
         conn.execute_batch(VOCAB_REVIEW_MIGRATION_SQL)?;
+        Self::init_api_key_refs_schema(&conn)?;
         Self::backfill_v030_contexts_once(&conn)?;
         Ok(())
     }
@@ -511,53 +517,12 @@ impl Storage {
         Ok(())
     }
 
-    pub fn set_api_key(&self, key_ref: &str, secret_value: &str) -> Result<(), StorageError> {
-        let trimmed_ref = key_ref.trim();
-        if trimmed_ref.is_empty() {
-            return Err(StorageError::Validation("api key ref cannot be empty".into()));
-        }
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let trimmed_secret = secret_value.trim();
-        if trimmed_secret.is_empty() {
-            conn.execute("DELETE FROM api_keys WHERE key_ref = ?1", params![trimmed_ref])?;
-        } else {
-            conn.execute(
-                "INSERT INTO api_keys (key_ref, secret_value, updated_at)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(key_ref) DO UPDATE SET
-                   secret_value = excluded.secret_value,
-                   updated_at = excluded.updated_at",
-                params![trimmed_ref, trimmed_secret, unix_timestamp_secs()],
-            )?;
-        }
-        Ok(())
-    }
-
-    pub fn get_api_key(&self, key_ref: &str) -> Result<Option<String>, StorageError> {
-        let trimmed_ref = key_ref.trim();
-        if trimmed_ref.is_empty() {
-            return Ok(None);
-        }
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let secret = conn
-            .query_row(
-                "SELECT secret_value FROM api_keys WHERE key_ref = ?1",
-                params![trimmed_ref],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        Ok(secret)
-    }
-
-    pub fn list_api_key_refs(&self) -> Result<Vec<String>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let mut stmt = conn.prepare("SELECT key_ref FROM api_keys ORDER BY key_ref ASC")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let mut refs = Vec::new();
-        for row in rows {
-            refs.push(row?);
-        }
-        Ok(refs)
+        f(&conn)
     }
 
     pub fn list_actions(&self) -> Result<Vec<CustomAction>, StorageError> {
@@ -1926,12 +1891,8 @@ mod tests {
         );
 
         storage
-            .set_api_key("key:deepseek", "sk-secret-123")
-            .expect("set api key");
-        assert_eq!(
-            storage.get_api_key("key:deepseek").expect("get api key"),
-            Some("sk-secret-123".to_string())
-        );
+            .upsert_api_key_ref("key:deepseek")
+            .expect("upsert api key ref");
         assert_eq!(
             storage.list_api_key_refs().expect("list refs"),
             vec!["key:deepseek".to_string()]
@@ -2002,8 +1963,8 @@ mod tests {
                 })
                 .expect("update ollama");
             storage
-                .set_api_key("key:openai", "sk-persisted")
-                .expect("save key");
+                .upsert_api_key_ref("key:openai")
+                .expect("save key ref");
             storage
                 .save_history(&HistoryEntryInput {
                     source_text: "Persisted sentence.".into(),
@@ -2031,8 +1992,8 @@ mod tests {
                 }
             );
             assert_eq!(
-                reopened.get_api_key("key:openai").expect("read key"),
-                Some("sk-persisted".to_string())
+                reopened.list_api_key_refs().expect("read key refs"),
+                vec!["key:openai".to_string()]
             );
             let history = reopened.list_history(10, 0).expect("read history");
             assert_eq!(history.len(), 1);

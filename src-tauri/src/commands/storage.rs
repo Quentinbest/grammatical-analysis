@@ -145,10 +145,35 @@ pub fn set_api_key(
     secret_value: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    let trimmed_ref = key_ref.trim();
+    if trimmed_ref.is_empty() {
+        return Err("api key ref cannot be empty".to_string());
+    }
+    let trimmed_val = secret_value.trim();
+    if trimmed_val.is_empty() {
+        state
+            .secrets
+            .delete(trimmed_ref)
+            .map_err(|e| e.to_string())?;
+        state
+            .storage
+            .delete_api_key_ref(trimmed_ref)
+            .map_err(|e| e.to_string())?;
+    } else {
+        state
+            .secrets
+            .set(trimmed_ref, trimmed_val)
+            .map_err(|e| e.to_string())?;
+        state
+            .storage
+            .upsert_api_key_ref(trimmed_ref)
+            .map_err(|e| e.to_string())?;
+    }
     state
         .storage
-        .set_api_key(&key_ref, &secret_value)
-        .map_err(|e| e.to_string())
+        .delete_legacy_api_key_if_present(trimmed_ref)
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]

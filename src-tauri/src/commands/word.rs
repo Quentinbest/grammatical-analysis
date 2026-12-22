@@ -308,7 +308,7 @@ pub async fn run_word_lookup(
         }
     };
     let model_label = provider_model_name(&provider).to_string();
-    let api_key = resolve_api_key(&state.storage, &provider).map_err(|msg| {
+    let api_key = resolve_api_key(state.secrets.as_ref(), &provider).map_err(|msg| {
         let _ = channel.send(WordLookupStreamEvent::Failed {
             code: "api-key".into(),
             message: msg.clone(),
@@ -509,7 +509,7 @@ pub async fn run_word_followup(
         }
     };
     let model_label = provider_model_name(&provider).to_string();
-    let api_key = resolve_api_key(&state.storage, &provider).map_err(|msg| {
+    let api_key = resolve_api_key(state.secrets.as_ref(), &provider).map_err(|msg| {
         let _ = channel.send(WordFollowupStreamEvent::Failed {
             code: "api-key".into(),
             message: msg.clone(),
@@ -698,7 +698,7 @@ pub async fn run_word_escalation(
     let l3_model_label = provider_model_name(&provider).to_string();
     let upgraded_model_label =
         format_escalated_model_label(request.l2_model_label.as_deref(), &l3_model_label);
-    let api_key = resolve_api_key(&state.storage, &provider).map_err(|msg| {
+    let api_key = resolve_api_key(state.secrets.as_ref(), &provider).map_err(|msg| {
         let _ = channel.send(WordEscalationStreamEvent::Failed {
             code: "api-key".into(),
             message: msg.clone(),

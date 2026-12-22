@@ -31,7 +31,7 @@ use crate::os::selection_monitor::{
     frontmost_app_identity, hide_pill_window, start_selection_monitor, SelectionAssistantState,
 };
 use crate::os::tray::{setup_tray, show_and_focus_main};
-use crate::storage::Storage;
+use crate::storage::{migrate_sqlite_api_keys_once, KeychainSecretStore, SecretStore, Storage};
 
 const MODIFIER_SETTLE_DELAY: Duration = Duration::from_millis(120);
 
@@ -263,11 +263,16 @@ pub fn run() {
             if let Ok(blacklist) = storage.get_privacy_blacklist() {
                 assistant_for_setup.set_privacy_blacklist(&blacklist);
             }
+            let secrets: Arc<dyn SecretStore> = Arc::new(KeychainSecretStore::default());
+            if let Err(err) = migrate_sqlite_api_keys_once(&storage, secrets.as_ref()) {
+                eprintln!("api key migration to keychain failed: {err}");
+            }
             let resource_dir = app.path().resource_dir().ok();
-            app.manage(AppState::with_paths(
+            app.manage(AppState::with_paths_and_secrets(
                 Arc::new(storage),
                 resource_dir,
                 dict_path,
+                secrets,
             ));
             app.manage(Arc::clone(&assistant_for_setup));
 
