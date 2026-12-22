@@ -151,7 +151,6 @@ pub fn run() {
                 _ => response.status(404).body(b"not found".to_vec()).unwrap(),
             }
         })
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
@@ -253,6 +252,19 @@ pub fn run() {
             _ => {}
         })
         .setup(move |app| {
+            let has_updater_pubkey = app
+                .config()
+                .plugins
+                .0
+                .get("updater")
+                .and_then(|cfg| cfg.get("pubkey"))
+                .and_then(|val| val.as_str())
+                .is_some_and(|key| !key.trim().is_empty());
+            if has_updater_pubkey {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+
             let app_data_dir = app
                 .path()
                 .app_data_dir()
