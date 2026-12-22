@@ -7,9 +7,7 @@ use crate::dict::mdict::MdictRegistry;
 use crate::dict::{DictManager, DEFAULT_DICT_FILENAME};
 use crate::domain::types::{ProviderConfig, RetrievalHit};
 use crate::llm::{build_http_client, CancellationToken, ProviderError};
-use crate::retrieval::{
-    load_default_retriever, retrieve_book_context, Bm25BookRetriever, PromptBuilder, PromptConfig,
-};
+use crate::retrieval::{KnowledgeService, PromptBuilder, PromptConfig};
 use crate::storage::{SecretStore, Storage};
 #[cfg(test)]
 use crate::storage::InMemorySecretStore;
@@ -119,8 +117,8 @@ pub struct AppState {
     pub dict: Arc<DictManager>,
     pub kaikki: Arc<KaikkiManager>,
     pub mdict: Arc<MdictRegistry>,
+    pub knowledge: Arc<KnowledgeService>,
     resource_dir: Option<PathBuf>,
-    retriever: OnceLock<Option<Bm25BookRetriever>>,
     prompt_builder: OnceLock<Option<PromptBuilder>>,
     pub(super) http_client: OnceLock<reqwest::Client>,
     pub(super) in_flight: InFlightRegistry,
@@ -170,14 +168,16 @@ impl AppState {
         let mdict_index_dir = dict_dir.join("mdx");
         let mdict = Arc::new(MdictRegistry::new(mdict_index_dir));
         let _ = mdict.load_from_storage(&storage);
+        let default_corpus_dir = resolve_resource_dir(resource_dir.as_deref(), "knowledge/cards");
+        let knowledge = Arc::new(KnowledgeService::new(default_corpus_dir));
         Self {
             storage,
             secrets,
             dict: Arc::new(DictManager::new(dict_path)),
             kaikki: Arc::new(KaikkiManager::new(kaikki_path)),
             mdict,
+            knowledge,
             resource_dir,
-            retriever: OnceLock::new(),
             prompt_builder: OnceLock::new(),
             http_client: OnceLock::new(),
             in_flight: InFlightRegistry::new(),
@@ -195,14 +195,7 @@ impl AppState {
     }
 
     pub fn retrieve_context(&self, source_text: &str, limit: usize) -> Vec<RetrievalHit> {
-        let retriever = self.retriever.get_or_init(|| {
-            resolve_resource_dir(self.resource_dir.as_deref(), "knowledge/book")
-                .and_then(|dir| load_default_retriever(&dir).ok())
-        });
-        match retriever {
-            Some(index) => retrieve_book_context(index, source_text, limit),
-            None => Vec::new(),
-        }
+        self.knowledge.retrieve(source_text, limit)
     }
 
     pub(super) fn prompt_builder(&self) -> Option<&PromptBuilder> {

@@ -99,7 +99,7 @@
     ],
     "resources": {
       "../prompts/**/*": "prompts/",
-      "../knowledge/book/**/*": "knowledge/book/"
+      "../knowledge/cards/**/*": "knowledge/cards/"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"

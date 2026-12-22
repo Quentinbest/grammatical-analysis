@@ -32,11 +32,11 @@ const BENCH_QUERIES: &[&str] = &[
 
 fn resolve_repo_root() -> PathBuf {
     if let Ok(cwd) = env::current_dir() {
-        if cwd.join("knowledge/book/index.md").exists() {
+        if cwd.join("knowledge/cards").is_dir() {
             return cwd;
         }
         if let Some(parent) = cwd.parent() {
-            if parent.join("knowledge/book/index.md").exists() {
+            if parent.join("knowledge/cards").is_dir() {
                 return parent.to_path_buf();
             }
         }
@@ -47,10 +47,10 @@ fn resolve_repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn run_bench(book_dir: &Path) {
+fn run_bench(corpus_dir: &Path) {
     let load_start = Instant::now();
-    let retriever = Bm25BookRetriever::from_book_dir(book_dir).unwrap_or_else(|e| {
-        eprintln!("error loading book index: {e}");
+    let retriever = Bm25BookRetriever::from_corpus_dir(corpus_dir).unwrap_or_else(|e| {
+        eprintln!("error loading corpus index: {e}");
         process::exit(1);
     });
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
@@ -102,19 +102,19 @@ fn main() {
     }
 
     let root = resolve_repo_root();
-    let book_dir = root.join("knowledge/book");
+    let corpus_dir = root.join("knowledge/cards");
     let prompts_dir = root.join("prompts");
 
     if args[0] == "--bench" {
-        run_bench(&book_dir);
+        run_bench(&corpus_dir);
         return;
     }
 
     let query = args.join(" ");
 
     let load_start = Instant::now();
-    let retriever = Bm25BookRetriever::from_book_dir(&book_dir).unwrap_or_else(|e| {
-        eprintln!("error loading book index: {e}");
+    let retriever = Bm25BookRetriever::from_corpus_dir(&corpus_dir).unwrap_or_else(|e| {
+        eprintln!("error loading corpus index: {e}");
         process::exit(1);
     });
     let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
