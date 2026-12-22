@@ -5,7 +5,9 @@ use std::path::Path;
 
 use crate::domain::types::RetrievalHit;
 
-pub use bm25::{Bm25BookRetriever, BookRetriever, RetrievalError};
+pub use bm25::{
+    Bm25BookRetriever, BookRetriever, CorpusSource, KnowledgeService, RetrievalError,
+};
 pub use prompt_builder::{
     estimate_tokens, AssembledPrompt, PromptBuilder, PromptConfig, PromptError, PromptSources,
 };
