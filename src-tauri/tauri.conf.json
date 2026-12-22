@@ -101,8 +101,18 @@
       "../prompts/**/*": "prompts/",
       "../knowledge/cards/**/*": "knowledge/cards/"
     },
+    "createUpdaterArtifacts": false,
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "hardenedRuntime": true,
+      "entitlements": "entitlements.plist"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/Quentinbest/grammatical-analysis/releases/latest/download/latest.json"
+      ]
     }
   }
 }
