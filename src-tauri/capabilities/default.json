@@ -9,7 +9,6 @@
     "core:window:allow-set-effects",
     "core:window:allow-set-background-color",
     "core:window:allow-start-dragging",
-    "sql:default",
     "global-shortcut:default"
   ]
 }
