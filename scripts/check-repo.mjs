@@ -303,7 +303,6 @@ function checkModuleLineLimits() {
   const MAX_LINES = 800;
   const GRANDFATHERED_CEILINGS = {
     "src-tauri/src/storage/mod.rs": 2576,
-    "src-tauri/src/retrieval/bm25.rs": 1418,
     "src-tauri/src/word_lookup.rs": 1162,
     "src/components/SettingsDrawer/SettingsDrawer.tsx": 1114,
     "src-tauri/src/llm/mod.rs": 1080,
@@ -433,6 +432,99 @@ function checkNonActivatingWindowInvariants() {
   }
 }
 
+function checkTier1SecurityAndReleaseInvariants() {
+  const cargoToml = readText("src-tauri/Cargo.toml");
+  const libRs = readText("src-tauri/src/lib.rs");
+  if (/\btauri-plugin-sql\b/.test(cargoToml) || /\btauri_plugin_sql\b/.test(libRs)) {
+    errors.push(
+      `Unused SQL plugin exposure: remove tauri-plugin-sql from src-tauri/Cargo.toml and src-tauri/src/lib.rs. Use Storage (rusqlite) in src-tauri/src/storage/mod.rs instead.`,
+    );
+  }
+
+  for (const capFile of walkFiles("src-tauri/capabilities", (p) => p.endsWith(".json"))) {
+    const capText = readText(capFile);
+    if (/["']sql:[^"']*["']/.test(capText)) {
+      errors.push(
+        `Least-privilege violation: ${capFile} grants a sql:* WebView capability. Remove it and route persistence through Rust commands in src-tauri/src/commands/storage.rs.`,
+      );
+    }
+  }
+
+  for (const sqlFile of walkFiles("src-tauri/migrations", (p) => p.endsWith(".sql"))) {
+    const sqlText = readText(sqlFile);
+    if (/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+api_keys\b/i.test(sqlText)) {
+      errors.push(
+        `Plaintext secret table regression: ${sqlFile} creates legacy api_keys table. Store secrets via SecretStore in src-tauri/src/storage/secrets.rs instead.`,
+      );
+    }
+  }
+
+  const tauriConf = JSON.parse(readText("src-tauri/tauri.conf.json"));
+  const updaterConf = tauriConf.plugins?.updater ?? {};
+  const createUpdaterArtifacts = Boolean(tauriConf.bundle?.createUpdaterArtifacts);
+  const pubkey = typeof updaterConf.pubkey === "string" ? updaterConf.pubkey.trim() : "";
+  if (Object.prototype.hasOwnProperty.call(updaterConf, "pubkey") && pubkey.length === 0) {
+    errors.push(
+      `Updater build failure: src-tauri/tauri.conf.json sets an empty plugins.updater.pubkey, which breaks tauri build. Omit pubkey in base config and inject it via --config in .github/workflows/release.yml when signing secrets are present.`,
+    );
+  }
+  if (createUpdaterArtifacts && pubkey.length === 0) {
+    errors.push(
+      `Updater config mismatch: src-tauri/tauri.conf.json sets bundle.createUpdaterArtifacts=true without a non-empty plugins.updater.pubkey. Keep createUpdaterArtifacts=false in base config and enable it via release.yml override.`,
+    );
+  }
+  const endpoints = Array.isArray(updaterConf.endpoints) ? updaterConf.endpoints : [];
+  if (endpoints.some((u) => typeof u === "string" && u.includes("/OWNER/"))) {
+    errors.push(
+      `Placeholder updater endpoint: replace /OWNER/ in src-tauri/tauri.conf.json plugins.updater.endpoints with the real repository owner.`,
+    );
+  }
+  if (pubkey.length === 0 && /\.plugin\(\s*tauri_plugin_updater::Builder::new\(\)\.build\(\)\s*\)/.test(libRs)) {
+    const setupIdx = libRs.indexOf(".setup(");
+    const pluginIdx = libRs.indexOf("tauri_plugin_updater::Builder::new().build()");
+    if (setupIdx === -1 || pluginIdx < setupIdx) {
+      errors.push(
+        `Updater startup panic: src-tauri/src/lib.rs registers tauri_plugin_updater unconditionally while src-tauri/tauri.conf.json omits plugins.updater.pubkey. Guard registration on a non-empty pubkey inside .setup(...).`,
+      );
+    }
+  }
+
+  for (const clipFile of walkFiles("src-tauri/src/os/clipboard", (p) => p.endsWith(".rs"))) {
+    if (clipFile.endsWith("tests.rs")) {
+      continue;
+    }
+    const clipSrc = readText(clipFile);
+    if (/\b(?:pbpaste|pbcopy|osascript|CAPTURE_SENTINEL)\b/.test(clipSrc)) {
+      errors.push(
+        `Legacy clipboard shell-out regression: ${clipFile} references pbpaste/pbcopy/osascript/CAPTURE_SENTINEL. Use native NSPasteboard and CGEventPost in src-tauri/src/os/clipboard/macos.rs.`,
+      );
+    }
+  }
+
+  if (fs.existsSync(path.join(root, "knowledge/book"))) {
+    errors.push(
+      `Copyrighted corpus regression: knowledge/book/ must not exist. Bundle original syntax cards under knowledge/cards/ instead.`,
+    );
+  }
+  const corpusAuditFiles = [
+    "src-tauri/tauri.conf.json",
+    "README.md",
+    ...walkFiles("prompts", (p) => p.endsWith(".md")),
+    ...walkFiles("knowledge", (p) => p.endsWith(".md")),
+  ];
+  for (const relPath of corpusAuditFiles) {
+    if (!fs.existsSync(path.join(root, relPath))) {
+      continue;
+    }
+    const text = readText(relPath);
+    if (/knowledge\/book|旋元佑/.test(text)) {
+      errors.push(
+        `Residual copyrighted book reference in ${relPath}. Point to knowledge/cards/ and clean-room syntax reference wording instead.`,
+      );
+    }
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
@@ -442,6 +534,7 @@ checkModuleLineLimits();
 checkCrossWindowAndCancellationInvariants();
 checkMacOsUnmaximizeGuard();
 checkNonActivatingWindowInvariants();
+checkTier1SecurityAndReleaseInvariants();
 
 if (errors.length > 0) {
   for (const err of errors) {
