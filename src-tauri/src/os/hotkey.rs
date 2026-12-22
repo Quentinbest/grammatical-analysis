@@ -248,6 +248,10 @@ pub fn emit_selection_error<R: Runtime>(
 
 pub fn build_selection_error_payload(err: &HotkeyError, hotkey: &str) -> SelectionErrorPayload {
     let (code, message) = match err {
+        HotkeyError::CaptureFailed(ClipboardError::AccessibilityDenied) => (
+            "accessibility-denied",
+            "无法模拟复制选中文本（macOS 辅助功能权限未授权）。请在「系统设置 → 隐私与安全性 → 辅助功能」中允许本应用或终端，或直接使用 Cmd+Shift+E / 粘贴分析。".to_string(),
+        ),
         HotkeyError::CaptureFailed(ClipboardError::SimulateCopyFailed(detail)) => {
             let lower = detail.to_ascii_lowercase();
             if lower.contains("1002")
@@ -299,7 +303,7 @@ pub fn trigger_hotkey_capture<R: Runtime, P: ClipboardPort + ?Sized>(
     poll_timeout_ms: u64,
 ) -> Result<SelectionCapturedPayload, HotkeyError> {
     let started = Instant::now();
-    let text = capture_selected_text(clipboard, poll_timeout_ms)
+    let text = capture_selected_text(clipboard, None, poll_timeout_ms)
         .map_err(HotkeyError::CaptureFailed)?;
 
     let payload = SelectionCapturedPayload {
@@ -448,6 +452,14 @@ mod tests {
         let from_plugin_digit =
             HotkeySpec::parse("ctrl+Digit1").expect("keyboard_types Digit1 format must parse");
         assert_eq!(from_plugin_digit.to_string(), "Ctrl+1");
+
+        let direct_denied = build_selection_error_payload(
+            &HotkeyError::CaptureFailed(ClipboardError::AccessibilityDenied),
+            "Alt+E",
+        );
+        assert_eq!(direct_denied.code, "accessibility-denied");
+        assert!(direct_denied.message.contains("辅助功能"));
+        assert_eq!(direct_denied.hotkey, "Alt+E");
 
         let denied = build_selection_error_payload(
             &HotkeyError::CaptureFailed(ClipboardError::SimulateCopyFailed(

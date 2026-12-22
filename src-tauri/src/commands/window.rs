@@ -4,8 +4,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::os::clipboard::{
-    capture_selected_text, ClipboardPort, SystemClipboard, TargetedSystemClipboard,
-    DEFAULT_POLL_TIMEOUT_MS,
+    capture_selected_text, ClipboardPort, SystemClipboard, DEFAULT_POLL_TIMEOUT_MS,
 };
 use crate::os::floating_window::{
     show_floating_window_near_cursor, Point, DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
@@ -169,10 +168,7 @@ pub fn confirm_selection_pill(
                 context_window,
             } => {
                 std::thread::sleep(DEFERRED_COPY_FOCUS_SETTLE_DELAY);
-                let clipboard = TargetedSystemClipboard {
-                    target_pid: source_pid,
-                };
-                match capture_selected_text(&clipboard, DEFAULT_POLL_TIMEOUT_MS) {
+                match capture_selected_text(&SystemClipboard, source_pid, DEFAULT_POLL_TIMEOUT_MS) {
                     Ok(text) => {
                         let latency_ms = trigger_started.elapsed().as_millis() as u64;
                         let context_sentence = context_window
