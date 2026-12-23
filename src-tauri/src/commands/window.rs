@@ -39,6 +39,19 @@ pub fn get_selection_assistant_status(
 }
 
 #[tauri::command]
+pub fn open_macos_privacy_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = crate::os::selection_monitor::request_accessibility_permission_prompt();
+        std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .spawn()
+            .map_err(|err| format!("failed to open macOS Accessibility settings: {err}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_selection_popup_enabled(
     enabled: bool,
     app: AppHandle,

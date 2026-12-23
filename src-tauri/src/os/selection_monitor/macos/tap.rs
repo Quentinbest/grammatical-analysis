@@ -18,7 +18,7 @@ use super::super::gesture::{
 };
 use super::super::state::{
     AxSelectionRead, PendingSelection, SelectionAssistantState, SelectionCandidatePayload,
-    SELECTION_CANDIDATE_EVENT, SELECTION_SETTLE_DELAY,
+    ASSISTANT_STATUS_EVENT, SELECTION_CANDIDATE_EVENT, SELECTION_SETTLE_DELAY,
 };
 use super::ax::{
     is_non_text_window_owner, read_ax_selected_text_with_hint, read_ax_text_window_at_position,
@@ -31,7 +31,7 @@ use super::ffi::{
     K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_EVENT_LEFT_MOUSE_DRAGGED, K_CG_EVENT_LEFT_MOUSE_UP,
     K_CG_EVENT_MOUSE_MOVED, K_CG_EVENT_RIGHT_MOUSE_DOWN, K_CG_EVENT_SCROLL_WHEEL,
     K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT, K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT,
-    K_CG_EVENT_TAP_OPTION_LISTEN_ONLY, K_CG_HEAD_INSERT_EVENT_TAP, K_CG_KEYBOARD_EVENT_KEYCODE,
+    K_CG_EVENT_TAP_OPTION_DEFAULT, K_CG_HEAD_INSERT_EVENT_TAP, K_CG_KEYBOARD_EVENT_KEYCODE,
     K_CG_MOUSE_EVENT_CLICK_STATE, K_CG_SESSION_EVENT_TAP, MACOS_KEYCODE_ESCAPE,
 };
 
@@ -499,7 +499,8 @@ fn handle_worker_dispatch(
 pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistantState>) {
     let (tx, rx) = mpsc::channel::<TapDispatch>();
 
-    let worker_app = app;
+    let worker_app = app.clone();
+    let tap_app = app;
     let worker_assistant = Arc::clone(&assistant);
     let pill_pointer_inside = Arc::new(AtomicBool::new(false));
     std::thread::Builder::new()
@@ -542,6 +543,8 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                 | (1u64 << K_CG_EVENT_KEY_DOWN)
                 | (1u64 << K_CG_EVENT_SCROLL_WHEEL);
 
+            let mut logged_tap_failure = false;
+
             loop {
                 if assistant.is_exiting() {
                     unsafe {
@@ -554,7 +557,7 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                     CGEventTapCreate(
                         K_CG_SESSION_EVENT_TAP,
                         K_CG_HEAD_INSERT_EVENT_TAP,
-                        K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                        K_CG_EVENT_TAP_OPTION_DEFAULT,
                         event_mask,
                         event_tap_callback,
                         ctx_ptr.cast::<c_void>(),
@@ -562,9 +565,19 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                 };
 
                 if tap.is_null() {
+                    if assistant.set_event_tap_active(false) {
+                        let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
+                    }
+                    if !logged_tap_failure {
+                        eprintln!(
+                            "selection monitor event tap unavailable; waiting for macOS Accessibility permission"
+                        );
+                        logged_tap_failure = true;
+                    }
                     std::thread::sleep(TAP_RETRY_INTERVAL);
                     continue;
                 }
+                logged_tap_failure = false;
 
                 unsafe {
                     (*ctx_ptr).tap_port.store(tap, Ordering::SeqCst);
@@ -579,6 +592,9 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                             .tap_port
                             .store(std::ptr::null_mut(), Ordering::SeqCst);
                     }
+                    if assistant.set_event_tap_active(false) {
+                        let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
+                    }
                     std::thread::sleep(TAP_RETRY_INTERVAL);
                     continue;
                 }
@@ -588,10 +604,18 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                     let rl = CFRunLoopGetCurrent();
                     CFRunLoopAddSource(rl, source, K_CF_RUN_LOOP_COMMON_MODES);
                     CGEventTapEnable(tap, true);
+                }
+                if assistant.set_event_tap_active(true) {
+                    let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
+                }
+                unsafe {
                     CFRunLoopRun();
                     (*ctx_ptr)
                         .tap_port
                         .store(std::ptr::null_mut(), Ordering::SeqCst);
+                }
+                if assistant.set_event_tap_active(false) {
+                    let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
                 }
 
                 if assistant.is_exiting() {

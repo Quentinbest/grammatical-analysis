@@ -271,8 +271,10 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("grammatical-analysis"));
             let db_path = app_data_dir.join("grammatical_analysis.db");
             let dict_path = app_data_dir.join("dict").join(DEFAULT_DICT_FILENAME);
-            let storage = Storage::open(&db_path)
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            let storage = Arc::new(
+                Storage::open(&db_path)
+                    .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?,
+            );
             if let Ok(blacklist) = storage.get_privacy_blacklist() {
                 assistant_for_setup.set_privacy_blacklist(&blacklist);
             }
@@ -282,7 +284,7 @@ pub fn run() {
             }
             let resource_dir = app.path().resource_dir().ok();
             app.manage(AppState::with_paths_and_secrets(
-                Arc::new(storage),
+                Arc::clone(&storage),
                 resource_dir,
                 dict_path,
                 secrets,
@@ -297,6 +299,26 @@ pub fn run() {
                 eprintln!("tray icon setup failed: {err}");
             }
             start_selection_monitor(app.handle().clone(), Arc::clone(&assistant_for_setup));
+
+            #[cfg(target_os = "macos")]
+            {
+                let prompted_version = storage
+                    .get_preference(os::selection_monitor::ACCESSIBILITY_PROMPTED_VERSION_PREF)
+                    .ok()
+                    .flatten();
+                let current_version = env!("CARGO_PKG_VERSION");
+                if os::selection_monitor::should_prompt_accessibility_on_launch(
+                    os::selection_monitor::is_accessibility_trusted(),
+                    prompted_version.as_deref(),
+                    current_version,
+                ) {
+                    let _ = storage.set_preference(
+                        os::selection_monitor::ACCESSIBILITY_PROMPTED_VERSION_PREF,
+                        current_version,
+                    );
+                    let _ = os::selection_monitor::request_accessibility_permission_prompt();
+                }
+            }
 
             for shortcut in [DEFAULT_HOTKEY, SECONDARY_HOTKEY] {
                 if let Err(err) = app.global_shortcut().register(shortcut) {
@@ -318,6 +340,7 @@ pub fn run() {
             commands::list_history,
             commands::read_clipboard_text,
             commands::get_selection_assistant_status,
+            commands::open_macos_privacy_settings,
             commands::set_selection_popup_enabled,
             commands::dismiss_selection_pill,
             commands::confirm_selection_pill,

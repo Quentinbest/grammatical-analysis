@@ -36,6 +36,12 @@ export const UI_COPY = {
   // General tab
   selectionAssistantTitle: "后台划词助手",
   selectionAssistantDesc: "在其他应用中选中英文时显示悬浮确认胶囊",
+  selectionPermissionMissing:
+    "未获得 macOS 辅助功能权限，划词胶囊暂未生效。请点击“打开系统设置”授权后重新检测。",
+  selectionTapInactive:
+    "事件监听尚未就绪。若刚更新版本，请在系统设置“辅助功能”中先点击“−”删除旧条目再重新添加并重启应用。",
+  openPrivacySettings: "打开系统设置",
+  recheckPermission: "重新检测",
   frostedGlassTitle: "毛玻璃窗口材质",
 
   // Providers tab

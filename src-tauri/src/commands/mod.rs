@@ -30,10 +30,13 @@ mod tests {
     fn selection_assistant_status_serializes_camel_case_fields() {
         let state = SelectionAssistantState::new();
         state.set_resident_in_tray(true);
+        assert!(state.set_event_tap_active(true));
+        assert!(!state.set_event_tap_active(true));
         let status = state.status();
         let json = serde_json::to_value(status).expect("serialize status");
         assert_eq!(json.get("popupEnabled").and_then(|v| v.as_bool()), Some(true));
         assert_eq!(json.get("residentInTray").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(json.get("eventTapActive").and_then(|v| v.as_bool()), Some(true));
         assert!(json.get("accessibilityTrusted").and_then(|v| v.as_bool()).is_some());
     }
 
