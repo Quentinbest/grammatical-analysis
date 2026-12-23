@@ -65,35 +65,65 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
-      - name: Materialize Apple notarization API key when secrets are present
-        id: apple-notarize-key
+      - name: Prepare optional Apple signing, notarization, and updater environment
+        id: release-env
         shell: bash
         env:
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_PRIVATE_KEY: ${{ secrets.APPLE_API_KEY_PRIVATE_KEY }}
+          SECRET_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          SECRET_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SECRET_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          SECRET_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          SECRET_APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SECRET_APPLE_API_KEY_PRIVATE_KEY: ${{ secrets.APPLE_API_KEY_PRIVATE_KEY }}
+          SECRET_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SECRET_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SECRET_TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
         run: |
-          if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_PRIVATE_KEY" ]; then
-            key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY}.p8"
-            if [[ "$APPLE_API_KEY_PRIVATE_KEY" == *"BEGIN PRIVATE KEY"* ]]; then
-              printf '%s\n' "$APPLE_API_KEY_PRIVATE_KEY" > "$key_path"
+          if [ -n "$SECRET_APPLE_CERTIFICATE" ]; then
+            {
+              echo "APPLE_CERTIFICATE<<EOF_APPLE_CERT"
+              printf '%s\n' "$SECRET_APPLE_CERTIFICATE"
+              echo "EOF_APPLE_CERT"
+            } >> "$GITHUB_ENV"
+          fi
+          if [ -n "$SECRET_APPLE_CERTIFICATE_PASSWORD" ]; then
+            {
+              echo "APPLE_CERTIFICATE_PASSWORD<<EOF_APPLE_CERT_PW"
+              printf '%s\n' "$SECRET_APPLE_CERTIFICATE_PASSWORD"
+              echo "EOF_APPLE_CERT_PW"
+            } >> "$GITHUB_ENV"
+          fi
+          if [ -n "$SECRET_APPLE_SIGNING_IDENTITY" ]; then
+            echo "APPLE_SIGNING_IDENTITY=$SECRET_APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$SECRET_APPLE_API_KEY" ] && [ -n "$SECRET_APPLE_API_KEY_PRIVATE_KEY" ]; then
+            key_path="$RUNNER_TEMP/AuthKey_${SECRET_APPLE_API_KEY}.p8"
+            if [[ "$SECRET_APPLE_API_KEY_PRIVATE_KEY" == *"BEGIN PRIVATE KEY"* ]]; then
+              printf '%s\n' "$SECRET_APPLE_API_KEY_PRIVATE_KEY" > "$key_path"
             else
-              printf '%s' "$APPLE_API_KEY_PRIVATE_KEY" | base64 --decode > "$key_path"
+              printf '%s' "$SECRET_APPLE_API_KEY_PRIVATE_KEY" | base64 --decode > "$key_path"
             fi
             chmod 600 "$key_path"
-            echo "key_path=$key_path" >> "$GITHUB_OUTPUT"
-          else
-            echo "key_path=" >> "$GITHUB_OUTPUT"
+            echo "APPLE_API_KEY=$SECRET_APPLE_API_KEY" >> "$GITHUB_ENV"
+            echo "APPLE_API_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+            if [ -n "$SECRET_APPLE_API_ISSUER" ]; then
+              echo "APPLE_API_ISSUER=$SECRET_APPLE_API_ISSUER" >> "$GITHUB_ENV"
+            fi
           fi
-
-      - name: Configure updater signing override when secrets are present
-        id: updater-config
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-        run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$TAURI_UPDATER_PUBKEY" ]; then
-            node -e 'const fs=require("fs"); fs.writeFileSync("src-tauri/tauri.updater.override.json", JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: process.env.TAURI_UPDATER_PUBKEY } } }, null, 2));'
+          if [ -n "$SECRET_TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$SECRET_TAURI_UPDATER_PUBKEY" ]; then
+            {
+              echo "TAURI_SIGNING_PRIVATE_KEY<<EOF_TAURI_KEY"
+              printf '%s\n' "$SECRET_TAURI_SIGNING_PRIVATE_KEY"
+              echo "EOF_TAURI_KEY"
+            } >> "$GITHUB_ENV"
+            if [ -n "$SECRET_TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
+              {
+                echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<EOF_TAURI_KEY_PW"
+                printf '%s\n' "$SECRET_TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+                echo "EOF_TAURI_KEY_PW"
+              } >> "$GITHUB_ENV"
+            fi
+            node -e 'const fs=require("fs"); fs.writeFileSync("src-tauri/tauri.updater.override.json", JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: process.env.SECRET_TAURI_UPDATER_PUBKEY } } }, null, 2));'
             echo "extra_args=--config src-tauri/tauri.updater.override.json" >> "$GITHUB_OUTPUT"
           else
             echo "extra_args=" >> "$GITHUB_OUTPUT"
@@ -103,21 +133,13 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_PATH: ${{ steps.apple-notarize-key.outputs.key_path }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "Grammatical Analysis ${{ github.ref_name }}"
-          releaseBody: "Signed Universal macOS build (`arm64` + `x86_64`). See release assets for the `.dmg` installer and `latest.json` updater manifest."
+          releaseBody: "Universal macOS build (`arm64` + `x86_64`). See release assets for the `.dmg` installer (signed/notarized when Apple Developer secrets are configured)."
           releaseDraft: true
           prerelease: false
-          args: --target universal-apple-darwin ${{ steps.updater-config.outputs.extra_args }}
+          args: --target universal-apple-darwin ${{ steps.release-env.outputs.extra_args }}
 
       - name: Clean up temporary notarization key
         if: always()

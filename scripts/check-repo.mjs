@@ -530,6 +530,15 @@ function checkTier1SecurityAndReleaseInvariants() {
       `Universal macOS bundle hazard: extra Cargo binary targets found in src-tauri/src/bin/ (${extraBins.join(", ")}). Tauri universal-apple-darwin only lipo-merges the default app binary and fails bundling extra [[bin]] targets. Move dev/probe tools to src-tauri/examples/ instead.`,
     );
   }
+
+  if (fs.existsSync(path.join(root, ".github/workflows/release.yml"))) {
+    const releaseYml = readText(".github/workflows/release.yml");
+    if (/^\s*APPLE_CERTIFICATE:\s*\$\{\{\s*secrets\.APPLE_CERTIFICATE\s*\}\}/m.test(releaseYml)) {
+      errors.push(
+        `Unsigned release workflow hazard: .github/workflows/release.yml binds APPLE_CERTIFICATE directly to secrets.APPLE_CERTIFICATE, which exports an empty string when unset and breaks tauri-bundler codesign. Export optional signing env vars to GITHUB_ENV only when non-empty.`,
+      );
+    }
+  }
 }
 
 checkVersionParity();
