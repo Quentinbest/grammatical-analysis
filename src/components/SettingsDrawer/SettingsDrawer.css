@@ -241,6 +241,25 @@
   font-weight: 600;
 }
 
+.drawer-permission-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-bd);
+  color: var(--warn-fg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.drawer-permission-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .vocab-item-block.is-focused .vocab-item-main {
   border-color: var(--subj-fg);
 }

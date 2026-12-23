@@ -10,7 +10,11 @@ import {
 
 export interface GeneralTabProps {
   readonly selectionPopupEnabled: boolean;
+  readonly accessibilityTrusted?: boolean | null;
+  readonly eventTapActive?: boolean | null;
   readonly onToggleSelectionPopup: () => void | Promise<void>;
+  readonly onOpenPrivacySettings?: () => void | Promise<void>;
+  readonly onRefreshAssistantStatus?: () => void | Promise<void>;
   readonly windowMaterial: WindowMaterial;
   readonly lastGlassMaterial: GlassWindowMaterial;
   readonly onChangeWindowMaterial?: (material: WindowMaterial) => void;
@@ -20,7 +24,11 @@ export interface GeneralTabProps {
 
 export function GeneralTab({
   selectionPopupEnabled,
+  accessibilityTrusted = null,
+  eventTapActive = null,
   onToggleSelectionPopup,
+  onOpenPrivacySettings,
+  onRefreshAssistantStatus,
   windowMaterial,
   lastGlassMaterial,
   onChangeWindowMaterial,
@@ -28,6 +36,12 @@ export function GeneralTab({
   onSelectMainWindowSizePreset,
 }: GeneralTabProps) {
   const glassEnabled = windowMaterial !== "solid";
+  const permissionWarning =
+    selectionPopupEnabled && accessibilityTrusted === false
+      ? UI_COPY.selectionPermissionMissing
+      : selectionPopupEnabled && accessibilityTrusted === true && eventTapActive === false
+        ? UI_COPY.selectionTapInactive
+        : null;
 
   return (
     <div className="general-tab-body">
@@ -47,6 +61,32 @@ export function GeneralTab({
           {selectionPopupEnabled ? UI_COPY.enabled : UI_COPY.disabled}
         </button>
       </div>
+
+      {permissionWarning ? (
+        <div className="drawer-permission-banner" role="alert">
+          <span className="drawer-permission-text">{permissionWarning}</span>
+          <div className="drawer-permission-actions">
+            {onOpenPrivacySettings ? (
+              <button
+                type="button"
+                className="app-btn"
+                onClick={() => void onOpenPrivacySettings()}
+              >
+                {UI_COPY.openPrivacySettings}
+              </button>
+            ) : null}
+            {onRefreshAssistantStatus ? (
+              <button
+                type="button"
+                className="app-btn"
+                onClick={() => void onRefreshAssistantStatus()}
+              >
+                {UI_COPY.recheckPermission}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <div className="drawer-assistant-row">
         <div className="drawer-assistant-info">

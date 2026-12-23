@@ -86,17 +86,35 @@ function parsePreferenceUpdate(raw: unknown): { key: string; value: string } | n
   return null;
 }
 
-function parseSelectionAssistantEnabled(raw: unknown): boolean | null {
+interface ParsedSelectionAssistantStatus {
+  readonly popupEnabled: boolean;
+  readonly accessibilityTrusted: boolean | null;
+  readonly eventTapActive: boolean | null;
+}
+
+function parseSelectionAssistantStatus(raw: unknown): ParsedSelectionAssistantStatus | null {
   if (typeof raw === "boolean") {
-    return raw;
+    return { popupEnabled: raw, accessibilityTrusted: null, eventTapActive: null };
   }
   if (typeof raw === "object" && raw !== null) {
-    if ("enabled" in raw && typeof raw.enabled === "boolean") {
-      return raw.enabled;
+    const popupEnabled =
+      "popupEnabled" in raw && typeof raw.popupEnabled === "boolean"
+        ? raw.popupEnabled
+        : "enabled" in raw && typeof raw.enabled === "boolean"
+          ? raw.enabled
+          : null;
+    if (popupEnabled === null) {
+      return null;
     }
-    if ("popupEnabled" in raw && typeof raw.popupEnabled === "boolean") {
-      return raw.popupEnabled;
-    }
+    const accessibilityTrusted =
+      "accessibilityTrusted" in raw && typeof raw.accessibilityTrusted === "boolean"
+        ? raw.accessibilityTrusted
+        : null;
+    const eventTapActive =
+      "eventTapActive" in raw && typeof raw.eventTapActive === "boolean"
+        ? raw.eventTapActive
+        : null;
+    return { popupEnabled, accessibilityTrusted, eventTapActive };
   }
   return null;
 }
@@ -166,6 +184,8 @@ export function SettingsDrawer({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [selectionPopupEnabled, setSelectionPopupEnabled] = useState(true);
+  const [accessibilityTrusted, setAccessibilityTrusted] = useState<boolean | null>(null);
+  const [eventTapActive, setEventTapActive] = useState<boolean | null>(null);
   const [mainWindowSizePreset, setMainWindowSizePreset] = useState<MainWindowSizePreset>(
     readStoredMainWindowSizePreset,
   );
@@ -212,17 +232,33 @@ export function SettingsDrawer({
     let active = true;
     let unlistenStatus: (() => void) | null = null;
     let unlistenPreferences: (() => void) | null = null;
-    void invoke<unknown>("get_selection_assistant_status")
-      .then((raw) => {
-        if (!active) {
-          return;
-        }
-        const parsed = parseSelectionAssistantEnabled(raw);
-        if (parsed !== null) {
-          setSelectionPopupEnabled(parsed);
-        }
-      })
-      .catch(() => {});
+    const applyAssistantStatus = (raw: unknown) => {
+      const parsed = parseSelectionAssistantStatus(raw);
+      if (parsed === null) {
+        return;
+      }
+      setSelectionPopupEnabled(parsed.popupEnabled);
+      if (parsed.accessibilityTrusted !== null) {
+        setAccessibilityTrusted(parsed.accessibilityTrusted);
+      }
+      if (parsed.eventTapActive !== null) {
+        setEventTapActive(parsed.eventTapActive);
+      }
+    };
+    const refreshAssistantStatus = () => {
+      void invoke<unknown>("get_selection_assistant_status")
+        .then((raw) => {
+          if (active) {
+            applyAssistantStatus(raw);
+          }
+        })
+        .catch(() => {});
+    };
+    refreshAssistantStatus();
+    const onWindowFocus = () => {
+      refreshAssistantStatus();
+    };
+    window.addEventListener("focus", onWindowFocus);
     void invoke<unknown>("get_main_window_size_preset")
       .then((raw) => {
         if (!active) {
@@ -235,10 +271,7 @@ export function SettingsDrawer({
       })
       .catch(() => {});
     void listen<unknown>("assistant://status", (event) => {
-      const parsed = parseSelectionAssistantEnabled(event.payload);
-      if (parsed !== null) {
-        setSelectionPopupEnabled(parsed);
-      }
+      applyAssistantStatus(event.payload);
     })
       .then((fn) => {
         if (active) {
@@ -269,6 +302,7 @@ export function SettingsDrawer({
       .catch(() => {});
     return () => {
       active = false;
+      window.removeEventListener("focus", onWindowFocus);
       unlistenStatus?.();
       unlistenPreferences?.();
     };
@@ -283,10 +317,52 @@ export function SettingsDrawer({
     setSelectionPopupEnabled(next);
     if (isTauriRuntime()) {
       try {
-        await invoke("set_selection_popup_enabled", { enabled: next });
+        const raw = await invoke<unknown>("set_selection_popup_enabled", { enabled: next });
+        const parsed = parseSelectionAssistantStatus(raw);
+        if (parsed !== null) {
+          setSelectionPopupEnabled(parsed.popupEnabled);
+          if (parsed.accessibilityTrusted !== null) {
+            setAccessibilityTrusted(parsed.accessibilityTrusted);
+          }
+          if (parsed.eventTapActive !== null) {
+            setEventTapActive(parsed.eventTapActive);
+          }
+        }
       } catch {
         setSelectionPopupEnabled(!next);
       }
+    }
+  };
+
+  const handleOpenPrivacySettings = async () => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    try {
+      await invoke("open_macos_privacy_settings");
+    } catch {
+      // ignore on unsupported platforms
+    }
+  };
+
+  const handleRefreshAssistantStatus = async () => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+    try {
+      const raw = await invoke<unknown>("get_selection_assistant_status");
+      const parsed = parseSelectionAssistantStatus(raw);
+      if (parsed !== null) {
+        setSelectionPopupEnabled(parsed.popupEnabled);
+        if (parsed.accessibilityTrusted !== null) {
+          setAccessibilityTrusted(parsed.accessibilityTrusted);
+        }
+        if (parsed.eventTapActive !== null) {
+          setEventTapActive(parsed.eventTapActive);
+        }
+      }
+    } catch {
+      // ignore transient status read failures
     }
   };
 
@@ -420,7 +496,11 @@ export function SettingsDrawer({
           {tab === "general" ? (
             <GeneralTab
               selectionPopupEnabled={selectionPopupEnabled}
+              accessibilityTrusted={accessibilityTrusted}
+              eventTapActive={eventTapActive}
               onToggleSelectionPopup={handleToggleSelectionPopup}
+              onOpenPrivacySettings={handleOpenPrivacySettings}
+              onRefreshAssistantStatus={handleRefreshAssistantStatus}
               windowMaterial={windowMaterial}
               lastGlassMaterial={lastGlassMaterial}
               onChangeWindowMaterial={onChangeWindowMaterial}

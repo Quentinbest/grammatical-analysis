@@ -7,7 +7,10 @@ pub use gesture::*;
 pub use state::*;
 
 #[cfg(target_os = "macos")]
-pub use macos::{is_accessibility_trusted, read_ax_selected_text, start_selection_monitor};
+pub use macos::{
+    is_accessibility_trusted, read_ax_selected_text, request_accessibility_permission_prompt,
+    start_selection_monitor,
+};
 
 #[cfg(target_os = "macos")]
 pub fn frontmost_app_identity() -> (Option<String>, Option<String>) {
@@ -22,6 +25,24 @@ pub fn frontmost_app_identity() -> (Option<String>, Option<String>) {
 #[cfg(not(target_os = "macos"))]
 pub fn is_accessibility_trusted() -> bool {
     false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn request_accessibility_permission_prompt() -> bool {
+    false
+}
+
+pub const ACCESSIBILITY_PROMPTED_VERSION_PREF: &str = "accessibility_prompted_version";
+
+pub fn should_prompt_accessibility_on_launch(
+    accessibility_trusted: bool,
+    prompted_version: Option<&str>,
+    current_version: &str,
+) -> bool {
+    if accessibility_trusted {
+        return false;
+    }
+    prompted_version.map(str::trim) != Some(current_version.trim())
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -40,6 +61,27 @@ pub fn start_selection_monitor(
 mod tests {
     use super::*;
     use crate::os::floating_window::Point;
+
+    #[test]
+    fn first_launch_accessibility_prompt_is_version_scoped_and_idempotent() {
+        assert!(should_prompt_accessibility_on_launch(false, None, "0.8.3"));
+        assert!(!should_prompt_accessibility_on_launch(
+            false,
+            Some("0.8.3"),
+            "0.8.3"
+        ));
+        assert!(should_prompt_accessibility_on_launch(
+            false,
+            Some("0.8.2"),
+            "0.8.3"
+        ));
+        assert!(!should_prompt_accessibility_on_launch(true, None, "0.8.3"));
+        assert!(!should_prompt_accessibility_on_launch(
+            true,
+            Some("0.8.2"),
+            "0.8.3"
+        ));
+    }
 
     #[test]
     fn gesture_detector_dismisses_plain_click_and_short_jitter_click() {

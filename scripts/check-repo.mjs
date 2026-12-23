@@ -538,6 +538,16 @@ function checkTier1SecurityAndReleaseInvariants() {
         `Unsigned release workflow hazard: .github/workflows/release.yml binds APPLE_CERTIFICATE directly to secrets.APPLE_CERTIFICATE, which exports an empty string when unset and breaks tauri-bundler codesign. Export optional signing env vars to GITHUB_ENV only when non-empty.`,
       );
     }
+    if (!releaseYml.includes("APPLE_SIGNING_IDENTITY=-")) {
+      errors.push(
+        `Missing ad-hoc signing fallback: .github/workflows/release.yml must export APPLE_SIGNING_IDENTITY=- when Apple Developer ID secrets are unset so macOS TCC can match the bundle's designated requirement.`,
+      );
+    }
+    if (!releaseYml.includes("codesign --verify --deep --strict")) {
+      errors.push(
+        `Missing macOS signature gate: .github/workflows/release.yml must run codesign --verify --deep --strict on the bundled .app.`,
+      );
+    }
   }
 }
 

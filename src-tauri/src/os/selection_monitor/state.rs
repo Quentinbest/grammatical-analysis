@@ -71,6 +71,7 @@ pub struct WordLookupTriggerPayload {
 pub struct SelectionAssistantStatus {
     pub popup_enabled: bool,
     pub accessibility_trusted: bool,
+    pub event_tap_active: bool,
     pub resident_in_tray: bool,
 }
 
@@ -78,6 +79,7 @@ pub struct SelectionAssistantState {
     popup_enabled: AtomicBool,
     exiting: AtomicBool,
     resident_in_tray: AtomicBool,
+    event_tap_active: AtomicBool,
     has_pending_flag: AtomicBool,
     word_popover_pinned: AtomicBool,
     word_popover_input_active: AtomicBool,
@@ -103,6 +105,7 @@ impl SelectionAssistantState {
             popup_enabled: AtomicBool::new(true),
             exiting: AtomicBool::new(false),
             resident_in_tray: AtomicBool::new(false),
+            event_tap_active: AtomicBool::new(false),
             has_pending_flag: AtomicBool::new(false),
             word_popover_pinned: AtomicBool::new(false),
             word_popover_input_active: AtomicBool::new(false),
@@ -258,10 +261,19 @@ impl SelectionAssistantState {
         false
     }
 
+    pub fn is_event_tap_active(&self) -> bool {
+        self.event_tap_active.load(Ordering::SeqCst)
+    }
+
+    pub fn set_event_tap_active(&self, active: bool) -> bool {
+        self.event_tap_active.swap(active, Ordering::SeqCst) != active
+    }
+
     pub fn status(&self) -> SelectionAssistantStatus {
         SelectionAssistantStatus {
             popup_enabled: self.is_popup_enabled(),
             accessibility_trusted: is_accessibility_trusted(),
+            event_tap_active: self.is_event_tap_active(),
             resident_in_tray: self.is_resident_in_tray(),
         }
     }

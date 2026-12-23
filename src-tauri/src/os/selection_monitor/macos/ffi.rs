@@ -61,7 +61,7 @@ pub(super) const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
 
 pub(super) const K_CG_SESSION_EVENT_TAP: CGEventTapLocation = 1;
 pub(super) const K_CG_HEAD_INSERT_EVENT_TAP: CGEventTapPlacement = 0;
-pub(super) const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: CGEventTapOptions = 0x0000_0001;
+pub(super) const K_CG_EVENT_TAP_OPTION_DEFAULT: CGEventTapOptions = 0x0000_0000;
 
 pub(super) const K_CG_EVENT_LEFT_MOUSE_DOWN: CGEventType = 1;
 pub(super) const K_CG_EVENT_LEFT_MOUSE_UP: CGEventType = 2;
@@ -83,6 +83,19 @@ extern "C" {
     pub(super) static K_CF_RUN_LOOP_COMMON_MODES: CFRunLoopMode;
     #[link_name = "kCFBooleanTrue"]
     pub(super) static K_CF_BOOLEAN_TRUE: CFTypeRef;
+    #[link_name = "kCFTypeDictionaryKeyCallBacks"]
+    static K_CF_TYPE_DICTIONARY_KEY_CALL_BACKS: c_void;
+    #[link_name = "kCFTypeDictionaryValueCallBacks"]
+    static K_CF_TYPE_DICTIONARY_VALUE_CALL_BACKS: c_void;
+
+    pub(super) fn CFDictionaryCreate(
+        allocator: CFAllocatorRef,
+        keys: *const CFTypeRef,
+        values: *const CFTypeRef,
+        num_values: CFIndex,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> CFDictionaryRef;
 
     pub(super) fn CFRelease(cf: CFTypeRef);
     pub(super) fn CFGetTypeID(cf: CFTypeRef) -> CFTypeID;
@@ -131,7 +144,10 @@ extern "C" {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
+    #[link_name = "kAXTrustedCheckOptionPrompt"]
+    static K_AX_TRUSTED_CHECK_OPTION_PROMPT: CFStringRef;
     pub(super) fn AXIsProcessTrusted() -> u8;
+    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
     pub(super) fn AXUIElementCreateSystemWide() -> AXUIElementRef;
     pub(super) fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     pub(super) fn AXUIElementSetMessagingTimeout(
@@ -246,6 +262,26 @@ pub(super) fn cfstring_to_string(cf_str: CFStringRef) -> Option<String> {
 
 pub fn is_accessibility_trusted() -> bool {
     unsafe { AXIsProcessTrusted() != 0 }
+}
+
+pub fn request_accessibility_permission_prompt() -> bool {
+    unsafe {
+        let keys = [K_AX_TRUSTED_CHECK_OPTION_PROMPT];
+        let values = [K_CF_BOOLEAN_TRUE];
+        let options = CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &K_CF_TYPE_DICTIONARY_KEY_CALL_BACKS as *const c_void,
+            &K_CF_TYPE_DICTIONARY_VALUE_CALL_BACKS as *const c_void,
+        );
+        if options.is_null() {
+            return AXIsProcessTrusted() != 0;
+        }
+        let _guard = CfGuard(options);
+        AXIsProcessTrustedWithOptions(options) != 0
+    }
 }
 
 pub(super) struct FrontmostWindowOwner {

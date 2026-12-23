@@ -379,6 +379,7 @@ describe("SettingsDrawer and App regressions", () => {
     const upsertedProviders: ProviderConfig[] = [];
     const setApiKeyCalls: Array<{ keyRef: string; secretValue: string }> = [];
     const popupToggleCalls: boolean[] = [];
+    let openPrivacyCalls = 0;
     let assistantStatusHandler: ((event: { payload: unknown }) => void) | null = null;
 
     listenMock.mockImplementation(async (eventName: string, cb: (event: { payload: unknown }) => void) => {
@@ -394,11 +395,25 @@ describe("SettingsDrawer and App regressions", () => {
       if (cmd === "list_history") return [];
       if (cmd === "list_api_key_refs") return ["key:anthropic"];
       if (cmd === "get_selection_assistant_status") {
-        return { popupEnabled: true, accessibilityTrusted: false, residentInTray: true };
+        return {
+          popupEnabled: true,
+          accessibilityTrusted: false,
+          eventTapActive: false,
+          residentInTray: true,
+        };
+      }
+      if (cmd === "open_macos_privacy_settings") {
+        openPrivacyCalls += 1;
+        return undefined;
       }
       if (cmd === "set_selection_popup_enabled") {
         popupToggleCalls.push(Boolean(args?.enabled));
-        return { popupEnabled: Boolean(args?.enabled), accessibilityTrusted: false, residentInTray: true };
+        return {
+          popupEnabled: Boolean(args?.enabled),
+          accessibilityTrusted: false,
+          eventTapActive: false,
+          residentInTray: true,
+        };
       }
       if (cmd === "upsert_provider") {
         upsertedProviders.push(args?.config as ProviderConfig);
@@ -467,6 +482,16 @@ describe("SettingsDrawer and App regressions", () => {
     await flushMicrotasks();
 
     await clickSettingsTab(container, "通用");
+    const permissionBanner = container.querySelector(".drawer-permission-banner");
+    expect(permissionBanner?.textContent).toContain("未获得 macOS 辅助功能权限");
+    const openPrivacyBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".drawer-permission-actions button"),
+    ).find((b) => b.textContent?.trim() === "打开系统设置");
+    await act(async () => {
+      openPrivacyBtn?.click();
+    });
+    expect(openPrivacyCalls).toBe(1);
+
     const assistantSwitch = container.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Background Selection Assistant"]',
     );
@@ -480,10 +505,30 @@ describe("SettingsDrawer and App regressions", () => {
 
     await act(async () => {
       assistantStatusHandler?.({
-        payload: { popupEnabled: true, accessibilityTrusted: true, residentInTray: true },
+        payload: {
+          popupEnabled: true,
+          accessibilityTrusted: true,
+          eventTapActive: false,
+          residentInTray: true,
+        },
       });
     });
     expect(assistantSwitch?.getAttribute("aria-checked")).toBe("true");
+    expect(container.querySelector(".drawer-permission-banner")?.textContent).toContain(
+      "事件监听尚未就绪",
+    );
+
+    await act(async () => {
+      assistantStatusHandler?.({
+        payload: {
+          popupEnabled: true,
+          accessibilityTrusted: true,
+          eventTapActive: true,
+          residentInTray: true,
+        },
+      });
+    });
+    expect(container.querySelector(".drawer-permission-banner")).toBeNull();
 
     await clickSettingsTab(container, "模型服务");
     const geminiPresetBtn = Array.from(
