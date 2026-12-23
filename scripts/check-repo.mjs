@@ -523,6 +523,13 @@ function checkTier1SecurityAndReleaseInvariants() {
       );
     }
   }
+
+  const extraBins = walkFiles("src-tauri/src/bin", (p) => p.endsWith(".rs"));
+  if (extraBins.length > 0) {
+    errors.push(
+      `Universal macOS bundle hazard: extra Cargo binary targets found in src-tauri/src/bin/ (${extraBins.join(", ")}). Tauri universal-apple-darwin only lipo-merges the default app binary and fails bundling extra [[bin]] targets. Move dev/probe tools to src-tauri/examples/ instead.`,
+    );
+  }
 }
 
 checkVersionParity();
