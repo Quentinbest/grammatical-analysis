@@ -224,8 +224,22 @@ pub fn run() {
                                 Ok(OcrCaptureOutcome::PermissionRequired { message }) => {
                                     let _ = app_handle.emit(
                                         "ocr://permission-required",
-                                        serde_json::json!({ "message": message }),
+                                        serde_json::json!({
+                                            "message": message,
+                                            "hotkey": shortcut_label,
+                                        }),
                                     );
+                                    let main_app = app_handle.clone();
+                                    let _ = app_handle.run_on_main_thread(move || {
+                                        if let Some(win) = main_app.get_webview_window("main") {
+                                            let _ = show_floating_window_near_cursor(
+                                                &win,
+                                                initial_cursor,
+                                                DEFAULT_WINDOW_MARGIN,
+                                                trigger_started,
+                                            );
+                                        }
+                                    });
                                 }
                                 Ok(OcrCaptureOutcome::Cancelled) => {}
                                 Err(err) => {

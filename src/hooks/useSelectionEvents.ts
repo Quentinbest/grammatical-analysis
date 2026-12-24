@@ -72,6 +72,7 @@ export function useSelectionEvents({
     let unlistenCaptured: (() => void) | null = null;
     let unlistenWordLookup: (() => void) | null = null;
     let unlistenError: (() => void) | null = null;
+    let unlistenOcrPermission: (() => void) | null = null;
     let unlistenSelectHistory: (() => void) | null = null;
     let unlistenSelectWord: (() => void) | null = null;
     let active = true;
@@ -131,6 +132,26 @@ export function useSelectionEvents({
       }
     });
 
+    void listen<{ message?: string; hotkey?: string }>(
+      "ocr://permission-required",
+      (event) => {
+        const message =
+          event.payload?.message?.trim() ||
+          "Screen Recording permission is required for OCR capture. Grant access in System Settings and relaunch.";
+        onCaptureError({
+          code: "ocr-permission-required",
+          hotkey: event.payload?.hotkey ?? "Alt+S",
+          message,
+        });
+      },
+    ).then((fn) => {
+      if (active) {
+        unlistenOcrPermission = fn;
+      } else {
+        fn();
+      }
+    });
+
     void listen<HistoryEntry>("settings://select-history", (event) => {
       const entry = event.payload;
       if (!entry) {
@@ -173,6 +194,7 @@ export function useSelectionEvents({
       unlistenCaptured?.();
       unlistenWordLookup?.();
       unlistenError?.();
+      unlistenOcrPermission?.();
       unlistenSelectHistory?.();
       unlistenSelectWord?.();
     };
