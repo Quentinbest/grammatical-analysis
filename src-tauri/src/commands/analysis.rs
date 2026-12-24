@@ -4,7 +4,8 @@ use tauri::State;
 
 use crate::domain::types::{AnalysisStreamEvent, CustomAction, RenderMode, RetrievalHit};
 use crate::llm::{
-    create_provider_with_client, AnalysisPromptRequest, CancellationToken, LlmProvider,
+    create_provider_with_client, grammar_card_json_schema, AnalysisPromptRequest,
+    CancellationToken, LlmProvider,
 };
 
 use super::state::{resolve_api_key, AppState, InFlightGuard};
@@ -60,6 +61,9 @@ fn build_prompt_request(
 
     let mut req = AnalysisPromptRequest::new(system_prompt, user_prompt);
     req.cancel = cancel;
+    if action.render_mode == RenderMode::Unified3Layer {
+        req.structured_output = Some(grammar_card_json_schema());
+    }
     req
 }
 
@@ -117,7 +121,18 @@ pub async fn run_analysis(
     }
     let _ = channel.send(AnalysisStreamEvent::RetrievalReady { hits: hits.clone() });
 
-    let prompt_req = build_prompt_request(&state, &action, source_text, &hits, cancel);
+    let (provider_base_url, provider_model) = match &provider {
+        crate::domain::types::ProviderConfig::Ollama { base_url, model, .. }
+        | crate::domain::types::ProviderConfig::OpenaiCompatible { base_url, model, .. }
+        | crate::domain::types::ProviderConfig::Anthropic { base_url, model, .. } => {
+            (base_url.clone(), model.clone())
+        }
+    };
+
+    let mut prompt_req = build_prompt_request(&state, &action, source_text, &hits, cancel);
+    if state.is_schema_unsupported(&request.provider_id, &provider_base_url, &provider_model) {
+        prompt_req.structured_output = None;
+    }
     let http_client = state.http_client().map_err(|err| {
         let _ = channel.send(err.to_failed_event());
         err.to_string()
@@ -127,12 +142,61 @@ pub async fn run_analysis(
         err.to_string()
     })?;
 
-    client
+    let has_schema = prompt_req.structured_output.is_some();
+    let fallback_req = if has_schema {
+        let mut plain = prompt_req.clone();
+        plain.structured_output = None;
+        Some(plain)
+    } else {
+        None
+    };
+
+    let first_res = client
         .stream_analysis(prompt_req, |event| {
+            if has_schema && matches!(event, AnalysisStreamEvent::Failed { .. }) {
+                return;
+            }
             let _ = channel.send(event);
         })
-        .await
-        .map_err(|err| err.to_string())
+        .await;
+
+    match first_res {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            if let (Some(plain_req), crate::llm::ProviderError::Protocol { message }) =
+                (fallback_req, &err)
+            {
+                let status = message
+                    .strip_prefix("HTTP ")
+                    .and_then(|rest| rest.split(':').next())
+                    .and_then(|code| code.trim().parse::<u16>().ok())
+                    .unwrap_or(0);
+                if crate::llm::schema::is_schema_unsupported_status_error(status, message) {
+                    state.mark_schema_unsupported(
+                        &request.provider_id,
+                        &provider_base_url,
+                        &provider_model,
+                    );
+                    tracing::warn!(
+                        provider_id = %request.provider_id,
+                        model = %provider_model,
+                        status = status,
+                        "provider rejected structured output schema; cached fallback and retrying without schema"
+                    );
+                    return client
+                        .stream_analysis(plain_req, |event| {
+                            let _ = channel.send(event);
+                        })
+                        .await
+                        .map_err(|e| e.to_string());
+                }
+            }
+            if has_schema {
+                let _ = channel.send(err.to_failed_event());
+            }
+            Err(err.to_string())
+        }
+    }
 }
 
 #[tauri::command]
