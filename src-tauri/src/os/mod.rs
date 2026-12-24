@@ -5,3 +5,4 @@ pub mod lookup_popover;
 pub mod ocr;
 pub mod selection_monitor;
 pub mod tray;
+pub mod tts;

@@ -22,6 +22,8 @@ import {
 } from "./domain/windowAppearance.ts";
 import type { SelectionMode, WordLookupEntry } from "./domain/wordLookup.ts";
 import { useAnalysisStream } from "./hooks/useAnalysisStream.ts";
+import { OnboardingBanner } from "./components/OnboardingBanner.tsx";
+import { speakOffline } from "./domain/tts.ts";
 import { useAppDataSync } from "./hooks/useAppDataSync.ts";
 import { useExtraDictTabs } from "./hooks/useExtraDictTabs.tsx";
 import { useHeuristicGlossMode } from "./hooks/useHeuristicGlossMode.ts";
@@ -32,12 +34,7 @@ import { useWordLookup } from "./hooks/useWordLookup.ts";
 import "./styles/tokens.css";
 
 function speakText(text: string): void {
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "en-US";
-    window.speechSynthesis.speak(utterance);
-  }
+  speakOffline(text);
 }
 
 export function App() {
@@ -268,6 +265,8 @@ export function App() {
             </div>
           </div>
         ) : null}
+
+        <OnboardingBanner onOpenSettings={handleOpenSettings} />
 
         {activeView === "word" ? (
           wordLookup.state.kind === "idle" ? (

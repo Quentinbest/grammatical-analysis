@@ -140,6 +140,7 @@ extern "C" {
         mode: CFRunLoopMode,
     );
     pub(super) fn CFRunLoopRun();
+    pub(super) fn CFRunLoopStop(rl: CFRunLoopRef);
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]

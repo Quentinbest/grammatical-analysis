@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
+import { speakOffline } from "../../domain/tts.ts";
 import { isProviderId, type ProviderId } from "../../domain/types.ts";
 import type { WordLookupTriggerEvent } from "../../domain/wordLookup.ts";
 import { useExtraDictTabs } from "../../hooks/useExtraDictTabs.tsx";
@@ -235,13 +236,7 @@ export function WordPopover() {
   }, []);
 
   const handleSpeak = useCallback((text: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "en-US";
-    window.speechSynthesis.speak(utterance);
+    speakOffline(text);
   }, []);
 
   const handleAnalyzeSentence = useCallback((sentence: string) => {

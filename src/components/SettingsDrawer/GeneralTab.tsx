@@ -2,6 +2,12 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { UI_COPY } from "../../domain/copy.ts";
 import {
+  type TtsAccent,
+  readStoredTtsAccent,
+  speakOffline,
+  storeTtsAccent,
+} from "../../domain/tts.ts";
+import {
   GLASS_WINDOW_MATERIALS,
   type GlassWindowMaterial,
   MAIN_WINDOW_SIZE_PRESETS,
@@ -66,6 +72,7 @@ export function GeneralTab({
   lastFailingSentence,
 }: GeneralTabProps) {
   const glassEnabled = windowMaterial !== "solid";
+  const [ttsAccent, setTtsAccent] = useState<TtsAccent>(readStoredTtsAccent);
   const [ocrHotkey, setOcrHotkey] = useState("Alt+S");
   const [includeFailingSentence, setIncludeFailingSentence] = useState(false);
 
@@ -257,6 +264,35 @@ export function GeneralTab({
                 onClick={() => void onSelectMainWindowSizePreset(preset.id)}
               >
                 {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="drawer-assistant-row">
+        <div className="drawer-assistant-info">
+          <span className="drawer-assistant-title">离线发音口音（AVSpeechSynthesizer）</span>
+          <span className="drawer-assistant-desc">
+            默认美式英语（en-US），可一键切换英式英语（en-GB）离线朗读
+          </span>
+        </div>
+        <div className="drawer-size-presets" role="group" aria-label="TTS accent">
+          {(["us", "uk"] as const).map((accent) => {
+            const active = ttsAccent === accent;
+            return (
+              <button
+                key={accent}
+                type="button"
+                aria-pressed={active}
+                className={`drawer-size-preset-btn${active ? " active" : ""}`}
+                onClick={() => {
+                  setTtsAccent(accent);
+                  storeTtsAccent(accent);
+                  speakOffline("pronunciation", accent);
+                }}
+              >
+                {accent === "us" ? "美式 US" : "英式 UK"}
               </button>
             );
           })}
