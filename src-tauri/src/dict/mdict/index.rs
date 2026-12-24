@@ -69,6 +69,12 @@ impl SqliteMdictReader {
     }
 
     fn read_slice_at(&mut self, rec_off: u64, rec_len: u64) -> Result<Vec<u8>, DictError> {
+        const MAX_RECORD_SLICE_BYTES: u64 = 64 * 1024 * 1024;
+        if rec_len > MAX_RECORD_SLICE_BYTES {
+            return Err(DictError::InvalidDatabase(
+                "MDict record slice length exceeds limit".into(),
+            ));
+        }
         let mut remaining = rec_len as usize;
         if remaining == 0 {
             return Ok(Vec::new());
@@ -85,7 +91,7 @@ impl SqliteMdictReader {
                 self.file.seek(SeekFrom::Start(blk.comp_offset))?;
                 let mut comp_buf = vec![0u8; blk.comp_size as usize];
                 self.file.read_exact(&mut comp_buf)?;
-                let decomp = decompress_mdict_block(&comp_buf)?;
+                let decomp = decompress_mdict_block(&comp_buf, Some(blk.decomp_size as usize))?;
                 if self.lru_order.len() >= RECORD_LRU_CAPACITY {
                     if let Some(evict) = self.lru_order.pop_front() {
                         self.lru_map.remove(&evict);
@@ -166,7 +172,11 @@ impl SqliteMdictReader {
         word: &str,
     ) -> Result<Option<(String, String)>, DictError> {
         let mut current = word.trim().to_ascii_lowercase();
+        let mut visited = std::collections::HashSet::with_capacity(MAX_REDIRECT_DEPTH);
         for _ in 0..MAX_REDIRECT_DEPTH {
+            if !visited.insert(current.clone()) {
+                return Ok(None);
+            }
             let records = self.read_all_raw(&current)?;
             if records.is_empty() {
                 return Ok(None);
@@ -182,7 +192,7 @@ impl SqliteMdictReader {
                         .unwrap_or(target)
                         .trim()
                         .to_ascii_lowercase();
-                    if !next.is_empty() && next != current && redirect_target.is_none() {
+                    if !next.is_empty() && !visited.contains(&next) && redirect_target.is_none() {
                         redirect_target = Some(next);
                     }
                 } else if !text.trim().is_empty() {

@@ -25,6 +25,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net",
 futures-util = "0.3"
 thiserror = "2"
 flate2 = "1"
+adler2 = "2"
 sha2 = "0.10"
 tracing = "0.1"
 zip = { version = "9.5.1", default-features = false }

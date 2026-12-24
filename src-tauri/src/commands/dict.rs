@@ -239,9 +239,10 @@ pub fn lookup_mdx_entry(
     word: String,
     state: State<'_, AppState>,
 ) -> Result<Option<MdictEntryPayload>, String> {
+    let lemmas = state.dict.resolve_lemma_candidates(&word);
     state
         .mdict
-        .lookup_entry(&dict_id, &word)
+        .lookup_entry_with_lemmas(&dict_id, &word, &lemmas)
         .map_err(|e| e.to_string())
 }
 
