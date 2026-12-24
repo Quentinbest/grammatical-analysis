@@ -316,14 +316,14 @@ mod tests {
         );
 
         let cloud_provider = ProviderConfig::OpenaiCompatible {
-            id: "openai".into(),
-            name: "OpenAI".into(),
-            base_url: "https://api.openai.com/v1".into(),
-            api_key_ref: "openai".into(),
+            id: "custom-cloud".into(),
+            name: "Custom Cloud".into(),
+            base_url: "https://api.example.com/v1".into(),
+            api_key_ref: "custom-cloud-provider".into(),
             model: "gpt-4o".into(),
         };
         assert!(!is_provider_ready(&cloud_provider, &secrets));
-        secrets.set("openai", "sk-test-valid-key").unwrap();
+        secrets.set("custom-cloud-provider", "sk-test-valid-key").unwrap();
         assert!(is_provider_ready(&cloud_provider, &secrets));
         drop(live_listener);
     }
