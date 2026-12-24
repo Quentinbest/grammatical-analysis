@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::backup::Backup;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::StorageError;
 
@@ -46,6 +46,7 @@ pub fn backup_connection_to_path(conn: &Connection, dest: &Path) -> Result<(), S
             let backup = Backup::new(conn, &mut dst_conn)?;
             backup.run_to_completion(BACKUP_PAGES_PER_STEP, BACKUP_STEP_PAUSE, None)?;
         }
+        scrub_legacy_api_keys_from_backup(&dst_conn)?;
         run_quick_check(&dst_conn)?;
     }
 
@@ -78,6 +79,37 @@ pub fn restore_connection_from_path(
     }
     run_quick_check(live_conn)?;
     Ok(())
+}
+
+fn scrub_legacy_api_keys_from_backup(conn: &Connection) -> Result<(), StorageError> {
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'api_keys'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if exists.is_some() {
+        conn.execute_batch(
+            "DELETE FROM api_keys;
+             DROP TABLE IF EXISTS api_keys;
+             PRAGMA wal_checkpoint(TRUNCATE);
+             VACUUM;
+             PRAGMA wal_checkpoint(TRUNCATE);",
+        )?;
+    }
+    Ok(())
+}
+
+fn is_confirmed_corruption(err: &rusqlite::Error) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(ffi_err, _)
+            if matches!(
+                ffi_err.code,
+                rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase
+            )
+    )
 }
 
 fn validate_app_schema(conn: &Connection) -> Result<(), StorageError> {
@@ -126,6 +158,13 @@ fn quarantine_corrupt_db(db_path: &Path) -> Option<PathBuf> {
 pub fn open_and_check_with_recovery(
     db_path: &Path,
 ) -> Result<(Connection, Option<String>), StorageError> {
+    open_and_check_with_recovery_timeout(db_path, BUSY_TIMEOUT_MS)
+}
+
+fn open_and_check_with_recovery_timeout(
+    db_path: &Path,
+    busy_timeout_ms: u64,
+) -> Result<(Connection, Option<String>), StorageError> {
     if let Some(parent) = db_path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
@@ -143,7 +182,7 @@ pub fn open_and_check_with_recovery(
             ))
         } else {
             Connection::open(db_path).and_then(|conn| {
-                conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+                conn.busy_timeout(Duration::from_millis(busy_timeout_ms))?;
                 let check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
                 if check.eq_ignore_ascii_case("ok") {
                     Ok(conn)
@@ -164,7 +203,7 @@ pub fn open_and_check_with_recovery(
                 }
                 return Ok((conn, None));
             }
-            Err(err) => {
+            Err(err) if is_confirmed_corruption(&err) => {
                 tracing::error!(error = %err, "database integrity check failed on startup; attempting recovery");
                 let _ = quarantine_corrupt_db(db_path);
                 let bak = pre_migration_backup_path(db_path);
@@ -180,7 +219,7 @@ pub fn open_and_check_with_recovery(
                         fs::copy(&bak, db_path)?;
                         remove_wal_sidecars(db_path);
                         let conn = Connection::open(db_path)?;
-                        conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+                        conn.busy_timeout(Duration::from_millis(busy_timeout_ms))?;
                         tracing::warn!("recovered database from pre-migration backup snapshot");
                         return Ok((
                             conn,
@@ -189,17 +228,21 @@ pub fn open_and_check_with_recovery(
                     }
                 }
                 let conn = Connection::open(db_path)?;
-                conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+                conn.busy_timeout(Duration::from_millis(busy_timeout_ms))?;
                 return Ok((
                     conn,
                     Some("Detected corrupt database with no valid backup; initialized a clean database.".into()),
                 ));
             }
+            Err(err) => {
+                tracing::error!(error = %err, "database open/check failed with operational error; refusing destructive recovery");
+                return Err(StorageError::from(err));
+            }
         }
     }
 
     let conn = Connection::open(db_path)?;
-    conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+    conn.busy_timeout(Duration::from_millis(busy_timeout_ms))?;
     Ok((conn, None))
 }
 
@@ -382,6 +425,115 @@ mod tests {
         let rows = storage.list_history(10, 0).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].source_text, "Original row");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automatic_backup_scrubs_legacy_plaintext_api_keys_while_preserving_live_db() {
+        let dir = unique_temp_dir("ga-backup-scrub-keys");
+        let db_path = dir.join("legacy.db");
+        let secret = "sk-legacy-plaintext-secret-99999";
+
+        {
+            let storage = Storage::open(&db_path).unwrap();
+            let conn = storage.conn.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE api_keys (key_ref TEXT PRIMARY KEY, secret_value TEXT NOT NULL);
+                 INSERT INTO api_keys (key_ref, secret_value) VALUES ('openai', 'sk-legacy-plaintext-secret-99999');",
+            )
+            .unwrap();
+        }
+
+        // Reopening triggers pre-migration automatic `.bak` creation before Keychain migration runs.
+        let reopened = Storage::open(&db_path).unwrap();
+        let bak_path = pre_migration_backup_path(&db_path);
+        assert!(bak_path.exists(), "expected automatic .bak to be created");
+
+        // The `.bak` snapshot must not contain the `api_keys` table or raw secret bytes.
+        let bak_conn = Connection::open(&bak_path).unwrap();
+        let bak_has_table: Option<i64> = bak_conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'api_keys'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert!(bak_has_table.is_none(), "backup must drop legacy api_keys table");
+        drop(bak_conn);
+
+        let raw_bak = fs::read(&bak_path).unwrap();
+        assert!(
+            !raw_bak
+                .windows(secret.len())
+                .any(|w| w == secret.as_bytes()),
+            "backup file bytes must not retain plaintext secret"
+        );
+
+        // Live DB still retains `api_keys` so `migrate_sqlite_api_keys_once` can migrate/retry it.
+        let live_conn = reopened.conn.lock().unwrap();
+        let live_count: i64 = live_conn
+            .query_row("SELECT COUNT(*) FROM api_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(live_count, 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sqlite_busy_during_startup_check_propagates_error_without_quarantining_db() {
+        let dir = unique_temp_dir("ga-busy-no-quarantine");
+        let db_path = dir.join("locked.db");
+
+        {
+            let storage = Storage::open(&db_path).unwrap();
+            storage
+                .save_history(&HistoryEntryInput {
+                    source_text: "Must survive lock contention.".into(),
+                    provider_id: "openai".into(),
+                    action_id: "analyze".into(),
+                    raw_json: "{}".into(),
+                    latency_ms: 7,
+                })
+                .unwrap();
+        }
+
+        // Hold an EXCLUSIVE locking_mode write lock so `PRAGMA quick_check` fails with SQLITE_BUSY even in WAL mode.
+        let locker = Connection::open(&db_path).unwrap();
+        locker
+            .execute_batch(
+                "PRAGMA locking_mode = EXCLUSIVE;
+                 BEGIN EXCLUSIVE;
+                 UPDATE history SET latency_ms = 8;",
+            )
+            .unwrap();
+
+        let err = open_and_check_with_recovery_timeout(&db_path, 50)
+            .expect_err("expected SQLITE_BUSY operational error");
+        assert!(
+            matches!(err, StorageError::Sqlite(_)),
+            "expected Sqlite error, got {err:?}"
+        );
+
+        // Confirm no `.corrupt.*` quarantine file was created and original DB is intact.
+        let has_corrupt_file = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains(".corrupt."));
+        assert!(
+            !has_corrupt_file,
+            "operational SQLITE_BUSY must never quarantine a healthy database"
+        );
+
+        locker.execute_batch("COMMIT;").unwrap();
+        drop(locker);
+
+        let reopened = Storage::open(&db_path).unwrap();
+        assert!(reopened.recovery_notice().is_none());
+        let rows = reopened.list_history(10, 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source_text, "Must survive lock contention.");
 
         let _ = fs::remove_dir_all(&dir);
     }
