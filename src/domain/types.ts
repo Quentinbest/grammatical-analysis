@@ -130,6 +130,15 @@ export interface BookRef {
   readonly passageId?: string;
 }
 
+export interface SurfaceFidelityReport {
+  readonly ok: boolean;
+  readonly divergenceRatio: number;
+  readonly missingTokens: readonly string[];
+  readonly extraTokens: readonly string[];
+  readonly mutatedPairs: readonly { readonly expected: string; readonly actual: string }[];
+  readonly summary: string;
+}
+
 export interface StructuredGrammarCard {
   readonly kind: "structured";
   readonly sourceText: string;
@@ -139,6 +148,7 @@ export interface StructuredGrammarCard {
   readonly recombination: string;
   readonly caveatNote: string | null;
   readonly bookRef: BookRef | null;
+  readonly fidelity?: SurfaceFidelityReport;
 }
 
 export interface FallbackGrammarCard {

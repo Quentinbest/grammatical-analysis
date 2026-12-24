@@ -1,3 +1,4 @@
+import { verifySurfaceFidelity } from "./surfaceFidelity.ts";
 import {
   type BasicSentencePattern,
   type BookRef,
@@ -502,14 +503,18 @@ export function parseGrammarCard(raw: unknown, sourceText: string): GrammarCard 
         ? candidate.sourceText
         : sourceText;
 
+  const cleanedParts = stripOrphanGaps(parsedParts);
+  const fidelity = verifySurfaceFidelity(resolvedSource, cleanedParts);
+
   return {
     kind: "structured",
     sourceText: resolvedSource,
     meaning: candidate.meaning,
     ...(sentencePattern.value !== undefined ? { sentencePattern: sentencePattern.value } : {}),
-    parts: stripOrphanGaps(parsedParts),
+    parts: cleanedParts,
     recombination: candidate.recombination,
     caveatNote: caveatNote.value,
     bookRef: bookRef.value,
+    fidelity,
   };
 }

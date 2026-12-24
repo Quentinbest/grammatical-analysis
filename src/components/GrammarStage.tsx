@@ -5,6 +5,7 @@ import type { AnalysisStreamState } from "../hooks/useAnalysisStream.ts";
 import { CustomTemplateSandbox } from "./CustomTemplateSandbox/index.ts";
 import { ErrorBanner } from "./ErrorBanner.tsx";
 import { GrammarStageProgress } from "./GrammarStageProgress.tsx";
+import { FidelityWarningBanner } from "./UnifiedCard/FidelityWarningBanner.tsx";
 import { UnifiedCard } from "./UnifiedCard/index.ts";
 
 function escapeHtml(text: string): string {
@@ -125,7 +126,15 @@ export function GrammarStage({
             />
           </section>
         ) : (
-          <UnifiedCard card={state.card} theme={theme} onSpeak={onSpeak} />
+          <>
+            {state.card.kind === "structured" ? (
+              <FidelityWarningBanner
+                card={state.card}
+                onRepair={() => onRetry(state.sourceText)}
+              />
+            ) : null}
+            <UnifiedCard card={state.card} theme={theme} onSpeak={onSpeak} />
+          </>
         )
       ) : null}
     </>
