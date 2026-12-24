@@ -1,3 +1,4 @@
+pub mod backup;
 pub mod fsrs;
 pub mod secrets;
 
@@ -204,37 +205,62 @@ pub fn compute_context_hash(sentence: Option<&str>) -> String {
 }
 
 pub struct Storage {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
+    recovery_notice: Mutex<Option<String>>,
 }
 
 impl Storage {
     pub fn open(path: &Path) -> Result<Self, StorageError> {
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
-        }
-        let conn = Connection::open(path)?;
-        Self::init_connection(conn)
+        let (conn, recovery_notice) = backup::open_and_check_with_recovery(path)?;
+        Self::init_connection(conn, recovery_notice)
     }
 
     pub fn open_in_memory() -> Result<Self, StorageError> {
         let conn = Connection::open_in_memory()?;
-        Self::init_connection(conn)
+        Self::init_connection(conn, None)
     }
 
-    fn init_connection(conn: Connection) -> Result<Self, StorageError> {
+    fn init_connection(
+        conn: Connection,
+        recovery_notice: Option<String>,
+    ) -> Result<Self, StorageError> {
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;",
         )?;
         let storage = Self {
             conn: Mutex::new(conn),
+            recovery_notice: Mutex::new(recovery_notice),
         };
         storage.migrate()?;
         storage.seed_defaults()?;
         Ok(storage)
+    }
+
+    pub fn recovery_notice(&self) -> Option<String> {
+        self.recovery_notice.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn quick_check(&self) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        backup::run_quick_check(&conn)
+    }
+
+    pub fn backup_to(&self, dest: &Path) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        backup::backup_connection_to_path(&conn, dest)
+    }
+
+    pub fn restore_from(&self, backup_path: &Path) -> Result<(), StorageError> {
+        {
+            let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            backup::restore_connection_from_path(&mut conn, backup_path)?;
+        }
+        self.migrate()?;
+        self.seed_defaults()?;
+        Ok(())
     }
 
     pub fn migrate(&self) -> Result<(), StorageError> {

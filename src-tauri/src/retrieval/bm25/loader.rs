@@ -102,10 +102,7 @@ pub(super) fn load_corpus_dir(corpus_dir: &Path) -> Result<LoadedCorpus, Retriev
         let content = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(source) if source.kind() == io::ErrorKind::InvalidData => {
-                eprintln!(
-                    "skipping non-UTF-8 markdown file {}: {source}",
-                    path.display()
-                );
+                tracing::warn!(path = %path.display(), error = %source, "skipping non-UTF-8 markdown file");
                 continue;
             }
             Err(source) => {
@@ -215,7 +212,7 @@ fn disambiguate_doc_key(base: &str, seen: &mut HashSet<String>) -> String {
     loop {
         let candidate = format!("{base}-{suffix}");
         if seen.insert(candidate.clone()) {
-            eprintln!("duplicate corpus card id `{base}`; disambiguated to `{candidate}`");
+            tracing::warn!(base = %base, candidate = %candidate, "duplicate corpus card id disambiguated");
             return candidate;
         }
         suffix += 1;

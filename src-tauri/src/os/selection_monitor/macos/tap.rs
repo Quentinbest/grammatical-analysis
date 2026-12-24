@@ -488,7 +488,7 @@ fn handle_worker_dispatch(
                     if let Err(err) =
                         show_pill_window_near_cursor(&pill, cursor, DEFAULT_WINDOW_MARGIN)
                     {
-                        eprintln!("selection pill placement failed: {err}");
+                        tracing::warn!(error = %err, "selection pill placement failed");
                     }
                 });
             }
@@ -569,7 +569,7 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                         let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
                     }
                     if !logged_tap_failure {
-                        eprintln!(
+                        tracing::warn!(
                             "selection monitor event tap unavailable; waiting for macOS Accessibility permission"
                         );
                         logged_tap_failure = true;

@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { UI_COPY } from "../../domain/copy.ts";
 import {
   GLASS_WINDOW_MATERIALS,
@@ -20,6 +22,28 @@ export interface GeneralTabProps {
   readonly onChangeWindowMaterial?: (material: WindowMaterial) => void;
   readonly mainWindowSizePreset: MainWindowSizePreset;
   readonly onSelectMainWindowSizePreset: (preset: MainWindowSizePreset) => void | Promise<void>;
+  readonly lastFailingSentence?: string | null;
+}
+
+interface DiagnosticsExportResult {
+  readonly zipPath: string;
+  readonly includedLogFiles: number;
+  readonly includedFailingSentence: boolean;
+  readonly sizeBytes: number;
+}
+
+const LAST_FAILING_SENTENCE_STORAGE_KEY = "ga_last_failing_sentence";
+
+function readStoredLastFailingSentence(): string | null {
+  try {
+    if (typeof window !== "undefined" && "localStorage" in window) {
+      const saved = window.localStorage.getItem(LAST_FAILING_SENTENCE_STORAGE_KEY)?.trim();
+      return saved ? saved : null;
+    }
+  } catch {
+    // Ignore restricted storage.
+  }
+  return null;
 }
 
 export function GeneralTab({
@@ -34,8 +58,67 @@ export function GeneralTab({
   onChangeWindowMaterial,
   mainWindowSizePreset,
   onSelectMainWindowSizePreset,
+  lastFailingSentence,
 }: GeneralTabProps) {
   const glassEnabled = windowMaterial !== "solid";
+  const [includeFailingSentence, setIncludeFailingSentence] = useState(false);
+  const [restorePath, setRestorePath] = useState("");
+  const [maintenanceStatus, setMaintenanceStatus] = useState<string | null>(null);
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+
+  const handleBackupDatabase = async () => {
+    setMaintenanceBusy(true);
+    setMaintenanceStatus(null);
+    try {
+      const savedPath = await invoke<string>("backup_database", { destPath: null });
+      setMaintenanceStatus(`已备份至：${savedPath}`);
+    } catch (err) {
+      setMaintenanceStatus(`备份失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
+
+  const handleRestoreDatabase = async () => {
+    const trimmed = restorePath.trim();
+    if (!trimmed) {
+      setMaintenanceStatus("请先输入备份文件路径 (.db)");
+      return;
+    }
+    setMaintenanceBusy(true);
+    setMaintenanceStatus(null);
+    try {
+      await invoke("restore_database", { sourcePath: trimmed });
+      setMaintenanceStatus("数据库已恢复，重启或刷新视图后生效。");
+    } catch (err) {
+      setMaintenanceStatus(`恢复失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
+
+  const handleExportDiagnostics = async () => {
+    setMaintenanceBusy(true);
+    setMaintenanceStatus(null);
+    const resolvedFailingSentence = includeFailingSentence
+      ? (lastFailingSentence?.trim() || readStoredLastFailingSentence())
+      : null;
+    try {
+      const result = await invoke<DiagnosticsExportResult>("export_diagnostics_bundle", {
+        request: {
+          includeLastFailingSentence: includeFailingSentence,
+          lastFailingSentence: resolvedFailingSentence,
+        },
+      });
+      setMaintenanceStatus(
+        `已导出诊断包：${result.zipPath}（含 ${result.includedLogFiles} 个日志，已脱敏）`,
+      );
+    } catch (err) {
+      setMaintenanceStatus(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
   const permissionWarning =
     selectionPopupEnabled && accessibilityTrusted === false
       ? UI_COPY.selectionPermissionMissing
@@ -159,6 +242,78 @@ export function GeneralTab({
           })}
         </div>
       </div>
+
+      <div className="drawer-assistant-row">
+        <div className="drawer-assistant-info">
+          <span className="drawer-assistant-title">数据备份与恢复</span>
+          <span className="drawer-assistant-desc">
+            使用 SQLite 在线备份 API 生成独立快照，支持从历史快照恢复生词与记录
+          </span>
+        </div>
+        <div className="drawer-appearance-controls">
+          <button
+            type="button"
+            className="app-btn"
+            disabled={maintenanceBusy}
+            onClick={() => void handleBackupDatabase()}
+          >
+            立即备份
+          </button>
+        </div>
+      </div>
+
+      <div className="drawer-assistant-row">
+        <div className="drawer-assistant-info">
+          <span className="drawer-assistant-title">从快照恢复</span>
+          <input
+            type="text"
+            aria-label="Backup file path"
+            className="topbar-select"
+            placeholder="输入 .db 备份文件路径"
+            value={restorePath}
+            onChange={(event) => setRestorePath(event.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          className="app-btn"
+          disabled={maintenanceBusy}
+          onClick={() => void handleRestoreDatabase()}
+        >
+          恢复数据库
+        </button>
+      </div>
+
+      <div className="drawer-assistant-row">
+        <div className="drawer-assistant-info">
+          <span className="drawer-assistant-title">导出脱敏诊断包</span>
+          <span className="drawer-assistant-desc">
+            默认不含 API 密钥与用户句子，包含轮转日志与数据库健康摘要
+          </span>
+          <label className="drawer-assistant-desc" style={{ display: "flex", gap: 6, marginTop: 4 }}>
+            <input
+              type="checkbox"
+              checked={includeFailingSentence}
+              onChange={(event) => setIncludeFailingSentence(event.target.checked)}
+            />
+            附带最近一次失败的句子（可选）
+          </label>
+        </div>
+        <button
+          type="button"
+          className="app-btn"
+          disabled={maintenanceBusy}
+          onClick={() => void handleExportDiagnostics()}
+        >
+          导出诊断
+        </button>
+      </div>
+
+      {maintenanceStatus ? (
+        <div className="drawer-assistant-desc" role="status">
+          {maintenanceStatus}
+        </div>
+      ) : null}
     </div>
   );
 }
