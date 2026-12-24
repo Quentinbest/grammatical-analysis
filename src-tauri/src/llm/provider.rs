@@ -14,6 +14,7 @@ use crate::domain::types::{AnalysisStreamEvent, ProviderConfig};
 use super::anthropic::AnthropicProvider;
 use super::ollama::OllamaProvider;
 use super::openai_compat::OpenAiCompatProvider;
+use super::schema::StructuredOutputSpec;
 
 /// Cooperative, cloneable cancellation token for interrupting in-flight LLM streams.
 #[derive(Debug, Clone, Default)]
@@ -59,6 +60,7 @@ pub struct AnalysisPromptRequest {
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
     pub reasoning_effort: Option<String>,
+    pub structured_output: Option<StructuredOutputSpec>,
     pub timeout: Duration,
     pub cancel: CancellationToken,
 }
@@ -71,6 +73,7 @@ impl AnalysisPromptRequest {
             temperature: Some(0.2),
             max_tokens: None,
             reasoning_effort: None,
+            structured_output: None,
             timeout: Duration::from_secs(60),
             cancel: CancellationToken::new(),
         }

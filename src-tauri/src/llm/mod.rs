@@ -2,8 +2,8 @@ pub mod anthropic;
 pub mod ollama;
 pub mod openai_compat;
 pub mod provider;
+pub mod schema;
 pub mod sse;
-
 pub use anthropic::AnthropicProvider;
 pub use ollama::OllamaProvider;
 pub use openai_compat::OpenAiCompatProvider;
@@ -11,8 +11,8 @@ pub use provider::{
     build_http_client, create_provider, create_provider_with_client, AnalysisPromptRequest,
     CancellationToken, LlmProvider, ProviderClient, ProviderError,
 };
+pub use schema::{grammar_card_json_schema, StructuredOutputSpec};
 pub use sse::{NdjsonParser, SseEvent, SseParser};
-
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

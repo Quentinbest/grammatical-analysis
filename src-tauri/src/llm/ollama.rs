@@ -36,6 +36,8 @@ struct OllamaChatRequest<'a> {
     messages: [OllamaMessage<'a>; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     options: Option<OllamaOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'a serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -101,6 +103,7 @@ impl LlmProvider for OllamaProvider {
                     },
                 ],
                 options,
+                format: request.structured_output.as_ref().map(|spec| &spec.schema),
             };
 
             let req_builder = self.client.post(&url).json(&body);

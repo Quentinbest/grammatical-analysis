@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -123,6 +123,7 @@ pub struct AppState {
     pub(super) http_client: OnceLock<reqwest::Client>,
     pub(super) in_flight: InFlightRegistry,
     pub(super) word_in_flight: InFlightRegistry,
+    schema_unsupported: Mutex<HashSet<(String, String, String)>>,
 }
 
 fn default_secret_store() -> Arc<dyn SecretStore> {
@@ -182,6 +183,27 @@ impl AppState {
             http_client: OnceLock::new(),
             in_flight: InFlightRegistry::new(),
             word_in_flight: InFlightRegistry::new(),
+            schema_unsupported: Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub fn is_schema_unsupported(&self, provider_id: &str, base_url: &str, model: &str) -> bool {
+        self.schema_unsupported.lock().ok().is_some_and(|set| {
+            set.contains(&(
+                provider_id.to_string(),
+                base_url.trim().to_string(),
+                model.to_string(),
+            ))
+        })
+    }
+
+    pub fn mark_schema_unsupported(&self, provider_id: &str, base_url: &str, model: &str) {
+        if let Ok(mut set) = self.schema_unsupported.lock() {
+            set.insert((
+                provider_id.to_string(),
+                base_url.trim().to_string(),
+                model.to_string(),
+            ));
         }
     }
 

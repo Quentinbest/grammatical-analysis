@@ -40,6 +40,18 @@ impl AnthropicProvider {
 }
 
 #[derive(Serialize)]
+struct AnthropicOutputConfig<'a> {
+    format: AnthropicOutputFormat<'a>,
+}
+
+#[derive(Serialize)]
+struct AnthropicOutputFormat<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    schema: &'a serde_json::Value,
+}
+
+#[derive(Serialize)]
 struct MessagesRequest<'a> {
     model: &'a str,
     stream: bool,
@@ -49,6 +61,8 @@ struct MessagesRequest<'a> {
     messages: [AnthropicMessage<'a>; 1],
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<AnthropicOutputConfig<'a>>,
 }
 
 #[derive(Serialize)]
@@ -115,6 +129,14 @@ impl LlmProvider for AnthropicProvider {
                     content: &request.user_prompt,
                 }],
                 temperature: request.temperature,
+                output_config: request.structured_output.as_ref().map(|spec| {
+                    AnthropicOutputConfig {
+                        format: AnthropicOutputFormat {
+                            kind: "json_schema",
+                            schema: &spec.schema,
+                        },
+                    }
+                }),
             };
 
             let mut req_builder = self

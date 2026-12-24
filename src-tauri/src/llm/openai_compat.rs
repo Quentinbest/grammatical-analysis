@@ -59,8 +59,32 @@ impl OpenAiCompatProvider {
                 &self.model,
                 request.reasoning_effort.as_deref(),
             ),
+            response_format: request.structured_output.as_ref().map(|spec| {
+                OpenAiResponseFormat {
+                    kind: "json_schema",
+                    json_schema: OpenAiJsonSchemaPayload {
+                        name: &spec.name,
+                        strict: false,
+                        schema: &spec.schema,
+                    },
+                }
+            }),
         }
     }
+}
+
+#[derive(Serialize)]
+pub(crate) struct OpenAiResponseFormat<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    json_schema: OpenAiJsonSchemaPayload<'a>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct OpenAiJsonSchemaPayload<'a> {
+    name: &'a str,
+    strict: bool,
+    schema: &'a serde_json::Value,
 }
 
 #[derive(Serialize)]
@@ -74,6 +98,8 @@ pub(crate) struct ChatCompletionsRequest<'a> {
     max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<OpenAiResponseFormat<'a>>,
 }
 
 pub(crate) fn resolve_reasoning_effort<'a>(
