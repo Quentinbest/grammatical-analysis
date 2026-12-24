@@ -1030,8 +1030,8 @@ impl Storage {
              FROM fsrs_state f
              INNER JOIN word_lookups w ON w.word_lower = substr(f.card_id, 6)
              WHERE f.due_at <= ?1
-               AND f.card_id >= 'word:'
-               AND f.card_id < 'word;'
+               AND +f.card_id >= 'word:'
+               AND +f.card_id < 'word;'
              ORDER BY f.due_at ASC
              LIMIT ?2",
         )?;
