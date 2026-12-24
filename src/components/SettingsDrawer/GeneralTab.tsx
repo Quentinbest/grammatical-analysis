@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { UI_COPY } from "../../domain/copy.ts";
 import {
@@ -32,6 +32,11 @@ interface DiagnosticsExportResult {
   readonly sizeBytes: number;
 }
 
+type OcrCaptureOutcome =
+  | { readonly kind: "recognized"; readonly text: string; readonly latencyMs: number }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "permission-required"; readonly message: string };
+
 const LAST_FAILING_SENTENCE_STORAGE_KEY = "ga_last_failing_sentence";
 
 function readStoredLastFailingSentence(): string | null {
@@ -61,7 +66,22 @@ export function GeneralTab({
   lastFailingSentence,
 }: GeneralTabProps) {
   const glassEnabled = windowMaterial !== "solid";
+  const [ocrHotkey, setOcrHotkey] = useState("Alt+S");
   const [includeFailingSentence, setIncludeFailingSentence] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return;
+    }
+    void invoke<Record<string, string>>("get_app_preferences")
+      .then((prefs) => {
+        const saved = prefs.ocr_hotkey?.trim();
+        if (saved) {
+          setOcrHotkey(saved);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [restorePath, setRestorePath] = useState("");
   const [maintenanceStatus, setMaintenanceStatus] = useState<string | null>(null);
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
@@ -240,6 +260,67 @@ export function GeneralTab({
               </button>
             );
           })}
+        </div>
+      </div>
+
+      <div className="drawer-assistant-row">
+        <div className="drawer-assistant-info">
+          <span className="drawer-assistant-title">截图 OCR 全局快捷键</span>
+          <input
+            type="text"
+            aria-label="OCR global shortcut"
+            className="topbar-select"
+            value={ocrHotkey}
+            onChange={(event) => setOcrHotkey(event.target.value)}
+          />
+        </div>
+        <div className="drawer-appearance-controls">
+          <button
+            type="button"
+            className="app-btn"
+            disabled={maintenanceBusy}
+            onClick={() => {
+              setMaintenanceBusy(true);
+              setMaintenanceStatus(null);
+              void invoke<string>("set_ocr_hotkey", { shortcut: ocrHotkey })
+                .then((saved) => setMaintenanceStatus(`OCR 快捷键已更新为：${saved}`))
+                .catch((err) =>
+                  setMaintenanceStatus(
+                    `快捷键更新失败：${err instanceof Error ? err.message : String(err)}`,
+                  ),
+                )
+                .finally(() => setMaintenanceBusy(false));
+            }}
+          >
+            应用
+          </button>
+          <button
+            type="button"
+            className="app-btn"
+            disabled={maintenanceBusy}
+            onClick={() => {
+              setMaintenanceBusy(true);
+              setMaintenanceStatus(null);
+              void invoke<OcrCaptureOutcome>("trigger_ocr_capture")
+                .then((outcome) => {
+                  if (outcome?.kind === "permission-required") {
+                    setMaintenanceStatus(outcome.message);
+                  } else if (outcome?.kind === "cancelled") {
+                    setMaintenanceStatus("已取消截图识别");
+                  } else if (outcome?.kind === "recognized") {
+                    setMaintenanceStatus(`截图识别完成（${outcome.latencyMs}ms）`);
+                  }
+                })
+                .catch((err) =>
+                  setMaintenanceStatus(
+                    `OCR 触发失败：${err instanceof Error ? err.message : String(err)}`,
+                  ),
+                )
+                .finally(() => setMaintenanceBusy(false));
+            }}
+          >
+            截图识别
+          </button>
         </div>
       </div>
 
