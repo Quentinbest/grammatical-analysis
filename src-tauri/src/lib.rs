@@ -12,7 +12,7 @@ pub mod word_lookup;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::commands::AppState;
@@ -23,9 +23,11 @@ use crate::os::floating_window::{
     DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
 };
 use crate::os::hotkey::{
-    build_selection_error_payload, emit_selection_error, trigger_hotkey_capture, HotkeySpec,
-    DEFAULT_HOTKEY, SECONDARY_HOTKEY,
+    build_selection_error_payload, emit_selection_captured, emit_selection_error,
+    trigger_hotkey_capture, HotkeySpec, SelectionCapturedPayload, DEFAULT_HOTKEY,
+    SECONDARY_HOTKEY,
 };
+use crate::os::ocr::{capture_interactive_ocr, OcrCaptureOutcome, DEFAULT_OCR_HOTKEY, PREF_OCR_HOTKEY};
 #[cfg(target_os = "macos")]
 use crate::os::lookup_popover::invalidate_macos_window_shadow;
 use crate::os::lookup_popover::{hide_word_popover, WORD_POPOVER_WINDOW_LABEL};
@@ -172,6 +174,18 @@ pub fn run() {
                     }
                     let app_handle = app.clone();
                     let shortcut_label = shortcut.to_string();
+                    let configured_ocr = app_handle
+                        .try_state::<AppState>()
+                        .and_then(|st| st.storage.get_preference(PREF_OCR_HOTKEY).ok().flatten())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| DEFAULT_OCR_HOTKEY.to_string());
+                    let is_ocr_shortcut = match (
+                        HotkeySpec::parse(&shortcut_label),
+                        HotkeySpec::parse(&configured_ocr),
+                    ) {
+                        (Ok(fired), Ok(expected)) => fired == expected,
+                        _ => shortcut_label.eq_ignore_ascii_case(&configured_ocr),
+                    };
                     let initial_cursor = app_handle
                         .get_webview_window("main")
                         .and_then(|w| w.cursor_position().ok())
@@ -180,6 +194,47 @@ pub fn run() {
                             y: pos.y.round() as i32,
                         })
                         .unwrap_or(Point { x: 240, y: 180 });
+
+                    if is_ocr_shortcut {
+                        std::thread::spawn(move || {
+                            let trigger_started = Instant::now();
+                            match capture_interactive_ocr() {
+                                Ok(OcrCaptureOutcome::Recognized { text, latency_ms }) => {
+                                    let payload = SelectionCapturedPayload {
+                                        text,
+                                        cursor: initial_cursor,
+                                        hotkey: shortcut_label,
+                                        latency_ms,
+                                    };
+                                    if let Err(err) = emit_selection_captured(&app_handle, &payload) {
+                                        tracing::warn!(error = %err, "failed to emit OCR selection://captured");
+                                    }
+                                    let main_app = app_handle.clone();
+                                    let _ = app_handle.run_on_main_thread(move || {
+                                        if let Some(win) = main_app.get_webview_window("main") {
+                                            let _ = show_floating_window_near_cursor(
+                                                &win,
+                                                initial_cursor,
+                                                DEFAULT_WINDOW_MARGIN,
+                                                trigger_started,
+                                            );
+                                        }
+                                    });
+                                }
+                                Ok(OcrCaptureOutcome::PermissionRequired { message }) => {
+                                    let _ = app_handle.emit(
+                                        "ocr://permission-required",
+                                        serde_json::json!({ "message": message }),
+                                    );
+                                }
+                                Ok(OcrCaptureOutcome::Cancelled) => {}
+                                Err(err) => {
+                                    tracing::warn!(error = %err, "interactive OCR capture failed");
+                                }
+                            }
+                        });
+                        return;
+                    }
 
                     std::thread::spawn(move || {
                         let trigger_started = Instant::now();
@@ -303,6 +358,7 @@ pub fn run() {
                 tracing::warn!(error = %err, "tray icon setup failed");
             }
             start_selection_monitor(app.handle().clone(), Arc::clone(&assistant_for_setup));
+            crate::os::ocr::spawn_vision_warmup();
 
             #[cfg(target_os = "macos")]
             {
@@ -324,7 +380,15 @@ pub fn run() {
                 }
             }
 
-            for shortcut in [DEFAULT_HOTKEY, SECONDARY_HOTKEY] {
+            let ocr_hotkey = app
+                .state::<AppState>()
+                .storage
+                .get_preference(PREF_OCR_HOTKEY)
+                .ok()
+                .flatten()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_OCR_HOTKEY.to_string());
+            for shortcut in [DEFAULT_HOTKEY, SECONDARY_HOTKEY, ocr_hotkey.as_str()] {
                 if let Err(err) = app.global_shortcut().register(shortcut) {
                     tracing::warn!(shortcut = %shortcut, error = %err, "global shortcut registration failed");
                 }
@@ -397,6 +461,10 @@ pub fn run() {
             commands::backup_database,
             commands::restore_database,
             commands::get_storage_health,
+            commands::get_screen_recording_permission,
+            commands::request_screen_recording_permission_cmd,
+            commands::set_ocr_hotkey,
+            commands::trigger_ocr_capture,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

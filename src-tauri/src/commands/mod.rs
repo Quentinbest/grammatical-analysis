@@ -3,6 +3,7 @@ mod dict;
 mod review;
 mod state;
 mod storage;
+mod system;
 mod window;
 mod word;
 
@@ -12,6 +13,7 @@ pub use dict::*;
 pub use review::*;
 pub use state::AppState;
 pub use storage::*;
+pub use system::*;
 pub use window::*;
 pub use word::*;
 
