@@ -253,6 +253,7 @@ fn scrub_labeled_secret(input: &str, key_lower: &str) -> String {
     while i < bytes.len() {
         let prev_ok = i == 0
             || (!bytes[i - 1].is_ascii_alphanumeric() && !matches!(bytes[i - 1], b'_' | b'-'));
+        let is_query_param = i > 0 && matches!(bytes[i - 1], b'?' | b'&');
         if prev_ok && lower_bytes[i..].starts_with(key_bytes) {
             let mut j = i + key_bytes.len();
             // Allow optional closing quote after JSON key: "api_key": "..." or \"api_key\": \"...\"
@@ -314,7 +315,8 @@ fn scrub_labeled_secret(input: &str, key_lower: &str) -> String {
                     let start = i;
                     while i < bytes.len()
                         && !bytes[i].is_ascii_whitespace()
-                        && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}' | b')' | b';' | b'&')
+                        && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}' | b')' | b';')
+                        && !(is_query_param && bytes[i] == b'&')
                     {
                         i += 1;
                     }
@@ -613,6 +615,8 @@ mod tests {
                 r#"Authorization: Digest username="alice", response="deadbeef123456""#,
                 "deadbeef123456",
             ),
+            ("x-api-key: custom&secret987654", "secret987654"),
+            ("password=correct&horse", "horse"),
         ];
         for (input, secret) in cases {
             let out = redact_sensitive_text(input);
