@@ -2,10 +2,16 @@ use std::fmt;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::os::clipboard::{capture_selected_text, ClipboardError, ClipboardPort};
-use crate::os::floating_window::Point;
+use crate::os::floating_window::{
+    show_floating_window_near_cursor, Point, DEFAULT_WINDOW_MARGIN,
+};
+use crate::os::lookup_popover::{show_word_popover_near_cursor, WORD_POPOVER_WINDOW_LABEL};
+use crate::os::selection_monitor::{
+    recommend_selection_mode, SelectionMode, WordLookupTriggerPayload, WORD_LOOKUP_TRIGGER_EVENT,
+};
 
 pub const DEFAULT_HOTKEY: &str = "Alt+E";
 pub const SECONDARY_HOTKEY: &str = "CommandOrControl+Shift+E";
@@ -293,28 +299,189 @@ pub fn build_selection_error_payload(err: &HotkeyError, hotkey: &str) -> Selecti
     }
 }
 
-/// Executes the hotkey capture flow: captures selected text with clipboard
-/// restore protection and emits `selection://captured` through Tauri.
+/// Classification result for text captured via hotkey or OCR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutedCapture {
+    pub mode: SelectionMode,
+    pub text: String,
+}
+
+const OUTER_WORD_PUNCT: &[char] = &[
+    '.', ',', ';', ':', '!', '?', '"', '\'', '(', ')', '[', ']', '{', '}', '\u{201C}', '\u{201D}',
+    '\u{2018}', '\u{2019}',
+];
+
+/// Routes captured text to `Word` or `Grammar`.
+///
+/// Reuses `recommend_selection_mode` and additionally strips accidental outer
+/// punctuation from single-word OCR/selection captures (for example `"sanctioned."`
+/// or `"\"ephemeral\","`) so isolated words still open the word popover.
+pub fn classify_captured_text(raw: &str) -> RoutedCapture {
+    let trimmed = raw.trim();
+    if !trimmed.contains('\n') {
+        let word_tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if word_tokens.len() == 1 {
+            let cleaned = trimmed.trim_matches(OUTER_WORD_PUNCT);
+            let ascii_letters = cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count();
+            if ascii_letters >= 2 && recommend_selection_mode(Some(cleaned)) == SelectionMode::Word
+            {
+                return RoutedCapture {
+                    mode: SelectionMode::Word,
+                    text: cleaned.to_string(),
+                };
+            }
+        } else if (2..=3).contains(&word_tokens.len()) {
+            let cleaned = trimmed.trim_matches(&[
+                ',', ':', '"', '\'', '(', ')', '[', ']', '{', '}', '\u{201C}', '\u{201D}',
+                '\u{2018}', '\u{2019}',
+            ][..]);
+            if recommend_selection_mode(Some(cleaned)) == SelectionMode::Word {
+                return RoutedCapture {
+                    mode: SelectionMode::Word,
+                    text: cleaned.to_string(),
+                };
+            }
+        }
+    }
+
+    if recommend_selection_mode(Some(trimmed)) == SelectionMode::Word {
+        return RoutedCapture {
+            mode: SelectionMode::Word,
+            text: trimmed.to_string(),
+        };
+    }
+
+    RoutedCapture {
+        mode: SelectionMode::Grammar,
+        text: trimmed.to_string(),
+    }
+}
+
+/// Emits the appropriate word-lookup or grammar-analysis event for captured text
+/// and shows either the lightweight `word-popover` or the main floating window.
+#[allow(clippy::too_many_arguments)]
+pub fn dispatch_captured_text<R: Runtime>(
+    app: &AppHandle<R>,
+    raw_text: String,
+    cursor: Point,
+    hotkey: String,
+    latency_ms: u64,
+    trigger_started: Instant,
+    source_app: Option<String>,
+    keep_pinned_popover: bool,
+) -> Result<SelectionMode, HotkeyError> {
+    let routed = classify_captured_text(&raw_text);
+    match routed.mode {
+        SelectionMode::Word => {
+            let payload = WordLookupTriggerPayload {
+                word: routed.text,
+                context_sentence: None,
+                source_app,
+                cursor,
+                latency_ms,
+            };
+            let target_label = if app.get_webview_window(WORD_POPOVER_WINDOW_LABEL).is_some() {
+                WORD_POPOVER_WINDOW_LABEL
+            } else {
+                "main"
+            };
+            app.emit_to(target_label, WORD_LOOKUP_TRIGGER_EVENT, &payload)
+                .map_err(|err| HotkeyError::EmitFailed(err.to_string()))?;
+
+            let ui_app = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(popover) = ui_app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {
+                    let live_cursor = ui_app
+                        .get_webview_window("main")
+                        .and_then(|w| w.cursor_position().ok())
+                        .map(|pos| Point {
+                            x: pos.x.round() as i32,
+                            y: pos.y.round() as i32,
+                        })
+                        .unwrap_or(cursor);
+                    let stay_pinned =
+                        keep_pinned_popover && popover.is_visible().unwrap_or(false);
+                    if !stay_pinned {
+                        if let Err(err) = show_word_popover_near_cursor(
+                            &popover,
+                            live_cursor,
+                            DEFAULT_WINDOW_MARGIN,
+                        ) {
+                            tracing::warn!(error = %err, "word popover placement failed");
+                        }
+                    }
+                } else if let Some(win) = ui_app.get_webview_window("main") {
+                    let _ = show_floating_window_near_cursor(
+                        &win,
+                        cursor,
+                        DEFAULT_WINDOW_MARGIN,
+                        trigger_started,
+                    );
+                }
+            });
+            Ok(SelectionMode::Word)
+        }
+        SelectionMode::Grammar => {
+            let payload = SelectionCapturedPayload {
+                text: routed.text,
+                cursor,
+                hotkey,
+                latency_ms,
+            };
+            emit_selection_captured(app, &payload)?;
+
+            let ui_app = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(win) = ui_app.get_webview_window("main") {
+                    let live_cursor = win
+                        .cursor_position()
+                        .ok()
+                        .map(|pos| Point {
+                            x: pos.x.round() as i32,
+                            y: pos.y.round() as i32,
+                        })
+                        .unwrap_or(cursor);
+                    if let Err(err) = show_floating_window_near_cursor(
+                        &win,
+                        live_cursor,
+                        DEFAULT_WINDOW_MARGIN,
+                        trigger_started,
+                    ) {
+                        tracing::warn!(error = %err, "floating window placement failed");
+                    }
+                }
+            });
+            Ok(SelectionMode::Grammar)
+        }
+    }
+}
+
+/// Captures selected text via the clipboard port with restore protection and
+/// routes single words / short phrases to `word-popover` or sentences to `main`.
 pub fn trigger_hotkey_capture<R: Runtime, P: ClipboardPort + ?Sized>(
     app: &AppHandle<R>,
     clipboard: &P,
     spec: &HotkeySpec,
     cursor: Point,
     poll_timeout_ms: u64,
-) -> Result<SelectionCapturedPayload, HotkeyError> {
+    trigger_started: Instant,
+    source_app: Option<String>,
+    keep_pinned_popover: bool,
+) -> Result<SelectionMode, HotkeyError> {
     let started = Instant::now();
     let text = capture_selected_text(clipboard, None, poll_timeout_ms)
         .map_err(HotkeyError::CaptureFailed)?;
 
-    let payload = SelectionCapturedPayload {
+    dispatch_captured_text(
+        app,
         text,
         cursor,
-        hotkey: spec.to_string(),
-        latency_ms: started.elapsed().as_millis() as u64,
-    };
-
-    emit_selection_captured(app, &payload)?;
-    Ok(payload)
+        spec.to_string(),
+        started.elapsed().as_millis() as u64,
+        trigger_started,
+        source_app,
+        keep_pinned_popover,
+    )
 }
 
 #[cfg(test)]
@@ -477,5 +644,31 @@ mod tests {
         );
         assert_eq!(empty.code, "empty-selection");
         assert!(empty.message.contains("Cmd+Shift+E"));
+    }
+
+    #[test]
+    fn classify_captured_text_routes_words_phrases_and_ocr_punctuation_to_word_mode() {
+        let single = classify_captured_text("ephemeral");
+        assert_eq!(single.mode, SelectionMode::Word);
+        assert_eq!(single.text, "ephemeral");
+
+        let ocr_period = classify_captured_text("  sanctioned. ");
+        assert_eq!(ocr_period.mode, SelectionMode::Word);
+        assert_eq!(ocr_period.text, "sanctioned");
+
+        let ocr_quoted = classify_captured_text("\u{201C}ubiquitous,\u{201D}");
+        assert_eq!(ocr_quoted.mode, SelectionMode::Word);
+        assert_eq!(ocr_quoted.text, "ubiquitous");
+
+        let phrase = classify_captured_text("bite the bullet,");
+        assert_eq!(phrase.mode, SelectionMode::Word);
+        assert_eq!(phrase.text, "bite the bullet");
+
+        let sentence = classify_captured_text("We sat on the river bank.");
+        assert_eq!(sentence.mode, SelectionMode::Grammar);
+        assert_eq!(sentence.text, "We sat on the river bank.");
+
+        let multi_line = classify_captured_text("hello\nworld");
+        assert_eq!(multi_line.mode, SelectionMode::Grammar);
     }
 }

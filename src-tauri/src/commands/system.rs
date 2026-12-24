@@ -8,8 +8,8 @@ use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
 use crate::dict::DictStatus;
 use crate::domain::types::ProviderConfig;
-use crate::os::floating_window::{show_floating_window_near_cursor, Point, DEFAULT_WINDOW_MARGIN};
-use crate::os::hotkey::{emit_selection_captured, HotkeySpec, SelectionCapturedPayload};
+use crate::os::floating_window::Point;
+use crate::os::hotkey::{dispatch_captured_text, HotkeySpec};
 use crate::os::ocr::{
     capture_interactive_ocr, preflight_screen_recording_permission,
     request_screen_recording_permission, OcrCaptureOutcome, DEFAULT_OCR_HOTKEY, PREF_OCR_HOTKEY,
@@ -197,6 +197,7 @@ pub fn set_ocr_hotkey(
 pub async fn trigger_ocr_capture(
     app: AppHandle,
     state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
 ) -> Result<OcrCaptureOutcome, String> {
     let configured_hotkey = state
         .storage
@@ -205,6 +206,7 @@ pub async fn trigger_ocr_capture(
         .flatten()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_OCR_HOTKEY.to_string());
+    let keep_pinned_popover = assistant.is_word_popover_pinned();
     let outcome = tokio::task::spawn_blocking(capture_interactive_ocr)
         .await
         .map_err(|e| e.to_string())?
@@ -223,27 +225,18 @@ pub async fn trigger_ocr_capture(
                 y: pos.y.round() as i32,
             })
             .unwrap_or(Point { x: 240, y: 180 });
-        let payload = SelectionCapturedPayload {
-            text: text.clone(),
+        if let Err(err) = dispatch_captured_text(
+            &app,
+            text.clone(),
             cursor,
-            hotkey: configured_hotkey,
+            configured_hotkey,
             latency_ms,
-        };
-        if let Err(err) = emit_selection_captured(&app, &payload) {
-            tracing::warn!(error = %err, "failed to emit selection://captured after OCR");
+            Instant::now(),
+            None,
+            keep_pinned_popover,
+        ) {
+            tracing::warn!(error = %err, "failed to dispatch OCR captured text");
         }
-        let main_app = app.clone();
-        let started = Instant::now();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(win) = main_app.get_webview_window("main") {
-                let _ = show_floating_window_near_cursor(
-                    &win,
-                    cursor,
-                    DEFAULT_WINDOW_MARGIN,
-                    started,
-                );
-            }
-        });
     }
 
     Ok(outcome)
