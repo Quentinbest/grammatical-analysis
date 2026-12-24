@@ -1,5 +1,6 @@
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -16,7 +17,86 @@ use crate::os::ocr::{
 use crate::os::selection_monitor::SelectionAssistantState;
 use crate::os::tts::{speak_offline, stop_speaking as native_stop_speaking, TtsAccent};
 
+use crate::storage::SecretStore;
+
 use super::state::{resolve_api_key, AppState};
+
+const LOCAL_SERVICE_PROBE_TIMEOUT: Duration = Duration::from_millis(120);
+
+fn parse_host_port(base_url: &str) -> Option<(String, u16)> {
+    let trimmed = base_url.trim();
+    let (scheme, rest) = trimmed.split_once("://")?;
+    let default_port: u16 = if scheme.eq_ignore_ascii_case("https") {
+        443
+    } else if scheme.eq_ignore_ascii_case("http") {
+        80
+    } else {
+        return None;
+    };
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    let authority = authority.rsplit('@').next()?;
+    if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        let host = &authority[1..end];
+        let after = &authority[end + 1..];
+        let port = if let Some(p) = after.strip_prefix(':') {
+            p.parse::<u16>().ok()?
+        } else {
+            default_port
+        };
+        return Some((host.to_string(), port));
+    }
+    if let Some((host, port_str)) = authority.rsplit_once(':') {
+        let port = port_str.parse::<u16>().ok()?;
+        Some((host.to_string(), port))
+    } else {
+        Some((authority.to_string(), default_port))
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+fn is_local_service_reachable(base_url: &str, timeout: Duration) -> bool {
+    let Some((host, port)) = parse_host_port(base_url) else {
+        return false;
+    };
+    if !is_loopback_host(&host) {
+        return true;
+    }
+    let Ok(addrs) = (host.as_str(), port).to_socket_addrs() else {
+        return false;
+    };
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, timeout).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_provider_ready(provider: &ProviderConfig, secrets: &dyn SecretStore) -> bool {
+    match provider {
+        ProviderConfig::Ollama { base_url, .. } => {
+            is_local_service_reachable(base_url, LOCAL_SERVICE_PROBE_TIMEOUT)
+        }
+        ProviderConfig::OpenaiCompatible {
+            base_url,
+            api_key_ref,
+            ..
+        } => {
+            if api_key_ref.trim().eq_ignore_ascii_case("none") || api_key_ref.trim().is_empty() {
+                is_local_service_reachable(base_url, LOCAL_SERVICE_PROBE_TIMEOUT)
+            } else {
+                resolve_api_key(secrets, provider).ok().flatten().is_some()
+            }
+        }
+        ProviderConfig::Anthropic { .. } => {
+            resolve_api_key(secrets, provider).ok().flatten().is_some()
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,21 +116,9 @@ pub fn get_onboarding_readiness(
 ) -> OnboardingReadinessStatus {
     let status = assistant.status();
     let providers = state.storage.list_providers().unwrap_or_default();
-    let has_ready_provider = providers.iter().any(|p| match p {
-        ProviderConfig::Ollama { .. } => true,
-        ProviderConfig::OpenaiCompatible { api_key_ref, .. } => {
-            api_key_ref.trim().eq_ignore_ascii_case("none")
-                || api_key_ref.trim().is_empty()
-                || resolve_api_key(state.secrets.as_ref(), p)
-                    .ok()
-                    .flatten()
-                    .is_some()
-        }
-        ProviderConfig::Anthropic { .. } => resolve_api_key(state.secrets.as_ref(), p)
-            .ok()
-            .flatten()
-            .is_some(),
-    });
+    let has_ready_provider = providers
+        .iter()
+        .any(|p| is_provider_ready(p, state.secrets.as_ref()));
 
     let ecdict_ready = matches!(state.dict.status(), DictStatus::Ready { .. });
     let kaikki_ready = matches!(state.kaikki.status(), DictStatus::Ready { .. });
@@ -193,4 +261,70 @@ pub fn speak_text(
 #[tauri::command]
 pub fn stop_speaking() -> Result<(), String> {
     native_stop_speaking()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+    use crate::storage::InMemorySecretStore;
+
+    #[test]
+    fn provider_readiness_requires_reachable_local_service_for_seeded_presets() {
+        let secrets = InMemorySecretStore::new();
+
+        // Bind then drop an ephemeral port to obtain an unused localhost port.
+        let closed_port = {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+            listener.local_addr().unwrap().port()
+        };
+
+        let offline_ollama = ProviderConfig::Ollama {
+            id: "ollama".into(),
+            name: "Ollama".into(),
+            base_url: format!("http://127.0.0.1:{closed_port}"),
+            model: "qwen2.5:14b".into(),
+        };
+        let offline_lmstudio = ProviderConfig::OpenaiCompatible {
+            id: "lmstudio".into(),
+            name: "LM Studio".into(),
+            base_url: format!("http://127.0.0.1:{closed_port}/v1"),
+            api_key_ref: "none".into(),
+            model: "local-model".into(),
+        };
+        assert!(
+            !is_provider_ready(&offline_ollama, &secrets),
+            "offline seeded Ollama must not report ready"
+        );
+        assert!(
+            !is_provider_ready(&offline_lmstudio, &secrets),
+            "offline seeded keyless LM Studio must not report ready"
+        );
+
+        let live_listener = TcpListener::bind("127.0.0.1:0").expect("bind live listener");
+        let live_port = live_listener.local_addr().unwrap().port();
+        let live_ollama = ProviderConfig::Ollama {
+            id: "ollama".into(),
+            name: "Ollama".into(),
+            base_url: format!("http://127.0.0.1:{live_port}"),
+            model: "qwen2.5:14b".into(),
+        };
+        assert!(
+            is_provider_ready(&live_ollama, &secrets),
+            "reachable local Ollama must report ready"
+        );
+
+        let cloud_provider = ProviderConfig::OpenaiCompatible {
+            id: "openai".into(),
+            name: "OpenAI".into(),
+            base_url: "https://api.openai.com/v1".into(),
+            api_key_ref: "openai".into(),
+            model: "gpt-4o".into(),
+        };
+        assert!(!is_provider_ready(&cloud_provider, &secrets));
+        secrets.set("openai", "sk-test-valid-key").unwrap();
+        assert!(is_provider_ready(&cloud_provider, &secrets));
+        drop(live_listener);
+    }
 }

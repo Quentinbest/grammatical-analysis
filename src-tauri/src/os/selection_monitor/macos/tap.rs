@@ -25,7 +25,8 @@ use super::ax::{
 };
 use super::ffi::{
     bundle_id_for_pid, inspect_topmost_window_owner, CFMachPortCreateRunLoopSource,
-    CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRun, CFRunLoopStop,
+    CFMachPortInvalidate, CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRemoveSource,
+    CFRunLoopRun, CFRunLoopStop,
     CGEventGetIntegerValueField,
     CGEventGetLocation, CGEventMask, CGEventRef, CGEventTapCreate, CGEventTapEnable,
     CGEventTapProxy, CGEventType, CfGuard, K_CF_RUN_LOOP_COMMON_MODES, K_CG_EVENT_KEY_DOWN,
@@ -630,6 +631,7 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                         (*ctx_ptr)
                             .tap_port
                             .store(std::ptr::null_mut(), Ordering::SeqCst);
+                        CFMachPortInvalidate(tap);
                     }
                     if assistant.set_event_tap_active(false) {
                         let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
@@ -639,8 +641,8 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                 }
                 let _source_guard = CfGuard(source.cast_const());
 
+                let rl = unsafe { CFRunLoopGetCurrent() };
                 unsafe {
-                    let rl = CFRunLoopGetCurrent();
                     tap_runloop.store(rl, Ordering::Release);
                     CFRunLoopAddSource(rl, source, K_CF_RUN_LOOP_COMMON_MODES);
                     CGEventTapEnable(tap, true);
@@ -654,6 +656,9 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                     (*ctx_ptr)
                         .tap_port
                         .store(std::ptr::null_mut(), Ordering::SeqCst);
+                    CGEventTapEnable(tap, false);
+                    CFRunLoopRemoveSource(rl, source, K_CF_RUN_LOOP_COMMON_MODES);
+                    CFMachPortInvalidate(tap);
                 }
                 if assistant.set_event_tap_active(false) {
                     let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
