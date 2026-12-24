@@ -53,6 +53,7 @@ export interface SettingsDrawerProps {
   readonly wordLookups?: readonly WordLookupEntry[];
   readonly isDragOver?: boolean;
   readonly topBanner?: ReactNode;
+  readonly lastFailingSentence?: string | null;
   readonly onClose: () => void;
   readonly onSaveProvider: (config: ProviderConfig, apiKey?: string) => Promise<void>;
   readonly onSaveAction: (action: CustomAction) => Promise<void>;
@@ -166,6 +167,7 @@ export function SettingsDrawer({
   wordLookups = [],
   isDragOver = false,
   topBanner,
+  lastFailingSentence,
   onClose,
   onSaveProvider,
   onSaveAction,
@@ -506,6 +508,7 @@ export function SettingsDrawer({
               onChangeWindowMaterial={onChangeWindowMaterial}
               mainWindowSizePreset={mainWindowSizePreset}
               onSelectMainWindowSizePreset={handleSelectMainWindowSizePreset}
+              lastFailingSentence={lastFailingSentence}
             />
           ) : null}
 

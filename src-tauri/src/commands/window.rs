@@ -195,7 +195,7 @@ pub fn confirm_selection_pill(
                             "SelectionPill",
                         );
                         if let Err(emit_err) = emit_selection_error(&app_handle, &payload) {
-                            eprintln!("failed to emit selection://error: {emit_err}");
+                            tracing::warn!(error = %emit_err, "failed to emit selection://error");
                         }
                         (cursor, None)
                     }
@@ -213,7 +213,7 @@ pub fn confirm_selection_pill(
                         latency_ms,
                     };
                     if let Err(err) = emit_selection_captured(&app_handle, &payload) {
-                        eprintln!("failed to emit selection://captured: {err}");
+                        tracing::warn!(error = %err, "failed to emit selection://captured");
                     }
                 }
                 SelectionMode::Word => {
@@ -235,7 +235,7 @@ pub fn confirm_selection_pill(
                     if let Err(err) =
                         app_handle.emit_to(target_label, WORD_LOOKUP_TRIGGER_EVENT, &payload)
                     {
-                        eprintln!("failed to emit selection://word-lookup: {err}");
+                        tracing::warn!(error = %err, "failed to emit selection://word-lookup");
                     }
                 }
             }
@@ -252,7 +252,7 @@ pub fn confirm_selection_pill(
                         if let Err(place_err) =
                             show_word_popover_near_cursor(&popover, cursor, DEFAULT_WINDOW_MARGIN)
                         {
-                            eprintln!("word popover placement failed: {place_err}");
+                            tracing::warn!(error = %place_err, "word popover placement failed");
                         }
                     }
                 } else if let Some(win) = main_app.get_webview_window("main") {
@@ -272,12 +272,12 @@ pub fn confirm_selection_pill(
                         DEFAULT_WINDOW_MARGIN,
                         trigger_started,
                     ) {
-                        eprintln!("main window placement after pill confirm failed: {place_err}");
+                        tracing::warn!(error = %place_err, "main window placement after pill confirm failed");
                     }
                 }
             }
         }) {
-            eprintln!("failed to dispatch window show to main thread: {err}");
+            tracing::warn!(error = %err, "failed to dispatch window show to main thread");
         }
     });
 

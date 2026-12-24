@@ -1,7 +1,9 @@
 pub mod commands;
+pub mod diagnostics;
 pub mod dict;
 pub mod domain;
 pub mod llm;
+pub mod logging;
 pub mod os;
 pub mod retrieval;
 pub mod storage;
@@ -111,6 +113,8 @@ fn neutralize_dark_media_query(css: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _log_dir = logging::init_logging(None);
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting grammatical-analysis");
     let assistant = Arc::new(SelectionAssistantState::new());
     let assistant_for_hotkey = Arc::clone(&assistant);
     let assistant_for_window = Arc::clone(&assistant);
@@ -189,10 +193,10 @@ pub fn run() {
                             initial_cursor,
                             DEFAULT_POLL_TIMEOUT_MS,
                         ) {
-                            eprintln!("hotkey capture failed ({shortcut_label}): {err}");
+                            tracing::warn!(shortcut = %shortcut_label, error = %err, "hotkey capture failed");
                             let payload = build_selection_error_payload(&err, &spec.to_string());
                             if let Err(emit_err) = emit_selection_error(&app_handle, &payload) {
-                                eprintln!("failed to emit selection://error: {emit_err}");
+                                tracing::warn!(error = %emit_err, "failed to emit selection://error");
                             }
                         }
 
@@ -213,11 +217,11 @@ pub fn run() {
                                     DEFAULT_WINDOW_MARGIN,
                                     trigger_started,
                                 ) {
-                                    eprintln!("floating window placement failed: {err}");
+                                    tracing::warn!(error = %err, "floating window placement failed");
                                 }
                             }
                         }) {
-                            eprintln!("failed to dispatch window show to main thread: {err}");
+                            tracing::warn!(error = %err, "failed to dispatch window show to main thread");
                         }
                     });
                 })
@@ -280,7 +284,7 @@ pub fn run() {
             }
             let secrets: Arc<dyn SecretStore> = Arc::new(KeychainSecretStore::default());
             if let Err(err) = migrate_sqlite_api_keys_once(&storage, secrets.as_ref()) {
-                eprintln!("api key migration to keychain failed: {err}");
+                tracing::warn!(error = %err, "api key migration to keychain failed");
             }
             let resource_dir = app.path().resource_dir().ok();
             app.manage(AppState::with_paths_and_secrets(
@@ -296,7 +300,7 @@ pub fn run() {
             }
 
             if let Err(err) = setup_tray(app.handle(), Arc::clone(&assistant_for_setup)) {
-                eprintln!("tray icon setup failed: {err}");
+                tracing::warn!(error = %err, "tray icon setup failed");
             }
             start_selection_monitor(app.handle().clone(), Arc::clone(&assistant_for_setup));
 
@@ -322,7 +326,7 @@ pub fn run() {
 
             for shortcut in [DEFAULT_HOTKEY, SECONDARY_HOTKEY] {
                 if let Err(err) = app.global_shortcut().register(shortcut) {
-                    eprintln!("global shortcut {shortcut} registration failed: {err}");
+                    tracing::warn!(shortcut = %shortcut, error = %err, "global shortcut registration failed");
                 }
             }
             Ok(())
@@ -389,6 +393,10 @@ pub fn run() {
             commands::open_settings_window,
             commands::close_settings_window,
             commands::focus_main_window,
+            commands::export_diagnostics_bundle,
+            commands::backup_database,
+            commands::restore_database,
+            commands::get_storage_health,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

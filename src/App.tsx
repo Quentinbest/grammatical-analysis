@@ -48,6 +48,7 @@ export function App() {
   const [wordQuery, setWordQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [captureError, setCaptureError] = useState<SelectionErrorEvent | null>(null);
+  const [lastFailingSentence, setLastFailingSentence] = useState<string | null>(null);
   const topbarInputRef = useRef<HTMLInputElement>(null);
 
   const { isDragOver, globalImportProgress } = useMdxDragDrop();
@@ -57,6 +58,20 @@ export function App() {
   const { state, start, cancel, loadSnapshot } = useAnalysisStream({
     onCompleted: data.handleAnalysisCompleted,
   });
+
+  useEffect(() => {
+    if (state.kind === "error" || state.kind === "fallback") {
+      const failing = state.sourceText.trim();
+      if (failing) {
+        setLastFailingSentence(failing);
+        try {
+          window.localStorage.setItem("ga_last_failing_sentence", failing);
+        } catch {
+          // Ignore restricted storage.
+        }
+      }
+    }
+  }, [state]);
 
   const wordLookup = useWordLookup({
     onLookupRecorded: () => {
@@ -384,6 +399,7 @@ export function App() {
         history={data.history}
         wordLookups={data.wordLookups}
         isDragOver={isDragOver}
+        lastFailingSentence={lastFailingSentence}
         onClose={() => setDrawerOpen(false)}
         onSaveProvider={data.handleSaveProvider}
         onSaveAction={data.handleSaveAction}

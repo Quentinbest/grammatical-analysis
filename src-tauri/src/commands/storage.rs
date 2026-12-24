@@ -216,3 +216,76 @@ pub fn list_history(
         .list_history(limit, offset)
         .map_err(|e| e.to_string())
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageHealthStatus {
+    pub integrity_ok: bool,
+    pub recovery_notice: Option<String>,
+    pub log_dir: String,
+}
+
+#[tauri::command]
+pub fn get_storage_health(state: State<'_, AppState>) -> StorageHealthStatus {
+    StorageHealthStatus {
+        integrity_ok: state.storage.quick_check().is_ok(),
+        recovery_notice: state.storage.recovery_notice(),
+        log_dir: crate::logging::active_log_dir()
+            .to_string_lossy()
+            .into_owned(),
+    }
+}
+
+#[tauri::command]
+pub fn backup_database(
+    dest_path: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let target = match dest_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(path) => std::path::PathBuf::from(path),
+        None => {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            crate::diagnostics::default_diagnostics_output_dir()
+                .join(format!("grammatical-analysis-backup-{ts}.db"))
+        }
+    };
+    state
+        .storage
+        .backup_to(&target)
+        .map_err(|e| e.to_string())?;
+    tracing::info!(dest = %target.display(), "database backup completed");
+    Ok(target.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn restore_database(
+    source_path: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let trimmed = source_path.trim();
+    if trimmed.is_empty() {
+        return Err("backup path cannot be empty".into());
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    state
+        .storage
+        .restore_from(&path)
+        .map_err(|e| e.to_string())?;
+    tracing::info!(source = %path.display(), "database restore completed");
+    Ok(())
+}
+
+#[tauri::command]
+pub fn export_diagnostics_bundle(
+    request: crate::diagnostics::DiagnosticsExportRequest,
+    state: State<'_, AppState>,
+) -> Result<crate::diagnostics::DiagnosticsExportResult, String> {
+    crate::diagnostics::export_diagnostics_bundle(&state, &request)
+}
