@@ -479,6 +479,9 @@ pub fn run() {
             commands::request_screen_recording_permission_cmd,
             commands::set_ocr_hotkey,
             commands::trigger_ocr_capture,
+            commands::get_onboarding_readiness,
+            commands::speak_text,
+            commands::stop_speaking,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

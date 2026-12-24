@@ -25,7 +25,9 @@ use super::ax::{
 };
 use super::ffi::{
     bundle_id_for_pid, inspect_topmost_window_owner, CFMachPortCreateRunLoopSource,
-    CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRun, CGEventGetIntegerValueField,
+    CFMachPortInvalidate, CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRemoveSource,
+    CFRunLoopRun, CFRunLoopStop,
+    CGEventGetIntegerValueField,
     CGEventGetLocation, CGEventMask, CGEventRef, CGEventTapCreate, CGEventTapEnable,
     CGEventTapProxy, CGEventType, CfGuard, K_CF_RUN_LOOP_COMMON_MODES, K_CG_EVENT_KEY_DOWN,
     K_CG_EVENT_LEFT_MOUSE_DOWN, K_CG_EVENT_LEFT_MOUSE_DRAGGED, K_CG_EVENT_LEFT_MOUSE_UP,
@@ -499,6 +501,44 @@ fn handle_worker_dispatch(
 pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistantState>) {
     let (tx, rx) = mpsc::channel::<TapDispatch>();
 
+    let tap_runloop = Arc::new(AtomicPtr::<c_void>::new(std::ptr::null_mut()));
+    let tap_runloop_for_watcher = Arc::clone(&tap_runloop);
+    let tcc_app = app.clone();
+    let tcc_assistant = Arc::clone(&assistant);
+    std::thread::Builder::new()
+        .name("ga-accessibility-tcc-watcher".into())
+        .spawn(move || {
+            let mut last_trusted = super::is_accessibility_trusted();
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                if tcc_assistant.is_exiting() {
+                    return;
+                }
+                let current_trusted = super::is_accessibility_trusted();
+                if current_trusted != last_trusted {
+                    let regranted = !last_trusted && current_trusted;
+                    last_trusted = current_trusted;
+                    tracing::warn!(
+                        accessibility_trusted = current_trusted,
+                        "accessibility permission state changed"
+                    );
+                    if regranted {
+                        let rl = tap_runloop_for_watcher.load(Ordering::Acquire);
+                        if !rl.is_null() {
+                            unsafe {
+                                CFRunLoopStop(rl);
+                            }
+                        }
+                    }
+                    let _ = tcc_app.emit(
+                        "permissions://accessibility-changed",
+                        serde_json::json!({ "accessibilityTrusted": current_trusted }),
+                    );
+                }
+            }
+        })
+        .expect("spawn accessibility tcc watcher thread");
+
     let worker_app = app.clone();
     let tap_app = app;
     let worker_assistant = Arc::clone(&assistant);
@@ -591,6 +631,7 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                         (*ctx_ptr)
                             .tap_port
                             .store(std::ptr::null_mut(), Ordering::SeqCst);
+                        CFMachPortInvalidate(tap);
                     }
                     if assistant.set_event_tap_active(false) {
                         let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());
@@ -600,8 +641,9 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                 }
                 let _source_guard = CfGuard(source.cast_const());
 
+                let rl = unsafe { CFRunLoopGetCurrent() };
                 unsafe {
-                    let rl = CFRunLoopGetCurrent();
+                    tap_runloop.store(rl, Ordering::Release);
                     CFRunLoopAddSource(rl, source, K_CF_RUN_LOOP_COMMON_MODES);
                     CGEventTapEnable(tap, true);
                 }
@@ -610,9 +652,13 @@ pub fn start_selection_monitor(app: AppHandle, assistant: Arc<SelectionAssistant
                 }
                 unsafe {
                     CFRunLoopRun();
+                    tap_runloop.store(std::ptr::null_mut(), Ordering::Release);
                     (*ctx_ptr)
                         .tap_port
                         .store(std::ptr::null_mut(), Ordering::SeqCst);
+                    CGEventTapEnable(tap, false);
+                    CFRunLoopRemoveSource(rl, source, K_CF_RUN_LOOP_COMMON_MODES);
+                    CFMachPortInvalidate(tap);
                 }
                 if assistant.set_event_tap_active(false) {
                     let _ = tap_app.emit(ASSISTANT_STATUS_EVENT, assistant.status());

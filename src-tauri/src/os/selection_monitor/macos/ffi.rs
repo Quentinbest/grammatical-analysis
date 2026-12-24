@@ -133,13 +133,20 @@ extern "C" {
         port: CFMachPortRef,
         order: CFIndex,
     ) -> CFRunLoopSourceRef;
+    pub(super) fn CFMachPortInvalidate(port: CFMachPortRef);
     pub(super) fn CFRunLoopGetCurrent() -> CFRunLoopRef;
     pub(super) fn CFRunLoopAddSource(
         rl: CFRunLoopRef,
         source: CFRunLoopSourceRef,
         mode: CFRunLoopMode,
     );
+    pub(super) fn CFRunLoopRemoveSource(
+        rl: CFRunLoopRef,
+        source: CFRunLoopSourceRef,
+        mode: CFRunLoopMode,
+    );
     pub(super) fn CFRunLoopRun();
+    pub(super) fn CFRunLoopStop(rl: CFRunLoopRef);
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
