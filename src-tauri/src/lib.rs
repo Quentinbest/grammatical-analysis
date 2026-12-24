@@ -23,9 +23,8 @@ use crate::os::floating_window::{
     DEFAULT_WINDOW_MARGIN, SELECTION_PILL_WINDOW_LABEL,
 };
 use crate::os::hotkey::{
-    build_selection_error_payload, emit_selection_captured, emit_selection_error,
-    trigger_hotkey_capture, HotkeySpec, SelectionCapturedPayload, DEFAULT_HOTKEY,
-    SECONDARY_HOTKEY,
+    build_selection_error_payload, dispatch_captured_text, emit_selection_error,
+    trigger_hotkey_capture, HotkeySpec, DEFAULT_HOTKEY, SECONDARY_HOTKEY,
 };
 use crate::os::ocr::{capture_interactive_ocr, OcrCaptureOutcome, DEFAULT_OCR_HOTKEY, PREF_OCR_HOTKEY};
 #[cfg(target_os = "macos")]
@@ -195,31 +194,25 @@ pub fn run() {
                         })
                         .unwrap_or(Point { x: 240, y: 180 });
 
+                    let keep_pinned_popover = assistant_for_hotkey.is_word_popover_pinned();
+
                     if is_ocr_shortcut {
                         std::thread::spawn(move || {
                             let trigger_started = Instant::now();
                             match capture_interactive_ocr() {
                                 Ok(OcrCaptureOutcome::Recognized { text, latency_ms }) => {
-                                    let payload = SelectionCapturedPayload {
+                                    if let Err(err) = dispatch_captured_text(
+                                        &app_handle,
                                         text,
-                                        cursor: initial_cursor,
-                                        hotkey: shortcut_label,
+                                        initial_cursor,
+                                        shortcut_label,
                                         latency_ms,
-                                    };
-                                    if let Err(err) = emit_selection_captured(&app_handle, &payload) {
-                                        tracing::warn!(error = %err, "failed to emit OCR selection://captured");
+                                        trigger_started,
+                                        front_name,
+                                        keep_pinned_popover,
+                                    ) {
+                                        tracing::warn!(error = %err, "failed to dispatch OCR captured text");
                                     }
-                                    let main_app = app_handle.clone();
-                                    let _ = app_handle.run_on_main_thread(move || {
-                                        if let Some(win) = main_app.get_webview_window("main") {
-                                            let _ = show_floating_window_near_cursor(
-                                                &win,
-                                                initial_cursor,
-                                                DEFAULT_WINDOW_MARGIN,
-                                                trigger_started,
-                                            );
-                                        }
-                                    });
                                 }
                                 Ok(OcrCaptureOutcome::PermissionRequired { message }) => {
                                     let _ = app_handle.emit(
@@ -261,36 +254,38 @@ pub fn run() {
                             &spec,
                             initial_cursor,
                             DEFAULT_POLL_TIMEOUT_MS,
+                            trigger_started,
+                            front_name,
+                            keep_pinned_popover,
                         ) {
                             tracing::warn!(shortcut = %shortcut_label, error = %err, "hotkey capture failed");
                             let payload = build_selection_error_payload(&err, &spec.to_string());
                             if let Err(emit_err) = emit_selection_error(&app_handle, &payload) {
                                 tracing::warn!(error = %emit_err, "failed to emit selection://error");
                             }
-                        }
-
-                        let main_app = app_handle.clone();
-                        if let Err(err) = app_handle.run_on_main_thread(move || {
-                            if let Some(win) = main_app.get_webview_window("main") {
-                                let cursor = win
-                                    .cursor_position()
-                                    .ok()
-                                    .map(|pos| Point {
-                                        x: pos.x.round() as i32,
-                                        y: pos.y.round() as i32,
-                                    })
-                                    .unwrap_or(initial_cursor);
-                                if let Err(err) = show_floating_window_near_cursor(
-                                    &win,
-                                    cursor,
-                                    DEFAULT_WINDOW_MARGIN,
-                                    trigger_started,
-                                ) {
-                                    tracing::warn!(error = %err, "floating window placement failed");
+                            let main_app = app_handle.clone();
+                            if let Err(err) = app_handle.run_on_main_thread(move || {
+                                if let Some(win) = main_app.get_webview_window("main") {
+                                    let cursor = win
+                                        .cursor_position()
+                                        .ok()
+                                        .map(|pos| Point {
+                                            x: pos.x.round() as i32,
+                                            y: pos.y.round() as i32,
+                                        })
+                                        .unwrap_or(initial_cursor);
+                                    if let Err(err) = show_floating_window_near_cursor(
+                                        &win,
+                                        cursor,
+                                        DEFAULT_WINDOW_MARGIN,
+                                        trigger_started,
+                                    ) {
+                                        tracing::warn!(error = %err, "floating window placement failed");
+                                    }
                                 }
+                            }) {
+                                tracing::warn!(error = %err, "failed to dispatch window show to main thread");
                             }
-                        }) {
-                            tracing::warn!(error = %err, "failed to dispatch window show to main thread");
                         }
                     });
                 })
