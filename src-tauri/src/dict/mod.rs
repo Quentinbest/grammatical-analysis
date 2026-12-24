@@ -1,6 +1,7 @@
 pub mod downloader;
 pub mod kaikki;
 pub mod mdict;
+pub mod morphology;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
@@ -140,6 +141,12 @@ impl DictManager {
             return Ok(OfflineLookupOutcome::Hit { entry });
         }
 
+        for candidate in morphology::generate_lemma_candidates(&lower) {
+            if let Some(entry) = query_exact(&conn, &candidate, Some(candidate.clone()))? {
+                return Ok(OfflineLookupOutcome::Hit { entry });
+            }
+        }
+
         for candidate in generate_suffix_candidates(&lower) {
             if let Some(entry) = query_exact(&conn, &candidate, Some(candidate.clone()))? {
                 return Ok(OfflineLookupOutcome::Hit { entry });
@@ -147,6 +154,41 @@ impl DictManager {
         }
 
         Ok(OfflineLookupOutcome::NotFound)
+    }
+
+    pub fn resolve_lemma_candidates(&self, raw_word: &str) -> Vec<String> {
+        let lower = raw_word.trim().to_ascii_lowercase();
+        let mut out = Vec::new();
+        if lower.is_empty() {
+            return out;
+        }
+        if self.db_path.is_file() && self.ensure_open().is_ok() {
+            if let Ok(guard) = self.conn.read() {
+                if let Some(conn_mutex) = guard.as_ref() {
+                    if let Ok(conn) = conn_mutex.lock() {
+                        if let Ok(Some(entry)) = query_via_word_forms(&conn, &lower) {
+                            let lemma = entry.word.trim().to_ascii_lowercase();
+                            if !lemma.is_empty() && lemma != lower && !out.contains(&lemma) {
+                                out.push(lemma);
+                            }
+                        }
+                        if let Ok(Some(entry)) = query_exact(&conn, &lower, None) {
+                            for lemma in morphology::parse_ecdict_exchange_lemmas(&entry.exchange) {
+                                if lemma != lower && !out.contains(&lemma) {
+                                    out.push(lemma);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for candidate in morphology::generate_lemma_candidates(&lower) {
+            if !out.contains(&candidate) {
+                out.push(candidate);
+            }
+        }
+        out
     }
 
     pub async fn ensure_downloaded<F>(

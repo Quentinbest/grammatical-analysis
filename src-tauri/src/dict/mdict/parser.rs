@@ -1,12 +1,14 @@
 use std::fs::File;
-use std::io::{Read, Seek};
+use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 use flate2::read::ZlibDecoder;
 
 use super::super::DictError;
+use super::lzo::decompress_lzo1x;
 
 const MAX_MDICT_SECTION_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_DECOMPRESSED_BLOCK_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PREALLOC_ITEMS: usize = 65_536;
 
 #[derive(Clone, Debug)]
@@ -37,7 +39,24 @@ fn checked_section_len(len: u64, remaining: u64, label: &str) -> Result<usize, D
 pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     let mut f = File::open(path)?;
     let file_len = f.metadata()?.len();
-    let header_len_u64 = read_u32_be(&mut f)? as u64;
+    let is_mdd_hint = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mdd"));
+    parse_mdict_reader(&mut f, file_len, is_mdd_hint)
+}
+
+pub(super) fn parse_mdict_bytes(data: &[u8]) -> Result<ParsedMdict, DictError> {
+    let mut cursor = Cursor::new(data);
+    parse_mdict_reader(&mut cursor, data.len() as u64, false)
+}
+
+pub(super) fn parse_mdict_reader<R: Read + Seek>(
+    f: &mut R,
+    file_len: u64,
+    is_mdd_hint: bool,
+) -> Result<ParsedMdict, DictError> {
+    let header_len_u64 = read_u32_be(f)? as u64;
     if header_len_u64 == 0
         || header_len_u64 > 4 * 1024 * 1024
         || header_len_u64 > file_len.saturating_sub(8)
@@ -47,7 +66,7 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     let header_len = header_len_u64 as usize;
     let mut hdr_bytes = vec![0u8; header_len];
     f.read_exact(&mut hdr_bytes)?;
-    let _hdr_adler = read_u32_be(&mut f)?;
+    let _hdr_adler = read_u32_be(f)?;
 
     let u16s: Vec<u16> = hdr_bytes
         .chunks_exact(2)
@@ -64,11 +83,7 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
         "no" | "false" | "" => 0,
         other => other.parse::<u32>().unwrap_or(0),
     };
-    let is_mdd = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("mdd"))
-        || header_xml.contains("<Library_Data");
+    let is_mdd = is_mdd_hint || header_xml.contains("<Library_Data");
     let encoding = extract_xml_attr(&header_xml, "Encoding").unwrap_or_default();
     let title = extract_xml_attr(&header_xml, "Title").unwrap_or_default();
     let is_v2 = version_num >= 2.0;
@@ -76,18 +91,18 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
 
     let (num_key_blocks_u64, num_entries_u64, key_index_comp_len_u64, key_blocks_len_u64) =
         if is_v2 {
-            let nb = read_u64_be(&mut f)?;
-            let ne = read_u64_be(&mut f)?;
-            let _kid = read_u64_be(&mut f)?;
-            let kic = read_u64_be(&mut f)?;
-            let kbl = read_u64_be(&mut f)?;
-            let _adler = read_u32_be(&mut f)?;
+            let nb = read_u64_be(f)?;
+            let ne = read_u64_be(f)?;
+            let _kid = read_u64_be(f)?;
+            let kic = read_u64_be(f)?;
+            let kbl = read_u64_be(f)?;
+            let _adler = read_u32_be(f)?;
             (nb, ne, kic, kbl)
         } else {
-            let nb = read_u32_be(&mut f)? as u64;
-            let ne = read_u32_be(&mut f)? as u64;
-            let kil = read_u32_be(&mut f)? as u64;
-            let kbl = read_u32_be(&mut f)? as u64;
+            let nb = read_u32_be(f)? as u64;
+            let ne = read_u32_be(f)? as u64;
+            let kil = read_u32_be(f)? as u64;
+            let kbl = read_u32_be(f)? as u64;
             (nb, ne, kil, kbl)
         };
 
@@ -114,7 +129,7 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
             let key = ripemd128(&key_in);
             fast_decrypt(&mut kidx_buf[8..], &key);
         }
-        decompress_mdict_block(&kidx_buf)?
+        decompress_mdict_block(&kidx_buf, None)?
     } else {
         kidx_buf
     };
@@ -173,11 +188,11 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     f.read_exact(&mut all_kb)?;
     let mut raw_entries: Vec<(String, u64)> = Vec::with_capacity(num_entries.min(MAX_PREALLOC_ITEMS));
     let mut kb_off = 0usize;
-    for (csz, _) in key_block_sizes {
+    for (csz, dsz) in key_block_sizes {
         if kb_off.checked_add(csz).is_none_or(|end| end > all_kb.len()) {
             return Err(DictError::InvalidDatabase("truncated key block".into()));
         }
-        let decomp = decompress_mdict_block(&all_kb[kb_off..kb_off + csz])?;
+        let decomp = decompress_mdict_block(&all_kb[kb_off..kb_off + csz], Some(dsz))?;
         kb_off += csz;
         let mut p = 0usize;
         while p < decomp.len() {
@@ -221,16 +236,16 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     }
 
     let num_rec_blocks_u64 = if is_v2 {
-        let nb = read_u64_be(&mut f)?;
-        let _ne = read_u64_be(&mut f)?;
-        let _ril = read_u64_be(&mut f)?;
-        let _rdl = read_u64_be(&mut f)?;
+        let nb = read_u64_be(f)?;
+        let _ne = read_u64_be(f)?;
+        let _ril = read_u64_be(f)?;
+        let _rdl = read_u64_be(f)?;
         nb
     } else {
-        let nb = read_u32_be(&mut f)? as u64;
-        let _ne = read_u32_be(&mut f)?;
-        let _ril = read_u32_be(&mut f)?;
-        let _rdl = read_u32_be(&mut f)?;
+        let nb = read_u32_be(f)? as u64;
+        let _ne = read_u32_be(f)?;
+        let _ril = read_u32_be(f)?;
+        let _rdl = read_u32_be(f)?;
         nb
     };
     let remaining_for_rec_meta = file_len.saturating_sub(f.stream_position()?);
@@ -243,9 +258,9 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     let mut rec_sizes = Vec::with_capacity(num_rec_blocks.min(MAX_PREALLOC_ITEMS));
     for _ in 0..num_rec_blocks {
         if is_v2 {
-            rec_sizes.push((read_u64_be(&mut f)?, read_u64_be(&mut f)?));
+            rec_sizes.push((read_u64_be(f)?, read_u64_be(f)?));
         } else {
-            rec_sizes.push((read_u32_be(&mut f)? as u64, read_u32_be(&mut f)? as u64));
+            rec_sizes.push((read_u32_be(f)? as u64, read_u32_be(f)? as u64));
         }
     }
 
@@ -253,18 +268,28 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     let mut decomp_off = 0u64;
     let mut record_blocks = Vec::with_capacity(num_rec_blocks.min(MAX_PREALLOC_ITEMS));
     for (csz, dsz) in rec_sizes {
+        let next_comp_off = comp_off
+            .checked_add(csz)
+            .ok_or_else(|| DictError::InvalidDatabase("MDict record offset overflow".into()))?;
+        if csz > MAX_DECOMPRESSED_BLOCK_BYTES as u64
+            || dsz > MAX_DECOMPRESSED_BLOCK_BYTES as u64
+            || next_comp_off > file_len
+        {
+            return Err(DictError::InvalidDatabase(
+                "MDict record block size exceeds bounds".into(),
+            ));
+        }
+        let next_decomp_off = decomp_off
+            .checked_add(dsz)
+            .ok_or_else(|| DictError::InvalidDatabase("MDict decompressed offset overflow".into()))?;
         record_blocks.push(RecordBlockMeta {
             comp_offset: comp_off,
             comp_size: csz,
             decomp_offset: decomp_off,
             decomp_size: dsz,
         });
-        comp_off = comp_off
-            .checked_add(csz)
-            .ok_or_else(|| DictError::InvalidDatabase("MDict record offset overflow".into()))?;
-        decomp_off = decomp_off
-            .checked_add(dsz)
-            .ok_or_else(|| DictError::InvalidDatabase("MDict decompressed offset overflow".into()))?;
+        comp_off = next_comp_off;
+        decomp_off = next_decomp_off;
     }
 
     let mut entries = Vec::with_capacity(raw_entries.len());
@@ -275,7 +300,18 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
         } else {
             decomp_off
         };
-        entries.push((k.clone(), off, next_off.saturating_sub(off)));
+        if off > decomp_off || next_off > decomp_off || next_off < off {
+            return Err(DictError::InvalidDatabase(
+                "invalid MDict entry record offset".into(),
+            ));
+        }
+        let rec_len = next_off - off;
+        if rec_len > MAX_DECOMPRESSED_BLOCK_BYTES as u64 {
+            return Err(DictError::InvalidDatabase(
+                "MDict entry record length exceeds limit".into(),
+            ));
+        }
+        entries.push((k.clone(), off, rec_len));
     }
 
     Ok(ParsedMdict {
@@ -286,33 +322,67 @@ pub(super) fn parse_mdict_file(path: &Path) -> Result<ParsedMdict, DictError> {
     })
 }
 
-pub(super) fn decompress_mdict_block(block: &[u8]) -> Result<Vec<u8>, DictError> {
+pub(super) fn decompress_mdict_block(
+    block: &[u8],
+    expected_decomp_len: Option<usize>,
+) -> Result<Vec<u8>, DictError> {
     if block.len() < 8 {
         return Err(DictError::InvalidDatabase("MDict block too short".into()));
     }
     let comp_type = u32::from_be_bytes([block[0], block[1], block[2], block[3]]);
+    let expected_adler = u32::from_be_bytes([block[4], block[5], block[6], block[7]]);
     let payload = &block[8..];
-    match comp_type {
-        0x00000000 => Ok(payload.to_vec()),
+    let max_out = match expected_decomp_len {
+        Some(len) if len > 0 => len.min(MAX_DECOMPRESSED_BLOCK_BYTES),
+        _ => MAX_DECOMPRESSED_BLOCK_BYTES,
+    };
+
+    let out = match comp_type {
+        0x00000000 => {
+            if payload.len() > max_out {
+                return Err(DictError::InvalidDatabase(
+                    "MDict uncompressed block exceeds limit".into(),
+                ));
+            }
+            payload.to_vec()
+        }
+        0x01000000 => decompress_lzo1x(payload, max_out)?,
         0x02000000 => {
-            let mut dec = ZlibDecoder::new(payload);
+            let mut dec = ZlibDecoder::new(payload).take((max_out as u64).saturating_add(1));
             let mut out = Vec::new();
             dec.read_to_end(&mut out)?;
-            Ok(out)
+            if out.len() > max_out {
+                return Err(DictError::InvalidDatabase(
+                    "MDict zlib decompressed size limit exceeded".into(),
+                ));
+            }
+            out
         }
-        other => Err(DictError::InvalidDatabase(format!(
-            "unsupported MDict compression type 0x{other:08x}"
-        ))),
+        other => {
+            return Err(DictError::InvalidDatabase(format!(
+                "unsupported MDict compression type 0x{other:08x}"
+            )))
+        }
+    };
+
+    if expected_adler != 0 {
+        let actual = adler2::adler32_slice(&out);
+        if actual != expected_adler {
+            return Err(DictError::InvalidDatabase(format!(
+                "MDict block Adler-32 mismatch: expected 0x{expected_adler:08x}, got 0x{actual:08x}"
+            )));
+        }
     }
+    Ok(out)
 }
 
-fn read_u32_be(f: &mut File) -> Result<u32, DictError> {
+fn read_u32_be<R: Read>(f: &mut R) -> Result<u32, DictError> {
     let mut b = [0u8; 4];
     f.read_exact(&mut b)?;
     Ok(u32::from_be_bytes(b))
 }
 
-fn read_u64_be(f: &mut File) -> Result<u64, DictError> {
+fn read_u64_be<R: Read>(f: &mut R) -> Result<u64, DictError> {
     let mut b = [0u8; 8];
     f.read_exact(&mut b)?;
     Ok(u64::from_be_bytes(b))
