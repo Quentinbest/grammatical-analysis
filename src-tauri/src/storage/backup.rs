@@ -47,6 +47,9 @@ pub fn backup_connection_to_path(conn: &Connection, dest: &Path) -> Result<(), S
             backup.run_to_completion(BACKUP_PAGES_PER_STEP, BACKUP_STEP_PAUSE, None)?;
         }
         scrub_legacy_api_keys_from_backup(&dst_conn)?;
+        // Switch the standalone backup out of WAL mode so SQLITE_OPEN_READ_ONLY can open it
+        // from read-only directories (e.g. Time Machine snapshots or mounted images).
+        dst_conn.execute_batch("PRAGMA journal_mode = DELETE;")?;
         run_quick_check(&dst_conn)?;
     }
 
@@ -77,6 +80,7 @@ pub fn restore_connection_from_path(
         let backup = Backup::new(&src_conn, live_conn)?;
         backup.run_to_completion(BACKUP_PAGES_PER_STEP, BACKUP_STEP_PAUSE, None)?;
     }
+    scrub_legacy_api_keys_from_backup(live_conn)?;
     run_quick_check(live_conn)?;
     Ok(())
 }
@@ -534,6 +538,89 @@ mod tests {
         let rows = reopened.list_history(10, 0).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].source_text, "Must survive lock contention.");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_from_legacy_backup_scrubs_plaintext_api_keys_from_live_db_and_wal() {
+        let dir = unique_temp_dir("ga-restore-scrub-keys");
+        let live_path = dir.join("live.db");
+        let legacy_bak = dir.join("legacy-v083.db");
+        let secret = "sk-legacy-restore-secret-77777";
+
+        {
+            let legacy = Storage::open(&legacy_bak).unwrap();
+            let conn = legacy.conn.lock().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE api_keys (key_ref TEXT PRIMARY KEY, secret_value TEXT NOT NULL);
+                 INSERT INTO api_keys (key_ref, secret_value) VALUES ('openai', 'sk-legacy-restore-secret-77777');
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .unwrap();
+        }
+
+        let live = Storage::open(&live_path).unwrap();
+        live.restore_from(&legacy_bak).unwrap();
+
+        {
+            let conn = live.conn.lock().unwrap();
+            let has_table: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'api_keys'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            assert!(has_table.is_none(), "restored live DB must not retain legacy api_keys table");
+        }
+
+        for candidate in [&live_path, &PathBuf::from(format!("{}-wal", live_path.display()))] {
+            if let Ok(bytes) = fs::read(candidate) {
+                assert!(
+                    !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+                    "restored file {} must not contain plaintext secret bytes",
+                    candidate.display()
+                );
+            }
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_from_backup_in_readonly_directory_succeeds() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = unique_temp_dir("ga-restore-readonly");
+        let ro_dir = dir.join("readonly");
+        fs::create_dir_all(&ro_dir).unwrap();
+        let db_path = dir.join("live.db");
+        let snap_path = ro_dir.join("snap.db");
+
+        let storage = Storage::open(&db_path).unwrap();
+        storage
+            .save_history(&HistoryEntryInput {
+                source_text: "Readonly restore works.".into(),
+                provider_id: "openai".into(),
+                action_id: "analyze".into(),
+                raw_json: "{}".into(),
+                latency_ms: 5,
+            })
+            .unwrap();
+        storage.backup_to(&snap_path).unwrap();
+
+        // Make backup directory read-only (0o555) to simulate Time Machine or mounted images.
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        let res = storage.restore_from(&snap_path);
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+        res.expect("restore from backup in read-only directory must succeed");
+        let rows = storage.list_history(10, 0).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source_text, "Readonly restore works.");
 
         let _ = fs::remove_dir_all(&dir);
     }

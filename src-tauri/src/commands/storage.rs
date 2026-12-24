@@ -267,7 +267,9 @@ pub fn backup_database(
 #[tauri::command]
 pub fn restore_database(
     source_path: String,
+    app: AppHandle,
     state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
 ) -> Result<(), String> {
     let trimmed = source_path.trim();
     if trimmed.is_empty() {
@@ -278,6 +280,19 @@ pub fn restore_database(
         .storage
         .restore_from(&path)
         .map_err(|e| e.to_string())?;
+    if let Err(err) = state.mdict.load_from_storage(&state.storage) {
+        tracing::warn!(error = %err, "failed to reload mdict registry after database restore");
+    }
+    let blacklist = state
+        .storage
+        .get_preference(PREF_PRIVACY_BLACKLIST_APPS)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .unwrap_or_default();
+    assistant.set_privacy_blacklist(&blacklist);
+    let _ = app.emit("settings://data-updated", serde_json::json!({ "source": "restore" }));
+    let _ = app.emit("preferences://updated", serde_json::json!({ "source": "restore" }));
     tracing::info!(source = %path.display(), "database restore completed");
     Ok(())
 }
