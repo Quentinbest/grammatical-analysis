@@ -21,12 +21,17 @@ const REDACTED_FIELDS: &[&str] = &[
     "secret_value",
     "token",
     "authorization",
+    "auth_header",
+    "cookie",
+    "credential",
+    "private_key",
     "password",
     "source_text",
     "sentence",
     "prose",
     "raw_json",
     "user_prompt",
+    "system_prompt",
     "clipboard_text",
 ];
 
@@ -95,16 +100,24 @@ pub fn is_redacted_field_name(name: &str) -> bool {
 
 pub fn redact_sensitive_text(input: &str) -> String {
     let mut out = scrub_prefixed_tokens(input);
+    out = scrub_authorization_header(&out);
     out = scrub_auth_scheme(&out, "bearer");
     out = scrub_auth_scheme(&out, "basic");
+    out = scrub_auth_scheme(&out, "digest");
     for key in [
         "x-api-key",
+        "x-goog-api-key",
+        "anthropic-api-key",
         "authorization",
         "api_key",
         "apikey",
+        "access_token",
         "password",
         "secret_value",
         "secretvalue",
+        "secret",
+        "token",
+        "key",
     ] {
         out = scrub_labeled_secret(&out, key);
     }
@@ -120,18 +133,21 @@ fn scrub_prefixed_tokens(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
     while i < bytes.len() {
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         let mut matched = false;
-        for prefix in SECRET_PREFIXES {
-            if bytes[i..].starts_with(prefix.as_bytes()) {
-                let mut end = i + prefix.len();
-                while end < bytes.len() && is_token_byte(bytes[end]) {
-                    end += 1;
-                }
-                if end - i >= prefix.len() + 6 {
-                    out.push_str("[REDACTED]");
-                    i = end;
-                    matched = true;
-                    break;
+        if prev_ok {
+            for prefix in SECRET_PREFIXES {
+                if bytes[i..].starts_with(prefix.as_bytes()) {
+                    let mut end = i + prefix.len();
+                    while end < bytes.len() && is_token_byte(bytes[end]) {
+                        end += 1;
+                    }
+                    if end - i >= prefix.len() + 6 {
+                        out.push_str("[REDACTED]");
+                        i = end;
+                        matched = true;
+                        break;
+                    }
                 }
             }
         }
@@ -140,6 +156,44 @@ fn scrub_prefixed_tokens(input: &str) -> String {
             out.push(ch);
             i += ch.len_utf8();
         }
+    }
+    out
+}
+
+fn scrub_authorization_header(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let needle = "authorization";
+    if !lower.contains(needle) {
+        return input.to_string();
+    }
+    let bytes = input.as_bytes();
+    let lower_bytes = lower.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if prev_ok && lower_bytes[i..].starts_with(needle.as_bytes()) {
+            let mut j = i + needle.len();
+            if j < bytes.len() && bytes[j] == b':' {
+                j += 1;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                    j += 1;
+                }
+                out.push_str(&input[i..j]);
+                i = j;
+                let start = i;
+                while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n') {
+                    i += 1;
+                }
+                if i > start {
+                    out.push_str("[REDACTED]");
+                }
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -197,7 +251,8 @@ fn scrub_labeled_secret(input: &str, key_lower: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
     while i < bytes.len() {
-        let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        let prev_ok = i == 0
+            || (!bytes[i - 1].is_ascii_alphanumeric() && !matches!(bytes[i - 1], b'_' | b'-'));
         if prev_ok && lower_bytes[i..].starts_with(key_bytes) {
             let mut j = i + key_bytes.len();
             // Allow optional closing quote after JSON key: "api_key": "..." or \"api_key\": \"...\"
@@ -241,8 +296,13 @@ fn scrub_labeled_secret(input: &str, key_lower: &str) -> String {
                     out.push(q as char);
                     i += 1;
                     let start = i;
-                    while i < bytes.len() && bytes[i] != q {
-                        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == q {
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                            // Consume escaped character (e.g. \") as part of the secret value.
+                            i += 2;
+                            continue;
+                        }
+                        if bytes[i] == q {
                             break;
                         }
                         i += 1;
@@ -254,7 +314,7 @@ fn scrub_labeled_secret(input: &str, key_lower: &str) -> String {
                     let start = i;
                     while i < bytes.len()
                         && !bytes[i].is_ascii_whitespace()
-                        && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}' | b')' | b';')
+                        && !matches!(bytes[i], b'"' | b'\'' | b',' | b'}' | b')' | b';' | b'&')
                     {
                         i += 1;
                     }
@@ -525,5 +585,66 @@ mod tests {
         assert!(temp_dir.join(format!("{DEFAULT_LOG_FILE_NAME}.1")).exists());
         assert!(temp_dir.join(format!("{DEFAULT_LOG_FILE_NAME}.2")).exists());
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn redacts_gateway_headers_query_keys_digest_and_preserves_normal_hyphenated_words() {
+        let cases = [
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai?key=my-custom-gemini-token-999&alt=json",
+                "my-custom-gemini-token-999",
+            ),
+            ("x-goog-api-key: my-custom-goog-key-888", "my-custom-goog-key-888"),
+            (
+                "anthropic-api-key: my-custom-ant-key-777",
+                "my-custom-ant-key-777",
+            ),
+            (r#"{"secret": "my-secret-value-666"}"#, "my-secret-value-666"),
+            (
+                r#"{"access_token": "tok_live_abc123456789"}"#,
+                "tok_live_abc123456789",
+            ),
+            ("https://example.com?token=customtoken123456", "customtoken123456"),
+            (
+                r#"x-api-key: "prefix\"escapedsecret999""#,
+                "escapedsecret999",
+            ),
+            (
+                r#"Authorization: Digest username="alice", response="deadbeef123456""#,
+                "deadbeef123456",
+            ),
+        ];
+        for (input, secret) in cases {
+            let out = redact_sensitive_text(input);
+            assert!(
+                !out.contains(secret),
+                "expected secret {secret:?} redacted in {input:?}, got {out:?}"
+            );
+        }
+
+        // Ordinary hyphenated words containing "sk-" must not be corrupted.
+        assert_eq!(
+            redact_sensitive_text("disk-partition-manager"),
+            "disk-partition-manager"
+        );
+        assert_eq!(
+            redact_sensitive_text("task-scheduler-123"),
+            "task-scheduler-123"
+        );
+
+        // Additional sensitive field names must be redacted.
+        for field in [
+            "systemPrompt",
+            "system_prompt",
+            "auth_header",
+            "cookie",
+            "credential",
+            "private_key",
+        ] {
+            assert!(
+                is_redacted_field_name(field),
+                "expected field {field:?} to be redacted"
+            );
+        }
     }
 }

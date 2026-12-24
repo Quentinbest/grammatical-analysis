@@ -278,7 +278,7 @@ fn truncate_error_body(body: &str) -> String {
     if trimmed.is_empty() {
         return "empty response body".to_string();
     }
-    const MAX_LEN: usize = 512;
+    const MAX_LEN: usize = 2048;
     if trimmed.len() <= MAX_LEN {
         trimmed.to_string()
     } else {

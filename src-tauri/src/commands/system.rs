@@ -9,7 +9,7 @@ use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use crate::dict::DictStatus;
 use crate::domain::types::ProviderConfig;
 use crate::os::floating_window::{show_floating_window_near_cursor, Point, DEFAULT_WINDOW_MARGIN};
-use crate::os::hotkey::{emit_selection_captured, SelectionCapturedPayload};
+use crate::os::hotkey::{emit_selection_captured, HotkeySpec, SelectionCapturedPayload};
 use crate::os::ocr::{
     capture_interactive_ocr, preflight_screen_recording_permission,
     request_screen_recording_permission, OcrCaptureOutcome, DEFAULT_OCR_HOTKEY, PREF_OCR_HOTKEY,
@@ -166,6 +166,7 @@ pub fn set_ocr_hotkey(
     if trimmed.is_empty() {
         return Err("OCR shortcut cannot be empty".into());
     }
+    HotkeySpec::parse(trimmed).map_err(|err| format!("unsupported OCR shortcut {trimmed}: {err}"))?;
     let previous = state
         .storage
         .get_preference(PREF_OCR_HOTKEY)
@@ -326,5 +327,12 @@ mod tests {
         secrets.set("custom-cloud-provider", "sk-test-valid-key").unwrap();
         assert!(is_provider_ready(&cloud_provider, &secrets));
         drop(live_listener);
+    }
+
+    #[test]
+    fn ocr_hotkey_validation_rejects_unmatched_punctuation_shortcuts() {
+        assert!(HotkeySpec::parse("Alt+S").is_ok());
+        assert!(HotkeySpec::parse("CommandOrControl+Shift+S").is_ok());
+        assert!(HotkeySpec::parse("Alt+;").is_err());
     }
 }

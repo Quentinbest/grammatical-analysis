@@ -166,13 +166,19 @@ pub fn is_schema_unsupported_status_error(status: u16, body: &str) -> bool {
     }
     let lower = body.to_ascii_lowercase();
     lower.contains("response_format")
+        || lower.contains("response_schema")
         || lower.contains("json_schema")
         || lower.contains("json schema")
         || lower.contains("invalid schema")
+        || lower.contains("additionalproperties")
         || lower.contains("$defs")
         || lower.contains("output_config")
         || lower.contains("structured output")
+        || lower.contains("chatrequest.format")
+        || (lower.contains("unmarshal") && lower.contains("format"))
         || (lower.contains("format") && lower.contains("schema"))
+        || ((lower.contains("invalid argument") || lower.contains("invalid_argument"))
+            && (lower.contains("schema") || lower.contains("format") || lower.contains("json")))
 }
 
 #[cfg(test)]
@@ -204,6 +210,18 @@ mod tests {
         assert!(is_schema_unsupported_status_error(
             422,
             "unknown field `output_config`"
+        ));
+        assert!(is_schema_unsupported_status_error(
+            400,
+            r#"json: cannot unmarshal object into Go struct field ChatRequest.format of type string"#
+        ));
+        assert!(is_schema_unsupported_status_error(
+            400,
+            r#"Invalid JSON payload received. Unknown name "additionalProperties" at 'generation_config'"#
+        ));
+        assert!(is_schema_unsupported_status_error(
+            400,
+            r#"{"error":{"status":"INVALID_ARGUMENT","message":"unsupported response_schema"}}"#
         ));
         assert!(!is_schema_unsupported_status_error(401, "response_format"));
         assert!(!is_schema_unsupported_status_error(400, "invalid model name"));
