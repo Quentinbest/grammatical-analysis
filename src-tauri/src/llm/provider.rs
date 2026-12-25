@@ -155,6 +155,77 @@ impl LlmProvider for ProviderClient {
     }
 }
 
+/// Validate that a provider base URL uses `http` or `https` and includes a non-empty host.
+pub fn validate_provider_base_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("provider base URL cannot be empty".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| format!("invalid provider base URL: {err}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        scheme => {
+            return Err(format!(
+                "unsupported provider URL scheme '{scheme}': expected http or https"
+            ));
+        }
+    }
+    if parsed.host_str().is_none_or(|host| host.is_empty()) {
+        return Err("provider base URL must include a host".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().to_ascii_lowercase();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(&trimmed);
+    let normalized = unbracketed.strip_suffix('.').unwrap_or(unbracketed);
+    if normalized.is_empty() || normalized.starts_with('.') || normalized.ends_with('.') {
+        return false;
+    }
+    if normalized == "localhost" {
+        return true;
+    }
+    if let Some(prefix) = normalized.strip_suffix(".localhost") {
+        return !prefix.is_empty() && !prefix.starts_with('.') && !prefix.ends_with('.');
+    }
+    if let Ok(ip) = normalized.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            }
+        };
+    }
+    false
+}
+
+/// Returns true only for `http://` URLs pointing at a non-loopback host
+/// (excluding `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, and IPv4-mapped loopback).
+pub fn is_insecure_remote_http_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = reqwest::Url::parse(trimmed) else {
+        return false;
+    };
+    if parsed.scheme() != "http" {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if host.trim().is_empty() {
+        return false;
+    }
+    !is_loopback_host(host)
+}
+
 /// Construct an equal-status `ProviderClient` from a `ProviderConfig` and optional resolved API key.
 pub fn create_provider(
     config: &ProviderConfig,
@@ -169,6 +240,14 @@ pub fn create_provider_with_client(
     config: &ProviderConfig,
     api_key: Option<String>,
 ) -> Result<ProviderClient, ProviderError> {
+    let raw_base_url = match config {
+        ProviderConfig::Ollama { base_url, .. }
+        | ProviderConfig::OpenaiCompatible { base_url, .. }
+        | ProviderConfig::Anthropic { base_url, .. } => base_url,
+    };
+    let validated_base_url = validate_provider_base_url(raw_base_url)
+        .map_err(|message| ProviderError::Protocol { message })?;
+
     let normalized_key = api_key.and_then(|k| {
         let trimmed = k.trim();
         if trimmed.is_empty() {
@@ -179,29 +258,17 @@ pub fn create_provider_with_client(
     });
 
     match config {
-        ProviderConfig::Ollama {
-            base_url, model, ..
-        } => Ok(ProviderClient::Ollama(OllamaProvider::new(
+        ProviderConfig::Ollama { model, .. } => Ok(ProviderClient::Ollama(OllamaProvider::new(
             client,
-            base_url.clone(),
+            validated_base_url,
             model.clone(),
         ))),
-        ProviderConfig::OpenaiCompatible {
-            base_url, model, ..
-        } => Ok(ProviderClient::OpenaiCompatible(OpenAiCompatProvider::new(
-            client,
-            base_url.clone(),
-            model.clone(),
-            normalized_key,
-        ))),
-        ProviderConfig::Anthropic {
-            base_url, model, ..
-        } => Ok(ProviderClient::Anthropic(AnthropicProvider::new(
-            client,
-            base_url.clone(),
-            model.clone(),
-            normalized_key,
-        ))),
+        ProviderConfig::OpenaiCompatible { model, .. } => Ok(ProviderClient::OpenaiCompatible(
+            OpenAiCompatProvider::new(client, validated_base_url, model.clone(), normalized_key),
+        )),
+        ProviderConfig::Anthropic { model, .. } => Ok(ProviderClient::Anthropic(
+            AnthropicProvider::new(client, validated_base_url, model.clone(), normalized_key),
+        )),
     }
 }
 
@@ -454,4 +521,68 @@ where
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+
+    #[test]
+    fn validate_provider_base_url_accepts_http_and_https_and_rejects_bad_schemes() {
+        assert_eq!(
+            validate_provider_base_url("  https://api.openai.com/v1  ").unwrap(),
+            "https://api.openai.com/v1"
+        );
+        assert_eq!(
+            validate_provider_base_url("http://localhost:11434").unwrap(),
+            "http://localhost:11434"
+        );
+        assert_eq!(
+            validate_provider_base_url("http://[::1]:11434").unwrap(),
+            "http://[::1]:11434"
+        );
+
+        for invalid in [
+            "",
+            "   ",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://example.com/v1",
+            "not-a-url",
+            "http://",
+        ] {
+            assert!(
+                validate_provider_base_url(invalid).is_err(),
+                "expected error for invalid URL: {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn is_insecure_remote_http_url_classifies_loopback_vs_remote() {
+        assert!(is_insecure_remote_http_url("http://example.com/v1"));
+        assert!(is_insecure_remote_http_url("http://192.168.1.50:11434"));
+        assert!(!is_insecure_remote_http_url("http://localhost:11434"));
+        assert!(!is_insecure_remote_http_url("http://api.localhost:11434"));
+        assert!(!is_insecure_remote_http_url("http://127.0.0.1:11434"));
+        assert!(!is_insecure_remote_http_url("http://[::1]:11434"));
+        assert!(!is_insecure_remote_http_url("https://example.com/v1"));
+        assert!(!is_insecure_remote_http_url("file:///etc/passwd"));
+        assert!(!is_insecure_remote_http_url("not-a-url"));
+    }
+
+    #[test]
+    fn create_provider_with_client_rejects_non_http_schemes() {
+        let client = build_http_client().expect("http client");
+        let bad_config = ProviderConfig::OpenaiCompatible {
+            id: "bad".into(),
+            name: "Bad".into(),
+            base_url: "file:///etc/passwd".into(),
+            api_key_ref: String::new(),
+            model: "m".into(),
+        };
+        let err = create_provider_with_client(client, &bad_config, None)
+            .expect_err("file:// must be rejected");
+        assert!(matches!(err, ProviderError::Protocol { .. }));
+    }
 }

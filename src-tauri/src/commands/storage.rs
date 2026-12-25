@@ -131,8 +131,19 @@ pub fn list_providers(state: State<'_, AppState>) -> Result<Vec<ProviderConfig>,
     state.storage.list_providers().map_err(|e| e.to_string())
 }
 
+fn validate_provider_config_url(config: &ProviderConfig) -> Result<(), String> {
+    let base_url = match config {
+        ProviderConfig::Ollama { base_url, .. }
+        | ProviderConfig::OpenaiCompatible { base_url, .. }
+        | ProviderConfig::Anthropic { base_url, .. } => base_url,
+    };
+    crate::llm::validate_provider_base_url(base_url)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn upsert_provider(config: ProviderConfig, state: State<'_, AppState>) -> Result<(), String> {
+    validate_provider_config_url(&config)?;
     state
         .storage
         .upsert_provider(&config)
@@ -303,4 +314,43 @@ pub fn export_diagnostics_bundle(
     state: State<'_, AppState>,
 ) -> Result<crate::diagnostics::DiagnosticsExportResult, String> {
     crate::diagnostics::export_diagnostics_bundle(&state, &request)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_provider_config_url_rejects_disallowed_schemes_and_accepts_http_https() {
+        let valid_local = ProviderConfig::Ollama {
+            id: "o".into(),
+            name: "Ollama".into(),
+            base_url: "http://localhost:11434".into(),
+            model: "qwen".into(),
+        };
+        assert!(validate_provider_config_url(&valid_local).is_ok());
+
+        let valid_remote = ProviderConfig::OpenaiCompatible {
+            id: "oa".into(),
+            name: "OpenAI".into(),
+            base_url: "https://api.openai.com/v1".into(),
+            api_key_ref: "key:openai".into(),
+            model: "gpt-4.1-mini".into(),
+        };
+        assert!(validate_provider_config_url(&valid_remote).is_ok());
+
+        for bad_url in ["file:///etc/passwd", "javascript:alert(1)", "not-a-url"] {
+            let bad = ProviderConfig::OpenaiCompatible {
+                id: "bad".into(),
+                name: "Bad".into(),
+                base_url: bad_url.into(),
+                api_key_ref: String::new(),
+                model: "m".into(),
+            };
+            assert!(
+                validate_provider_config_url(&bad).is_err(),
+                "expected rejection for {bad_url}"
+            );
+        }
+    }
 }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::dict::{DictStatus, OfflineLookupOutcome};
-use crate::llm::{AnalysisPromptRequest, CancellationToken};
+use crate::llm::{prompt_guard as pg, AnalysisPromptRequest, CancellationToken};
 use crate::storage::{
     PreviousWordLookup, ESCALATION_DISABLED_SENTINEL, OFFLINE_ONLY_PROVIDER_SENTINEL,
 };
@@ -569,6 +569,21 @@ pub fn format_escalated_model_label(l2_model: Option<&str>, l3_model: &str) -> S
     }
 }
 
+fn wrap_word_prompt(system_prompt: &str, user_body: String, cancel: CancellationToken) -> AnalysisPromptRequest {
+    let wrapped = format!("<{0}>\n{user_body}\n</{0}>", pg::UNTRUSTED_INPUT_TAG);
+    let mut req = AnalysisPromptRequest::new(pg::append_anti_injection_directive(system_prompt), wrapped);
+    req.cancel = cancel;
+    req
+}
+
+fn sanitize_and_mark_context(context_sentence: Option<&str>, clean_word: &str, lemma: Option<&str>) -> Option<String> {
+    let clean_lemma = lemma.map(str::trim).filter(|s| !s.is_empty()).map(pg::sanitize_untrusted_text);
+    context_sentence
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| mark_target_word_in_sentence(&pg::sanitize_untrusted_text(s), clean_word, clean_lemma.as_deref()))
+}
+
 pub fn build_word_escalation_prompt(
     word: &str,
     context_sentence: Option<&str>,
@@ -579,33 +594,25 @@ pub fn build_word_escalation_prompt(
     escalate_reason: EscalateReason,
     cancel: CancellationToken,
 ) -> AnalysisPromptRequest {
-    let trimmed_word = word.trim();
-    let marked_ctx = context_sentence
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| mark_target_word_in_sentence(s, trimmed_word, lemma));
+    let trimmed_word = pg::sanitize_untrusted_text(word.trim());
+    let marked_ctx = sanitize_and_mark_context(context_sentence, &trimmed_word, lemma);
     let ctx_display = marked_ctx.as_deref().unwrap_or("(none)");
-
     let mut user_prompt = String::new();
     if let Some(domain) = derive_domain_hint(source_app) {
-        user_prompt.push_str(&format!("DOMAIN: {domain}\n"));
+        user_prompt.push_str(&format!("DOMAIN: {}\n", pg::sanitize_untrusted_text(&domain)));
     }
     user_prompt.push_str(&format!(
         "Word/Phrase: {trimmed_word}\nContext sentence: {ctx_display}\nEscalation reason: {}",
         escalate_reason.as_str()
     ));
     if let Some(anchor_block) = anchors.format_for_prompt(MAX_DICTIONARY_ANCHOR_CHARS) {
-        user_prompt.push_str(&format!("\nDictionary anchors:\n{anchor_block}"));
+        user_prompt.push_str(&format!("\nDictionary anchors:\n{}", pg::sanitize_untrusted_text(&anchor_block)));
     }
     if let Some(draft) = l2_draft_json.map(str::trim).filter(|s| !s.is_empty()) {
-        let bounded = truncate_chars_with_ellipsis(draft, MAX_ESCALATION_DRAFT_CHARS);
+        let bounded = truncate_chars_with_ellipsis(&pg::sanitize_untrusted_text(draft), MAX_ESCALATION_DRAFT_CHARS);
         user_prompt.push_str(&format!("\nFast-model draft:\n{bounded}"));
     }
-
-    let mut req =
-        AnalysisPromptRequest::new(WORD_ESCALATION_SYSTEM_PROMPT.to_string(), user_prompt);
-    req.cancel = cancel;
-    req
+    wrap_word_prompt(WORD_ESCALATION_SYSTEM_PROMPT, user_prompt, cancel)
 }
 
 pub fn resolve_word_followup_provider_id(
@@ -633,25 +640,17 @@ pub fn build_word_followup_prompt(
     question: &str,
     cancel: CancellationToken,
 ) -> AnalysisPromptRequest {
-    let trimmed_word = word.trim();
-    let trimmed_question = question.trim();
-    let marked_ctx = context_sentence
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| mark_target_word_in_sentence(s, trimmed_word, lemma));
-
+    let trimmed_word = pg::sanitize_untrusted_text(word.trim());
+    let trimmed_question = pg::sanitize_untrusted_text(question.trim());
     let mut user_prompt = format!("Word/Phrase: {trimmed_word}");
-    if let Some(ctx) = marked_ctx {
+    if let Some(ctx) = sanitize_and_mark_context(context_sentence, &trimmed_word, lemma) {
         user_prompt.push_str(&format!("\nContext sentence: {ctx}"));
     }
     if let Some(meaning) = current_meaning.map(str::trim).filter(|s| !s.is_empty()) {
-        user_prompt.push_str(&format!("\nCurrent context meaning: {meaning}"));
+        user_prompt.push_str(&format!("\nCurrent context meaning: {}", pg::sanitize_untrusted_text(meaning)));
     }
     user_prompt.push_str(&format!("\nFollow-up question: {trimmed_question}"));
-
-    let mut req = AnalysisPromptRequest::new(WORD_FOLLOWUP_SYSTEM_PROMPT.to_string(), user_prompt);
-    req.cancel = cancel;
-    req
+    wrap_word_prompt(WORD_FOLLOWUP_SYSTEM_PROMPT, user_prompt, cancel)
 }
 
 pub fn resolve_word_lookup_provider_id(
@@ -681,27 +680,18 @@ pub fn build_word_lookup_prompt(
     anchors: &DictionaryAnchors,
     cancel: CancellationToken,
 ) -> AnalysisPromptRequest {
-    let trimmed_word = word.trim();
-    let marked_ctx = context_sentence
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| mark_target_word_in_sentence(s, trimmed_word, lemma));
+    let trimmed_word = pg::sanitize_untrusted_text(word.trim());
+    let marked_ctx = sanitize_and_mark_context(context_sentence, &trimmed_word, lemma);
     let ctx_display = marked_ctx.as_deref().unwrap_or("(none)");
-
     let mut user_prompt = String::new();
     if let Some(domain) = derive_domain_hint(source_app) {
-        user_prompt.push_str(&format!("DOMAIN: {domain}\n"));
+        user_prompt.push_str(&format!("DOMAIN: {}\n", pg::sanitize_untrusted_text(&domain)));
     }
-    user_prompt.push_str(&format!(
-        "Word/Phrase: {trimmed_word}\nContext sentence: {ctx_display}"
-    ));
+    user_prompt.push_str(&format!("Word/Phrase: {trimmed_word}\nContext sentence: {ctx_display}"));
     if let Some(anchor_block) = anchors.format_for_prompt(MAX_DICTIONARY_ANCHOR_CHARS) {
-        user_prompt.push_str(&format!("\nDictionary anchors:\n{anchor_block}"));
+        user_prompt.push_str(&format!("\nDictionary anchors:\n{}", pg::sanitize_untrusted_text(&anchor_block)));
     }
-
-    let mut req = AnalysisPromptRequest::new(WORD_LOOKUP_SYSTEM_PROMPT.to_string(), user_prompt);
-    req.cancel = cancel;
-    req
+    wrap_word_prompt(WORD_LOOKUP_SYSTEM_PROMPT, user_prompt, cancel)
 }
 
 fn strip_json_fence(raw_json: &str) -> &str {
@@ -809,6 +799,7 @@ mod tests {
         assert!(req.user_prompt.contains("[ECDICT] v. 批准；制裁"));
         assert!(req.system_prompt.contains("sense_index"));
         assert!(req.system_prompt.contains("english_hint"));
+        assert!(req.system_prompt.contains(pg::ANTI_INJECTION_DIRECTIVE) && req.user_prompt.starts_with("<untrusted_input>\n") && req.user_prompt.ends_with("\n</untrusted_input>"));
 
         let parsed = extract_note_and_lemma_from_json(
             r#"```json
@@ -1008,6 +999,7 @@ mod tests {
             .contains("Context sentence: The board refused to <<sanction>> the budget overrun."));
         assert!(req.user_prompt.contains("Current context meaning: 批准；认可"));
         assert!(req.user_prompt.contains("Follow-up question: 近义词辨析"));
+        assert!(req.system_prompt.contains(pg::ANTI_INJECTION_DIRECTIVE) && req.user_prompt.starts_with("<untrusted_input>\n") && req.user_prompt.ends_with("\n</untrusted_input>"));
         assert_eq!(req.max_tokens, None);
     }
 
@@ -1152,6 +1144,7 @@ mod tests {
         assert!(req.user_prompt.contains("Escalation reason: IDIOM_METAPHOR"));
         assert!(req.user_prompt.contains("Fast-model draft:"));
         assert!(req.system_prompt.contains("Layer-3"));
+        assert!(req.system_prompt.contains(pg::ANTI_INJECTION_DIRECTIVE) && req.user_prompt.starts_with("<untrusted_input>\n") && req.user_prompt.ends_with("\n</untrusted_input>"));
         assert_eq!(req.max_tokens, None);
         assert_eq!(
             format_escalated_model_label(Some("gpt-4.1-mini"), "claude-sonnet-4"),
