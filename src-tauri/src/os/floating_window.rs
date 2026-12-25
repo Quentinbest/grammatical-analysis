@@ -2,12 +2,18 @@ use std::fmt;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Position, Runtime, WebviewWindow};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Position, Runtime,
+    WebviewWindow,
+};
 
 use crate::commands::AppState;
+use crate::os::macos_window::{self, physical_size_for_scale};
 
 pub const FLOATING_WINDOW_LABEL: &str = "floating-card";
 pub const SELECTION_PILL_WINDOW_LABEL: &str = "selection-pill";
+pub const SELECTION_PILL_LOGICAL_WIDTH: f64 = 164.0;
+pub const SELECTION_PILL_LOGICAL_HEIGHT: f64 = 38.0;
 pub const DEFAULT_WINDOW_MARGIN: i32 = 12;
 pub const DEFAULT_CURSOR_OFFSET_X: i32 = 14;
 pub const DEFAULT_CURSOR_OFFSET_Y: i32 = 18;
@@ -113,7 +119,7 @@ fn apply_main_window_default_size_for_monitor<R: Runtime>(
     window: &WebviewWindow<R>,
     target_monitor: Option<(Rect, f64)>,
     clamp_position: bool,
-) {
+) -> (f64, f64) {
     let preset = app
         .try_state::<AppState>()
         .and_then(|state| state.storage.get_main_window_size_preset().ok())
@@ -159,19 +165,14 @@ fn apply_main_window_default_size_for_monitor<R: Runtime>(
     let _ = window.set_size(tauri::Size::Logical(LogicalSize::new(width, height)));
 
     if clamp_position {
-        if let (Some((monitor_rect, _)), Ok(outer_pos), Ok(outer_size)) = (
-            resolved_monitor,
-            window.outer_position(),
-            window.outer_size(),
-        ) {
+        if let (Some((monitor_rect, scale_factor)), Ok(outer_pos)) =
+            (resolved_monitor, window.outer_position())
+        {
             let current = Point {
                 x: outer_pos.x,
                 y: outer_pos.y,
             };
-            let size = Size {
-                width: outer_size.width as i32,
-                height: outer_size.height as i32,
-            };
+            let size = physical_size_for_scale(width, height, scale_factor);
             let clamped = clamp_window_position_to_monitor(
                 current,
                 size,
@@ -185,6 +186,8 @@ fn apply_main_window_default_size_for_monitor<R: Runtime>(
             }
         }
     }
+
+    (width, height)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -409,42 +412,48 @@ pub fn show_floating_window_at<R: Runtime>(
     })
 }
 
-/// Resolves the monitor containing `cursor` (falling back to the window's
-/// current monitor) and displays the floating window clamped within its bounds.
+/// Resolves the monitor work area containing `cursor` (preferring macOS
+/// `NSScreen.visibleFrame` when available) and displays the floating window
+/// sized for the target display's scale factor and clamped within its bounds.
 pub fn show_floating_window_near_cursor<R: Runtime>(
     window: &WebviewWindow<R>,
     cursor: Point,
     margin: i32,
     trigger_started: Instant,
 ) -> Result<FloatingWindowMetrics, FloatingWindowError> {
-    let (monitor_rect, scale_factor) = resolve_monitor_info_for_cursor(window, cursor)?;
-
-    if window.label() == "main" {
-        let _ = window.unminimize();
-        apply_main_window_default_size_for_monitor(
-            window.app_handle(),
-            window,
-            Some((monitor_rect, scale_factor)),
-            false,
-        );
+    if let Some((logical_cursor, work_area, scale_factor)) =
+        macos_window::resolve_macos_logical_work_area()
+    {
+        let (lw, lh) = if window.label() == "main" {
+            let _ = window.unminimize();
+            let phys_work = Rect {
+                x: work_area.x,
+                y: work_area.y,
+                width: (work_area.width as f64 * scale_factor).round() as i32,
+                height: (work_area.height as f64 * scale_factor).round() as i32,
+            };
+            apply_main_window_default_size_for_monitor(window.app_handle(), window, Some((phys_work, scale_factor)), false)
+        } else {
+            configure_floating_window(window)?;
+            macos_window::target_logical_size(window).map_err(FloatingWindowError::Tauri)?
+        };
+        let logical_size = Size { width: lw.round() as i32, height: lh.round() as i32 };
+        let position = compute_floating_position(logical_cursor, logical_size, work_area, margin);
+        window.set_position(Position::Logical(LogicalPosition::new(position.x as f64, position.y as f64))).map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+        window.show().map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+        window.set_focus().map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+        return Ok(FloatingWindowMetrics { position, show_latency_ms: trigger_started.elapsed().as_millis() as u64 });
     }
 
-    let outer = window
-        .outer_size()
-        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
-    let window_size = Size {
-        width: outer.width as i32,
-        height: outer.height as i32,
+    let (monitor_rect, scale_factor) = resolve_work_area_for_cursor(window, cursor)?;
+    let window_size = if window.label() == "main" {
+        let _ = window.unminimize();
+        let (lw, lh) = apply_main_window_default_size_for_monitor(window.app_handle(), window, Some((monitor_rect, scale_factor)), false);
+        physical_size_for_scale(lw, lh, scale_factor)
+    } else {
+        target_physical_size(window, scale_factor)?
     };
-
-    show_floating_window_at(
-        window,
-        cursor,
-        window_size,
-        monitor_rect,
-        margin,
-        trigger_started,
-    )
+    show_floating_window_at(window, cursor, window_size, monitor_rect, margin, trigger_started)
 }
 
 /// Positions and shows the non-activating selection pill near `cursor` without
@@ -454,39 +463,46 @@ pub fn show_pill_window_near_cursor<R: Runtime>(
     cursor: Point,
     margin: i32,
 ) -> Result<Point, FloatingWindowError> {
-    let outer = window
-        .outer_size()
-        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
-    let window_size = Size {
-        width: outer.width as i32,
-        height: outer.height as i32,
+    let (position, tauri_pos) = if let Some((logical_cursor, work_area, _scale)) =
+        macos_window::resolve_macos_logical_work_area()
+    {
+        let logical_size = Size {
+            width: SELECTION_PILL_LOGICAL_WIDTH.round() as i32,
+            height: SELECTION_PILL_LOGICAL_HEIGHT.round() as i32,
+        };
+        let pos = compute_pill_position(logical_cursor, logical_size, work_area, margin);
+        (pos, Position::Logical(LogicalPosition::new(pos.x as f64, pos.y as f64)))
+    } else {
+        let (work_area, target_scale) = resolve_work_area_for_cursor(window, cursor)?;
+        let window_size = physical_size_for_scale(
+            SELECTION_PILL_LOGICAL_WIDTH,
+            SELECTION_PILL_LOGICAL_HEIGHT,
+            target_scale,
+        );
+        let pos = compute_pill_position(cursor, window_size, work_area, margin);
+        (pos, Position::Physical(PhysicalPosition::new(pos.x, pos.y)))
     };
-    let monitor_rect = resolve_monitor_for_cursor(window, cursor)?;
-    let position = compute_pill_position(cursor, window_size, monitor_rect, margin);
 
-    window
-        .set_position(Position::Physical(PhysicalPosition::new(
-            position.x, position.y,
-        )))
-        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
-    window
-        .show()
-        .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
-
+    window.set_position(tauri_pos).map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+    window.show().map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;
+    macos_window::configure_floating_window(window, macos_window::NS_STATUS_WINDOW_LEVEL);
+    macos_window::order_front_regardless(window);
     Ok(position)
 }
 
-fn resolve_monitor_for_cursor<R: Runtime>(
+pub fn target_physical_size<R: Runtime>(
     window: &WebviewWindow<R>,
-    cursor: Point,
-) -> Result<Rect, FloatingWindowError> {
-    resolve_monitor_info_for_cursor(window, cursor).map(|(rect, _)| rect)
+    target_scale: f64,
+) -> Result<Size, FloatingWindowError> {
+    let (lw, lh) = macos_window::target_logical_size(window).map_err(FloatingWindowError::Tauri)?;
+    Ok(physical_size_for_scale(lw, lh, target_scale))
 }
 
-fn resolve_monitor_info_for_cursor<R: Runtime>(
+pub fn resolve_work_area_for_cursor<R: Runtime>(
     window: &WebviewWindow<R>,
     cursor: Point,
 ) -> Result<(Rect, f64), FloatingWindowError> {
+
     let monitors = window
         .available_monitors()
         .map_err(|e| FloatingWindowError::Tauri(e.to_string()))?;

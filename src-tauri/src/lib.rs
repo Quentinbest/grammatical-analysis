@@ -27,9 +27,8 @@ use crate::os::hotkey::{
     trigger_hotkey_capture, HotkeySpec, DEFAULT_HOTKEY, SECONDARY_HOTKEY,
 };
 use crate::os::ocr::{capture_interactive_ocr, OcrCaptureOutcome, DEFAULT_OCR_HOTKEY, PREF_OCR_HOTKEY};
-#[cfg(target_os = "macos")]
-use crate::os::lookup_popover::invalidate_macos_window_shadow;
 use crate::os::lookup_popover::{hide_word_popover, WORD_POPOVER_WINDOW_LABEL};
+use crate::os::macos_window;
 use crate::os::selection_monitor::{
     frontmost_app_identity, hide_pill_window, start_selection_monitor, SelectionAssistantState,
 };
@@ -307,13 +306,12 @@ pub fn run() {
                 }
             }
             tauri::WindowEvent::Resized(_) => {
-                #[cfg(target_os = "macos")]
                 if window.label() == WORD_POPOVER_WINDOW_LABEL {
                     if let Some(popover) = window
                         .app_handle()
                         .get_webview_window(WORD_POPOVER_WINDOW_LABEL)
                     {
-                        invalidate_macos_window_shadow(&popover);
+                        macos_window::invalidate_shadow(&popover);
                     }
                 }
             }
@@ -361,6 +359,18 @@ pub fn run() {
 
             if let Some(main_win) = app.get_webview_window("main") {
                 apply_main_window_default_size(app.handle(), &main_win);
+            }
+            if let Some(pill_win) = app.get_webview_window(SELECTION_PILL_WINDOW_LABEL) {
+                macos_window::configure_floating_window(
+                    &pill_win,
+                    macos_window::NS_STATUS_WINDOW_LEVEL,
+                );
+            }
+            if let Some(popover_win) = app.get_webview_window(WORD_POPOVER_WINDOW_LABEL) {
+                macos_window::configure_floating_window(
+                    &popover_win,
+                    macos_window::NS_STATUS_WINDOW_LEVEL,
+                );
             }
 
             if let Err(err) = setup_tray(app.handle(), Arc::clone(&assistant_for_setup)) {

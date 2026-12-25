@@ -3,6 +3,8 @@
 #import <Vision/Vision.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
+#import <stdbool.h>
+#import <stdint.h>
 #import <stdlib.h>
 #import <string.h>
 
@@ -268,5 +270,117 @@ int ga_tts_stop(void) {
             [synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
         }
         return 0;
+    }
+}
+
+typedef struct {
+    double x;
+    double y;
+    double width;
+    double height;
+    double scale_factor;
+} GaScreenVisibleFrame;
+
+// Keep Tauri's managed NSWindow class intact (no object_setClass swizzling, which
+// crashes AppKit KVO on -[NSWindow dealloc]).
+void ga_configure_floating_window(void *ns_window_ptr, int64_t window_level) {
+    @autoreleasepool {
+        if (!ns_window_ptr) {
+            return;
+        }
+        NSWindow *window = (__bridge NSWindow *)ns_window_ptr;
+        NSWindowCollectionBehavior behavior =
+            NSWindowCollectionBehaviorCanJoinAllSpaces |
+            NSWindowCollectionBehaviorIgnoresCycle |
+            NSWindowCollectionBehaviorFullScreenAuxiliary;
+        [window setCollectionBehavior:behavior];
+        [window setHidesOnDeactivate:NO];
+        [window setLevel:(NSWindowLevel)window_level];
+    }
+}
+
+void ga_order_front_regardless(void *ns_window_ptr) {
+    @autoreleasepool {
+        if (!ns_window_ptr) {
+            return;
+        }
+        NSWindow *window = (__bridge NSWindow *)ns_window_ptr;
+        [window orderFrontRegardless];
+    }
+}
+
+void ga_invalidate_shadow(void *ns_window_ptr) {
+    @autoreleasepool {
+        if (!ns_window_ptr) {
+            return;
+        }
+        NSWindow *window = (__bridge NSWindow *)ns_window_ptr;
+        [window invalidateShadow];
+    }
+}
+
+void ga_make_key_and_order_front(void *ns_window_ptr) {
+    @autoreleasepool {
+        if (!ns_window_ptr) {
+            return;
+        }
+        NSWindow *window = (__bridge NSWindow *)ns_window_ptr;
+        [window makeKeyAndOrderFront:nil];
+    }
+}
+
+bool ga_current_cursor_logical(double *out_x, double *out_y) {
+    @autoreleasepool {
+        if (!out_x || !out_y) {
+            return false;
+        }
+        NSArray<NSScreen *> *screens = [NSScreen screens];
+        if (!screens || screens.count == 0) {
+            return false;
+        }
+        double primaryHeight = (double)screens.firstObject.frame.size.height;
+        NSPoint loc = [NSEvent mouseLocation];
+        *out_x = (double)loc.x;
+        *out_y = primaryHeight - (double)loc.y;
+        return true;
+    }
+}
+
+bool ga_visible_frame_for_point(double logical_x, double logical_y, GaScreenVisibleFrame *out_frame) {
+    @autoreleasepool {
+        if (!out_frame) {
+            return false;
+        }
+        NSArray<NSScreen *> *screens = [NSScreen screens];
+        if (!screens || screens.count == 0) {
+            return false;
+        }
+        double primaryHeight = (double)screens.firstObject.frame.size.height;
+        NSScreen *matched = nil;
+        for (NSScreen *screen in screens) {
+            NSRect frame = screen.frame;
+            double cgTop = primaryHeight - ((double)frame.origin.y + (double)frame.size.height);
+            double x0 = (double)frame.origin.x;
+            double y0 = cgTop;
+            double w = (double)frame.size.width;
+            double h = (double)frame.size.height;
+            if (logical_x >= x0 && logical_x < x0 + w &&
+                logical_y >= y0 && logical_y < y0 + h) {
+                matched = screen;
+                break;
+            }
+        }
+        if (!matched) {
+            return false;
+        }
+        NSRect vf = matched.visibleFrame;
+        double scale = matched.backingScaleFactor > 0.0 ? (double)matched.backingScaleFactor : 1.0;
+        double vfCgTop = primaryHeight - ((double)vf.origin.y + (double)vf.size.height);
+        out_frame->x = (double)vf.origin.x;
+        out_frame->y = vfCgTop;
+        out_frame->width = (double)vf.size.width;
+        out_frame->height = (double)vf.size.height;
+        out_frame->scale_factor = scale;
+        return true;
     }
 }
