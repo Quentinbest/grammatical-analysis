@@ -550,6 +550,91 @@ function checkTier1SecurityAndReleaseInvariants() {
   }
 }
 
+function checkUnifiedZhCnAriaLabels() {
+  const tsxFiles = walkFiles("src", (p) => p.endsWith(".tsx"));
+  const attrRegex = /aria-label\s*=\s*(?:"([^"]+)"|\{\s*["']([^"']+)["']\s*\})/g;
+
+  for (const relPath of tsxFiles) {
+    const src = readText(relPath);
+    for (const match of src.matchAll(attrRegex)) {
+      const label = (match[1] ?? match[2] ?? "").trim();
+      if (!label) {
+        continue;
+      }
+      if (/[A-Za-z]/.test(label) && !/[\u4e00-\u9fff]/.test(label)) {
+        errors.push(
+          `English-only aria-label regression: ${relPath} uses aria-label="${label}". Use unified zh-CN labels from UI_COPY.a11y in src/domain/uiCopy.ts instead.`,
+        );
+      }
+    }
+  }
+}
+
+function checkPromptGuardAndUrlSecurityInvariants() {
+  for (const relPath of [
+    "src-tauri/src/commands/analysis.rs",
+    "src-tauri/src/commands/review.rs",
+  ]) {
+    const src = readText(relPath);
+    if (!src.includes("wrap_untrusted_text") || !src.includes("append_anti_injection_directive")) {
+      errors.push(
+        `Prompt-injection guardrail missing: ${relPath} must wrap untrusted input via wrap_untrusted_text and append_anti_injection_directive from src-tauri/src/llm/prompt_guard.rs.`,
+      );
+    }
+  }
+
+  const wordLookupSrc = readText("src-tauri/src/word_lookup.rs");
+  if (
+    !wordLookupSrc.includes("UNTRUSTED_INPUT_TAG") ||
+    !wordLookupSrc.includes("sanitize_untrusted_text") ||
+    !wordLookupSrc.includes("append_anti_injection_directive")
+  ) {
+    errors.push(
+      `Prompt-injection guardrail missing: src-tauri/src/word_lookup.rs must delimit untrusted input with UNTRUSTED_INPUT_TAG, sanitize_untrusted_text, and append_anti_injection_directive from src-tauri/src/llm/prompt_guard.rs.`,
+    );
+  }
+
+  for (const relPath of ["src-tauri/src/commands/storage.rs", "src-tauri/src/llm/provider.rs"]) {
+    const src = readText(relPath);
+    if (!src.includes("validate_provider_base_url")) {
+      errors.push(
+        `Unvalidated provider URL: ${relPath} must validate provider base URLs via validate_provider_base_url in src-tauri/src/llm/provider.rs.`,
+      );
+    }
+  }
+
+  const ankiSrc = readText("src-tauri/src/ankiconnect.rs");
+  if (!ankiSrc.includes("validate_ankiconnect_url") || !ankiSrc.includes("Policy::none()")) {
+    errors.push(
+      `AnkiConnect SSRF/redirect hazard: src-tauri/src/ankiconnect.rs must enforce validate_ankiconnect_url and reqwest::redirect::Policy::none().`,
+    );
+  }
+}
+
+function checkMacOsFloatingWindowInvariants() {
+  const osFiles = walkFiles("src-tauri/src/os", (p) => p.endsWith(".m") || p.endsWith(".rs"));
+  for (const relPath of osFiles) {
+    const src = readText(relPath);
+    if (/\bobject_setClass\s*\(/.test(src)) {
+      errors.push(
+        `AppKit KVO dealloc crash hazard: ${relPath} calls object_setClass(...), which crashes Tauri NSWindow KVO observers on dealloc. Keep the NSWindow class intact and configure behavior in ga_configure_floating_window (src-tauri/src/os/macos_native.m).`,
+      );
+    }
+  }
+
+  for (const relPath of [
+    "src-tauri/src/os/floating_window.rs",
+    "src-tauri/src/os/lookup_popover.rs",
+  ]) {
+    const src = readText(relPath);
+    if (!src.includes("resolve_macos_logical_work_area") || !src.includes("Position::Logical")) {
+      errors.push(
+        `macOS floating coordinate regression: ${relPath} must clamp against AppKit logical NSScreen.visibleFrame via macos_window::resolve_macos_logical_work_area() and apply Position::Logical on macOS instead of physical pixel coordinates.`,
+      );
+    }
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
@@ -560,6 +645,9 @@ checkCrossWindowAndCancellationInvariants();
 checkMacOsUnmaximizeGuard();
 checkNonActivatingWindowInvariants();
 checkTier1SecurityAndReleaseInvariants();
+checkUnifiedZhCnAriaLabels();
+checkPromptGuardAndUrlSecurityInvariants();
+checkMacOsFloatingWindowInvariants();
 
 if (errors.length > 0) {
   for (const err of errors) {
