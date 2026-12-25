@@ -267,10 +267,29 @@ pub async fn sync_words_to_ankiconnect(
             .get_ankiconnect_config()
             .map_err(|e| e.to_string())?,
     };
-    let entries = state
-        .storage
-        .list_word_lookups(limit.unwrap_or(500), 0)
-        .map_err(|e| e.to_string())?;
+    let entries = if let Some(explicit_limit) = limit.filter(|&n| n > 0) {
+        state
+            .storage
+            .list_word_lookups(explicit_limit, 0)
+            .map_err(|e| e.to_string())?
+    } else {
+        const PAGE_SIZE: u32 = 500;
+        let mut all = Vec::new();
+        let mut offset: u32 = 0;
+        loop {
+            let batch = state
+                .storage
+                .list_word_lookups(PAGE_SIZE, offset)
+                .map_err(|e| e.to_string())?;
+            let count = batch.len() as u32;
+            all.extend(batch);
+            if count < PAGE_SIZE {
+                break;
+            }
+            offset = offset.saturating_add(count);
+        }
+        all
+    };
     let client = state.http_client().map_err(|e| e.to_string())?;
     run_ankiconnect_sync(&client, &cfg, &entries).await
 }

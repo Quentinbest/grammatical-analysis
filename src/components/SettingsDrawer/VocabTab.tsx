@@ -437,7 +437,6 @@ export function VocabTab({
     try {
       const summary = await invoke<AnkiSyncSummary>("sync_words_to_ankiconnect", {
         config: ankiConfig,
-        limit: 500,
       });
       setAnkiMessage(
         `已同步到 Anki：新增 ${summary.added} · 更新 ${summary.updated} · 跳过 ${summary.skipped}`,
