@@ -611,6 +611,30 @@ function checkPromptGuardAndUrlSecurityInvariants() {
   }
 }
 
+function checkMacOsFloatingWindowInvariants() {
+  const osFiles = walkFiles("src-tauri/src/os", (p) => p.endsWith(".m") || p.endsWith(".rs"));
+  for (const relPath of osFiles) {
+    const src = readText(relPath);
+    if (/\bobject_setClass\s*\(/.test(src)) {
+      errors.push(
+        `AppKit KVO dealloc crash hazard: ${relPath} calls object_setClass(...), which crashes Tauri NSWindow KVO observers on dealloc. Keep the NSWindow class intact and configure behavior in ga_configure_floating_window (src-tauri/src/os/macos_native.m).`,
+      );
+    }
+  }
+
+  for (const relPath of [
+    "src-tauri/src/os/floating_window.rs",
+    "src-tauri/src/os/lookup_popover.rs",
+  ]) {
+    const src = readText(relPath);
+    if (!src.includes("resolve_macos_logical_work_area") || !src.includes("Position::Logical")) {
+      errors.push(
+        `macOS floating coordinate regression: ${relPath} must clamp against AppKit logical NSScreen.visibleFrame via macos_window::resolve_macos_logical_work_area() and apply Position::Logical on macOS instead of physical pixel coordinates.`,
+      );
+    }
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
@@ -623,6 +647,7 @@ checkNonActivatingWindowInvariants();
 checkTier1SecurityAndReleaseInvariants();
 checkUnifiedZhCnAriaLabels();
 checkPromptGuardAndUrlSecurityInvariants();
+checkMacOsFloatingWindowInvariants();
 
 if (errors.length > 0) {
   for (const err of errors) {
