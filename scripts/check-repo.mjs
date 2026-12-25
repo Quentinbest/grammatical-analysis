@@ -550,6 +550,26 @@ function checkTier1SecurityAndReleaseInvariants() {
   }
 }
 
+function checkUnifiedZhCnAriaLabels() {
+  const tsxFiles = walkFiles("src", (p) => p.endsWith(".tsx"));
+  const attrRegex = /aria-label\s*=\s*(?:"([^"]+)"|\{\s*["']([^"']+)["']\s*\})/g;
+
+  for (const relPath of tsxFiles) {
+    const src = readText(relPath);
+    for (const match of src.matchAll(attrRegex)) {
+      const label = (match[1] ?? match[2] ?? "").trim();
+      if (!label) {
+        continue;
+      }
+      if (/[A-Za-z]/.test(label) && !/[\u4e00-\u9fff]/.test(label)) {
+        errors.push(
+          `English-only aria-label regression: ${relPath} uses aria-label="${label}". Use unified zh-CN labels from UI_COPY.a11y in src/domain/uiCopy.ts instead.`,
+        );
+      }
+    }
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
@@ -560,6 +580,7 @@ checkCrossWindowAndCancellationInvariants();
 checkMacOsUnmaximizeGuard();
 checkNonActivatingWindowInvariants();
 checkTier1SecurityAndReleaseInvariants();
+checkUnifiedZhCnAriaLabels();
 
 if (errors.length > 0) {
   for (const err of errors) {
