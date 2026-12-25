@@ -239,7 +239,7 @@ export function WordPopoverContent({
     (state.llm.kind === "ready" && state.llm.card.senseIndex !== undefined);
 
   return (
-    <article className="wp-content wp-variant-c" aria-label="Word lookup result">
+    <article className="wp-content wp-variant-c" aria-label={UI_COPY.a11y.wordLookupResult}>
       <header className="wp-header">
         <div className="wp-headword-row">
           <h1 className="wp-headword">{state.word}</h1>
@@ -250,7 +250,7 @@ export function WordPopoverContent({
           <button
             type="button"
             className="wp-speak-btn"
-            aria-label={`Pronounce ${state.word}`}
+            aria-label={UI_COPY.a11y.pronounceWord(state.word)}
             title="朗读发音"
             onClick={() => onSpeak(state.word)}
           >
@@ -276,7 +276,7 @@ export function WordPopoverContent({
             <button
               type="button"
               className="wp-meta-trigger"
-              aria-label="查看词条详情"
+              aria-label={UI_COPY.a11y.viewWordMeta}
               aria-expanded={metaOpen}
               data-testid="wp-meta-trigger"
               onClick={(event) => {
@@ -378,7 +378,7 @@ export function WordPopoverContent({
             ) : null}
 
             {state.llm.kind === "streaming" ? (
-              <div className="wp-llm-skeleton" aria-busy="true" aria-label="正在生成语境释义">
+              <div className="wp-llm-skeleton" aria-busy="true" aria-label={UI_COPY.a11y.generatingContextGloss}>
                 <div className="wp-skel-bar wp-skel-title" />
                 <div className="wp-skel-bar wp-skel-body" />
                 <div className="wp-skel-bar wp-skel-body-short" />
@@ -576,7 +576,7 @@ export function WordPopoverContent({
             )
           ) : null}
 
-          <section className="wp-drawer-group" aria-label="Word details and follow-up">
+          <section className="wp-drawer-group" aria-label={UI_COPY.a11y.wordDetailsAndFollowup}>
             <div className="wp-drawer-tabs">
               {offlineEntry ? (
                 <button
@@ -666,7 +666,7 @@ export function WordPopoverContent({
                   ) : null}
 
                   {inflections.length > 0 ? (
-                    <div className="wp-exchange-strip" aria-label="Word forms">
+                    <div className="wp-exchange-strip" aria-label={UI_COPY.a11y.wordForms}>
                       {inflections.map((inf) => (
                         <span key={inf.code} className="wp-exchange-item">
                           {inf.label}
@@ -682,7 +682,7 @@ export function WordPopoverContent({
             {activeDrawer === "followup" ? (
               <div className="wp-drawer-panel">
                 <div className="wp-drawer-body wp-followup-body">
-                  <div className="wp-followup-chips" role="group" aria-label="Preset follow-up questions">
+                  <div className="wp-followup-chips" role="group" aria-label={UI_COPY.a11y.presetFollowupQuestions}>
                     {WORD_FOLLOWUP_PRESETS.map((preset) => {
                       const isActive =
                         followup.state.kind !== "idle" &&
@@ -710,7 +710,7 @@ export function WordPopoverContent({
                       onBlur={() => clearActiveInput("followup")}
                       onChange={(e) => setFollowupDraft(e.target.value)}
                       placeholder="输入追问，如用法或近义词区别..."
-                      aria-label="Custom follow-up question"
+                      aria-label={UI_COPY.a11y.customFollowupQuestion}
                     />
                     {followup.state.kind === "streaming" ? (
                       <button
@@ -737,7 +737,7 @@ export function WordPopoverContent({
                         followup.state.streamedText ? (
                           <p className="wp-followup-answer">{followup.state.streamedText}</p>
                         ) : (
-                          <div className="wp-llm-skeleton" aria-busy="true" aria-label="正在生成追问回答">
+                          <div className="wp-llm-skeleton" aria-busy="true" aria-label={UI_COPY.a11y.generatingFollowupAnswer}>
                             <div className="wp-skel-bar wp-skel-body" />
                             <div className="wp-skel-bar wp-skel-body-short" />
                           </div>

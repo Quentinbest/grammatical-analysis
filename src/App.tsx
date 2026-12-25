@@ -364,7 +364,7 @@ export function App() {
         <div
           className="mdx-import-progress app-import-toast"
           role="progressbar"
-          aria-label="MDict import progress"
+          aria-label={UI_COPY.a11y.mdictImportProgress}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={globalImportProgress.percent}

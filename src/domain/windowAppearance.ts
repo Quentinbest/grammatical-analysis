@@ -159,12 +159,61 @@ export function syncNativeWindowTheme(theme: CardTheme): void {
   void appWindow.setTheme(themeDef.nativeTheme).catch(() => {});
 }
 
-export function syncNativeWindowMaterial(material: WindowMaterial): void {
+const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+let lastRequestedMaterial: WindowMaterial | null = null;
+let boundReducedTransparencyMql: MediaQueryList | null = null;
+let boundReducedTransparencyListener: (() => void) | null = null;
+
+function matchMediaSafe(query: string): MediaQueryList | null {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return null;
+  }
+  try {
+    return window.matchMedia(query);
+  } catch {
+    return null;
+  }
+}
+
+export function prefersReducedTransparency(): boolean {
+  return matchMediaSafe(REDUCED_TRANSPARENCY_QUERY)?.matches === true;
+}
+
+export function prefersReducedMotion(): boolean {
+  return matchMediaSafe(REDUCED_MOTION_QUERY)?.matches === true;
+}
+
+export function subscribeReducedTransparency(onChange: (reduced: boolean) => void): () => void {
+  const mql = matchMediaSafe(REDUCED_TRANSPARENCY_QUERY);
+  if (!mql) {
+    return () => {};
+  }
+  const listener = () => {
+    onChange(mql.matches);
+  };
+  if (typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", listener);
+    return () => {
+      mql.removeEventListener("change", listener);
+    };
+  }
+  if (typeof mql.addListener === "function") {
+    mql.addListener(listener);
+    return () => {
+      mql.removeListener(listener);
+    };
+  }
+  return () => {};
+}
+
+function applyNativeMaterialEffect(material: WindowMaterial): void {
   const appWindow = currentTauriWindow();
   if (!appWindow) {
     return;
   }
-  if (material === "solid") {
+  if (material === "solid" || prefersReducedTransparency()) {
     void appWindow.clearEffects().catch(() => {});
     return;
   }
@@ -174,4 +223,36 @@ export function syncNativeWindowMaterial(material: WindowMaterial): void {
       state: EffectState.Active,
     })
     .catch(() => {});
+}
+
+function ensureReducedTransparencyListener(): void {
+  const mql = matchMediaSafe(REDUCED_TRANSPARENCY_QUERY);
+  if (!mql || mql === boundReducedTransparencyMql) {
+    return;
+  }
+  if (boundReducedTransparencyMql && boundReducedTransparencyListener) {
+    if (typeof boundReducedTransparencyMql.removeEventListener === "function") {
+      boundReducedTransparencyMql.removeEventListener("change", boundReducedTransparencyListener);
+    } else if (typeof boundReducedTransparencyMql.removeListener === "function") {
+      boundReducedTransparencyMql.removeListener(boundReducedTransparencyListener);
+    }
+  }
+  const listener = () => {
+    if (lastRequestedMaterial !== null) {
+      applyNativeMaterialEffect(lastRequestedMaterial);
+    }
+  };
+  if (typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", listener);
+  } else if (typeof mql.addListener === "function") {
+    mql.addListener(listener);
+  }
+  boundReducedTransparencyMql = mql;
+  boundReducedTransparencyListener = listener;
+}
+
+export function syncNativeWindowMaterial(material: WindowMaterial): void {
+  lastRequestedMaterial = material;
+  ensureReducedTransparencyListener();
+  applyNativeMaterialEffect(material);
 }

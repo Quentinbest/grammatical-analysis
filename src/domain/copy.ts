@@ -83,4 +83,79 @@ export const UI_COPY = {
   actionNameRequired: "动作名称不能为空。",
   actionSavedPrefix: "已保存动作",
   noSavedAnalyses: "暂无分析记录。",
+
+  // Accessibility labels (zh-CN, matching <html lang="zh-CN">)
+  a11y: {
+    // App chrome
+    workspaceMode: "工作区模式",
+    wordLookupInput: "输入要查询的英文单词或短语",
+    sentenceAnalyzeInput: "输入要分析的英文句子",
+    actionSelect: "分析动作",
+    providerSelect: "选择模型服务",
+    providerModels: "可用模型列表",
+    themeSelect: "主题配色",
+    themeOptions: "主题配色选项",
+
+    // Selection pill
+    selectionActions: "划词操作",
+    dismissSelectionPopup: "关闭划词浮窗",
+
+    // UnifiedCard
+    speakSentence: "朗读原句",
+    constituentNote: (title: string) => `成分说明 · ${title}`,
+    closeConstituentNote: "关闭成分说明",
+    patternBreakdown: "句型结构分解",
+
+    // WordPopover & WordLookupCard
+    pinWindow: "固定窗口",
+    closeLookupPopover: "关闭查词浮窗",
+    dictionarySources: "词典来源",
+    wordLookupResult: "查词结果",
+    pronounceWord: (word: string) => `朗读 ${word}`,
+    viewWordMeta: "查看词条详情",
+    generatingContextGloss: "正在生成语境释义",
+    wordDetailsAndFollowup: "词条详情与追问",
+    wordFollowup: "词语追问",
+    wordForms: "词形变化",
+    presetFollowupQuestions: "快捷追问问题",
+    customFollowupQuestion: "自定义追问问题",
+    generatingFollowupAnswer: "正在生成追问回答",
+
+    // Settings -> GeneralTab
+    backgroundSelectionAssistant: "后台划词助手",
+    windowMaterial: "窗口材质",
+    frostedGlassWindow: "毛玻璃窗口",
+    mainWindowSizePreset: "主窗口默认尺寸",
+    ttsAccent: "离线发音口音",
+    ocrGlobalShortcut: "截图 OCR 全局快捷键",
+    backupFilePath: "备份文件路径",
+
+    // Settings -> ProvidersTab
+    configuredProviders: "已配置的模型服务",
+    vendorModels: "预设模型列表",
+
+    // Settings -> VocabTab
+    vocabReviewFilters: "查词记录筛选",
+    filterWordLookups: "筛选单词、原型或释义",
+    contextualReviewStory: "语境复习短文",
+    closeReviewStory: "关闭复习短文",
+    wordContexts: (word: string) => `查看 ${word} 的语境原句`,
+    deleteWord: (word: string) => `删除 ${word}`,
+    rateMastered: (word: string) => `已掌握 ${word}`,
+    rateVague: (word: string) => `仍模糊 ${word}`,
+
+    // Settings -> WordSettingsTab
+    wordLookupFastModel: "查词独立快模型",
+    wordEscalationDeepModel: "深度辨析强模型",
+    heuristicGlossMode: "启发式释义模式",
+    mdictDropzone: "本地 MDict 词典拖放安装区",
+    mdictImportProgress: "MDict 词典导入进度",
+    toggleDictionary: (title: string) => `切换词典 ${title}`,
+    removeDictionary: (title: string) => `移除词典 ${title}`,
+    privacyBlacklistApps: "隐私应用黑名单",
+    setupReadinessChecklist: "配置与权限就绪检查",
+    surfaceFidelityWarning: "原文保真度警告",
+    settingsDialog: "设置",
+    settingsSections: "设置分区",
+  },
 } as const;

@@ -54,7 +54,7 @@ export function AppFooterBar({
       {activeView === "grammar" ? (
         <select
           className="topbar-select"
-          aria-label="Action"
+          aria-label={UI_COPY.a11y.actionSelect}
           value={selectedActionId ?? ""}
           onChange={(e) => {
             if (isActionId(e.target.value)) {

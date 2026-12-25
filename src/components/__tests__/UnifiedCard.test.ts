@@ -1236,4 +1236,115 @@ describe("UnifiedCard", () => {
     });
     expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
   });
+
+  it("exposes aria-pressed, aria-expanded, aria-describedby, and restores focus to triggering token on Escape or close button", () => {
+    const card = parseGrammarCard(
+      JSON.stringify({
+        sourceText: "The book that she read was good.",
+        meaning: "她读的那本书很好。",
+        recombination: "主干 + 关系从句。",
+        parts: [
+          {
+            kind: "token",
+            id: "t1",
+            text: "The book",
+            role: "subj",
+            antecedentIndex: 1,
+            note: "主句主语。",
+          },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "关系从句",
+            connector: "that",
+            omittedHint: "(which)",
+            items: [
+              { kind: "sub-token", id: "t2", text: "she", role: "subj", note: "从句主语。" },
+              { kind: "sub-token", id: "t3", text: "read", role: "pred", note: "从句谓语。" },
+              { kind: "gap", id: "g1", index: 1, note: "空位回指。" },
+            ],
+          },
+          { kind: "token", id: "t4", text: "was good", role: "pred", note: "主句谓语。" },
+          { kind: "punct", text: "." },
+        ],
+      }),
+      "The book that she read was good.",
+    );
+    expect(card.kind).toBe("structured");
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card, theme: "oxford-navy" }));
+    });
+
+    const foldAllBtn = container.querySelector<HTMLButtonElement>('[data-action="fold-all"]');
+    const linebreakBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-linebreak"]');
+    const gapBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-gap"]');
+    const omittedBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-omitted"]');
+    expect(foldAllBtn?.getAttribute("aria-pressed")).toBe("false");
+    expect(linebreakBtn?.getAttribute("aria-pressed")).toBe("false");
+    expect(gapBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(omittedBtn?.getAttribute("aria-pressed")).toBe("false");
+
+    act(() => {
+      omittedBtn?.click();
+    });
+    expect(omittedBtn?.getAttribute("aria-pressed")).toBe("true");
+
+    const clauseBadge = container.querySelector<HTMLButtonElement>('.clause-badge[data-fold-clause="c1"]');
+    expect(clauseBadge?.getAttribute("aria-expanded")).toBe("true");
+    act(() => {
+      clauseBadge?.click();
+    });
+    const foldPill = container.querySelector<HTMLButtonElement>('.fold-pill[data-fold-clause="c1"]');
+    expect(foldPill?.getAttribute("aria-expanded")).toBe("false");
+    act(() => {
+      foldPill?.click();
+    });
+    expect(
+      container.querySelector<HTMLButtonElement>('.clause-badge[data-fold-clause="c1"]')?.getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    const patternRow = container.querySelector<HTMLButtonElement>('[data-pattern-clause="c1"]');
+    expect(patternRow?.getAttribute("aria-pressed")).toBe("false");
+    act(() => {
+      patternRow?.click();
+    });
+    expect(patternRow?.getAttribute("aria-pressed")).toBe("true");
+
+    const interactiveTok = container.querySelector<HTMLElement>('[data-tok-id="t1"]');
+    expect(interactiveTok?.getAttribute("aria-expanded")).toBe("false");
+    expect(interactiveTok?.getAttribute("aria-describedby")).toBeNull();
+
+    act(() => {
+      interactiveTok?.click();
+    });
+    const popover = container.querySelector<HTMLElement>('[data-constituent-popover="true"]');
+    expect(popover).not.toBeNull();
+    expect(popover?.id).toBeTruthy();
+    expect(interactiveTok?.getAttribute("aria-expanded")).toBe("true");
+    expect(interactiveTok?.getAttribute("aria-describedby")).toBe(popover?.id);
+
+    const closeBtn = popover?.querySelector<HTMLButtonElement>(".popover-close");
+    expect(closeBtn).not.toBeNull();
+    closeBtn?.focus();
+    expect(document.activeElement).toBe(closeBtn);
+    act(() => {
+      closeBtn?.click();
+    });
+    expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
+    expect(document.activeElement).toBe(interactiveTok);
+    expect(interactiveTok?.getAttribute("aria-expanded")).toBe("false");
+
+    act(() => {
+      interactiveTok?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const closeBtn2 = container.querySelector<HTMLButtonElement>(".popover-close");
+    closeBtn2?.focus();
+    expect(document.activeElement).toBe(closeBtn2);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
+    expect(document.activeElement).toBe(interactiveTok);
+  });
 });

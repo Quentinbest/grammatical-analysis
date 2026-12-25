@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WordLookupCard } from "../../components/WordLookupCard/index.ts";
+import { UI_COPY } from "../../domain/copy.ts";
 import { WordPopoverContent } from "../../components/WordPopover/WordPopoverContent.tsx";
 import type { WordFollowupStreamEvent } from "../../domain/wordLookup.ts";
 import { type WordFollowupTransport, useWordFollowup } from "../useWordFollowup.ts";
@@ -237,7 +238,7 @@ describe("useWordFollowup", () => {
     expect(container.textContent).toContain("换个例句");
 
     const input = container.querySelector(
-      'input[aria-label="Custom follow-up question"]',
+      `input[aria-label="${UI_COPY.a11y.customFollowupQuestion}"]`,
     ) as HTMLInputElement;
     expect(input).not.toBeNull();
     await act(async () => {

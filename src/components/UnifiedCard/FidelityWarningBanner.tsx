@@ -1,3 +1,4 @@
+import { UI_COPY } from "../../domain/copy.ts";
 import type { StructuredGrammarCard } from "../../domain/types.ts";
 
 export interface FidelityWarningBannerProps {
@@ -15,7 +16,7 @@ export function FidelityWarningBanner({ card, onRepair }: FidelityWarningBannerP
     <div
       className="fidelity-warning-banner"
       role="status"
-      aria-label="Surface text fidelity warning"
+      aria-label={UI_COPY.a11y.surfaceFidelityWarning}
       style={{
         display: "flex",
         alignItems: "center",

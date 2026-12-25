@@ -45,6 +45,7 @@ import {
   type TokenId,
 } from "../../domain/types.ts";
 import "../../styles/tokens.css";
+import { UI_COPY } from "../../domain/copy.ts";
 import { ErrorBanner } from "../ErrorBanner.tsx";
 import { buildConstituentInteractionProps } from "./tokenInteraction.ts";
 
@@ -286,7 +287,9 @@ function StructuredCardView({
   const cardRef = useRef<HTMLElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const lockedTriggerRef = useRef<HTMLElement | null>(null);
   const markerPrefix = useId().replace(/:/g, "");
+  const popoverId = `${markerPrefix}-popover`;
 
   const clausesPresent = hasFoldableClauses(card);
   const lineBreakAvailable = hasLineBreakTargets(card);
@@ -458,6 +461,15 @@ function StructuredCardView({
     };
   }, [activeId, hasActiveNote, recomputePopoverPosition]);
 
+  const dismissLockedPopover = useCallback((restoreFocus: boolean) => {
+    setFocusState(IDLE_CONSTITUENT_FOCUS);
+    const trigger = lockedTriggerRef.current;
+    lockedTriggerRef.current = null;
+    if (restoreFocus && trigger?.isConnected) {
+      trigger.focus();
+    }
+  }, []);
+
   useEffect(() => {
     if (focusState.lockedId === null) {
       return undefined;
@@ -474,11 +486,14 @@ function StructuredCardView({
       ) {
         return;
       }
-      setFocusState(IDLE_CONSTITUENT_FOCUS);
+      dismissLockedPopover(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setFocusState(IDLE_CONSTITUENT_FOCUS);
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+          return;
+        }
+        dismissLockedPopover(true);
       }
     };
     document.addEventListener("click", onDocumentClick);
@@ -487,7 +502,7 @@ function StructuredCardView({
       document.removeEventListener("click", onDocumentClick);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [focusState.lockedId]);
+  }, [focusState.lockedId, dismissLockedPopover]);
 
   const handleHoverToken = (id: TokenId) => {
     setFocusState((prev) => hoverConstituent(prev, id));
@@ -497,7 +512,8 @@ function StructuredCardView({
     setFocusState((prev) => leaveConstituent(prev, id));
   };
 
-  const handleClickToken = (id: TokenId) => {
+  const handleClickToken = (id: TokenId, triggerEl: HTMLElement) => {
+    lockedTriggerRef.current = focusState.lockedId === id ? null : triggerEl;
     setFocusState((prev) => toggleLockConstituent(prev, id));
   };
 
@@ -545,11 +561,8 @@ function StructuredCardView({
     return `${focused ? " is-focused" : ""}${focused && isLocked ? " is-locked" : ""}${locked ? " selected" : ""}`;
   };
 
-  const tokenHandlers = {
-    onHover: handleHoverToken,
-    onLeave: handleLeaveToken,
-    onActivate: handleClickToken,
-  };
+  const tokenHandlers = { onHover: handleHoverToken, onLeave: handleLeaveToken, onActivate: handleClickToken };
+  const tokenAria = { lockedId: focusState.lockedId, activeId, popoverId: hasActiveNote ? popoverId : undefined };
 
   const renderWordToken = (token: MainToken | SubToken) => {
     const isMain = token.kind === "token";
@@ -562,7 +575,7 @@ function StructuredCardView({
         key={token.id}
         className={`tok ${isMain ? "main-tok" : "sub-tok"} u-${token.role}${hasNote ? "" : " no-note"}${focusClassesFor(token.id)}`}
         data-antecedent-idx={antIdx !== undefined && showGapLayer ? String(antIdx) : undefined}
-        {...buildConstituentInteractionProps(token.id, hasNote, tokenHandlers)}
+        {...buildConstituentInteractionProps(token.id, hasNote, tokenHandlers, tokenAria)}
       >
         {token.text}
         {antIdx !== undefined && showGapLayer ? (
@@ -586,7 +599,7 @@ function StructuredCardView({
         </span>
         <span
           className={`conn-oval${hasNote ? " conn-interactive" : ""}${focusClassesFor(connector.id)}`}
-          {...buildConstituentInteractionProps(connector.id, hasNote, tokenHandlers)}
+          {...buildConstituentInteractionProps(connector.id, hasNote, tokenHandlers, tokenAria)}
         >
           {connector.text}
           <ConnectorOvalSvg />
@@ -611,7 +624,7 @@ function StructuredCardView({
             key={item.id}
             className={`gap-slot${idxCls ? ` ${idxCls}` : ""}${hasNote ? "" : " no-note"}${focusClassesFor(item.id)}`}
             data-gap-idx={String(item.index)}
-            {...buildConstituentInteractionProps(item.id, hasNote, tokenHandlers)}
+            {...buildConstituentInteractionProps(item.id, hasNote, tokenHandlers, tokenAria)}
           >
             □<span className={`idx-dot ${idxCls}`}>{item.index}</span>
           </span>
@@ -636,6 +649,7 @@ function StructuredCardView({
           type="button"
           className={`fold-pill${depth > 1 ? " nested-fold-pill" : ""}`}
           data-fold-clause={clause.id}
+          aria-expanded={false}
           title="点击原位展开"
           onClick={() => handleToggleClause(clause.id)}
         >
@@ -660,6 +674,7 @@ function StructuredCardView({
           type="button"
           className="clause-badge"
           data-fold-clause={clause.id}
+          aria-expanded={true}
           title="点击折叠此从句"
           onClick={() => handleToggleClause(clause.id)}
         >
@@ -758,7 +773,7 @@ function StructuredCardView({
           type="button"
           className="audio-btn"
           title="朗读原句"
-          aria-label="朗读原句"
+          aria-label={UI_COPY.a11y.speakSentence}
           onClick={() => onSpeak?.(card.sourceText)}
         >
           <AudioIcon />
@@ -815,9 +830,10 @@ function StructuredCardView({
         {activeId !== null && activeNote !== null ? (
           <div
             ref={popoverRef}
+            id={popoverId}
             className={`constituent-popover${isLocked ? " is-locked" : ""}`}
             role={isLocked ? "dialog" : "tooltip"}
-            aria-label={`成分说明 · ${activeNote.title}`}
+            aria-label={UI_COPY.a11y.constituentNote(activeNote.title)}
             data-constituent-popover="true"
             data-locked={isLocked ? "true" : "false"}
             data-placement={popoverPos?.placement ?? "below"}
@@ -842,10 +858,10 @@ function StructuredCardView({
                   <button
                     type="button"
                     className="popover-close"
-                    aria-label="关闭成分说明"
+                    aria-label={UI_COPY.a11y.closeConstituentNote}
                     onClick={(event) => {
                       event.stopPropagation();
-                      setFocusState(IDLE_CONSTITUENT_FOCUS);
+                      dismissLockedPopover(true);
                     }}
                   >
                     ×
@@ -865,6 +881,7 @@ function StructuredCardView({
               type="button"
               className={`ctrl-btn${foldedNow ? " active" : ""}`}
               data-action="fold-all"
+              aria-pressed={foldedNow}
               onClick={handleToggleFoldAll}
             >
               {foldedNow ? "展开全部从句" : "折叠修饰看主干"}
@@ -875,6 +892,7 @@ function StructuredCardView({
               type="button"
               className={`ctrl-btn${lineBreakMode ? " active" : ""}`}
               data-action="toggle-linebreak"
+              aria-pressed={lineBreakMode}
               onClick={() => setLineBreakMode((prev) => !prev)}
             >
               断句
@@ -885,6 +903,7 @@ function StructuredCardView({
               type="button"
               className={`ctrl-btn${showGapLayer ? " active" : ""}`}
               data-action="toggle-gap"
+              aria-pressed={showGapLayer}
               onClick={handleToggleGapLayer}
             >
               空位回指
@@ -895,6 +914,7 @@ function StructuredCardView({
               type="button"
               className={`ctrl-btn${showOmitted ? " active" : ""}`}
               data-action="toggle-omitted"
+              aria-pressed={showOmitted}
               onClick={() => setShowOmitted((prev) => !prev)}
             >
               显隐省略词
@@ -904,7 +924,7 @@ function StructuredCardView({
         <CardLegend />
       </div>
 
-      <section className="pattern-panel" aria-label="句型结构分解">
+      <section className="pattern-panel" aria-label={UI_COPY.a11y.patternBreakdown}>
         <div className="pattern-main-row">
           <div className="pattern-main-content">
             <span className="pattern-role-tag">
@@ -941,6 +961,7 @@ function StructuredCardView({
                   type="button"
                   className={`pattern-clause-row${isRowDimmed ? " dimmed" : ""}${isHighlighted ? " active" : ""}`}
                   data-pattern-clause={clause.clauseId}
+                  aria-pressed={isHighlighted}
                   style={
                     clause.depth > 1
                       ? { paddingLeft: `${Math.min(clause.depth - 1, 4) * 14 + 6}px` }

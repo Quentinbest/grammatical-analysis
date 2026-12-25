@@ -18,16 +18,19 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { App } from "../../App.tsx";
+import { UI_COPY } from "../../domain/copy.ts";
 
 const THEME_STORAGE_KEY = "ga.cardTheme";
 
 function getThemeTrigger(container: HTMLElement): HTMLButtonElement | null {
-  return container.querySelector<HTMLButtonElement>('button[aria-label="Theme"]');
+  return container.querySelector<HTMLButtonElement>(
+    `button[aria-label="${UI_COPY.a11y.themeSelect}"]`,
+  );
 }
 
 function getThemeOption(container: HTMLElement, themeId: string): HTMLButtonElement | null {
   return container.querySelector<HTMLButtonElement>(
-    `[role="listbox"][aria-label="Theme"] button[role="option"][data-theme-id="${themeId}"]`,
+    `[role="listbox"][aria-label="${UI_COPY.a11y.themeOptions}"] button[role="option"][data-theme-id="${themeId}"]`,
   );
 }
 
@@ -120,7 +123,9 @@ describe("App root and window theme synchronization", () => {
       });
 
       expect(getThemeTrigger(container)?.getAttribute("aria-expanded")).toBe("true");
-      const options = container.querySelectorAll('[role="listbox"][aria-label="Theme"] [role="option"]');
+      const options = container.querySelectorAll(
+        `[role="listbox"][aria-label="${UI_COPY.a11y.themeOptions}"] [role="option"]`,
+      );
       expect(options.length).toBe(4);
 
       const option = getThemeOption(container, next.id);
@@ -166,22 +171,30 @@ describe("App root and window theme synchronization", () => {
     act(() => {
       getThemeTrigger(container)?.click();
     });
-    expect(container.querySelector('[role="listbox"][aria-label="Theme"]')).not.toBeNull();
+    expect(
+      container.querySelector(`[role="listbox"][aria-label="${UI_COPY.a11y.themeOptions}"]`),
+    ).not.toBeNull();
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(container.querySelector('[role="listbox"][aria-label="Theme"]')).toBeNull();
+    expect(
+      container.querySelector(`[role="listbox"][aria-label="${UI_COPY.a11y.themeOptions}"]`),
+    ).toBeNull();
 
     act(() => {
       getThemeTrigger(container)?.click();
     });
-    expect(container.querySelector('[role="listbox"][aria-label="Theme"]')).not.toBeNull();
+    expect(
+      container.querySelector(`[role="listbox"][aria-label="${UI_COPY.a11y.themeOptions}"]`),
+    ).not.toBeNull();
 
     act(() => {
       document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     });
-    expect(container.querySelector('[role="listbox"][aria-label="Theme"]')).toBeNull();
+    expect(
+      container.querySelector(`[role="listbox"][aria-label="${UI_COPY.a11y.themeOptions}"]`),
+    ).toBeNull();
   });
 
   it("syncs native Tauri window theme for all 4 themes without setting background color or throwing on rejected IPC", async () => {

@@ -1,4 +1,5 @@
 import { type FormEvent, Fragment, type ReactNode, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import {
   type DictStatus,
@@ -143,7 +144,7 @@ export function WordLookupCard({
   const effectiveTabId = allTabs.some((t) => t.id === resolvedTabId) ? resolvedTabId : "ecdict";
 
   return (
-    <article className="card word-lookup-card word-variant-d" aria-label="Word lookup result">
+    <article className="card word-lookup-card word-variant-d" aria-label={UI_COPY.a11y.wordLookupResult}>
       <header className="word-card-header">
         <div className="word-card-header-top">
           <div className="word-card-title-row">
@@ -155,7 +156,7 @@ export function WordLookupCard({
             <button
               type="button"
               className="word-speak-btn"
-              aria-label={`Pronounce ${state.word}`}
+              aria-label={UI_COPY.a11y.pronounceWord(state.word)}
               title="朗读发音"
               onClick={() => onSpeak(state.word)}
             >
@@ -303,7 +304,7 @@ export function WordLookupCard({
             </div>
 
             {state.llm.kind === "streaming" ? (
-              <div className="word-llm-skeleton" aria-busy="true" aria-label="正在生成语境释义">
+              <div className="word-llm-skeleton" aria-busy="true" aria-label={UI_COPY.a11y.generatingContextGloss}>
                 <div className="word-skel-bar word-skel-title" />
                 <div className="word-skel-bar word-skel-body" />
                 <div className="word-skel-bar word-skel-body-short" />
@@ -412,7 +413,7 @@ export function WordLookupCard({
             ) : null}
           </section>
 
-          <section className="word-followup-panel" aria-label="Word follow-up">
+          <section className="word-followup-panel" aria-label={UI_COPY.a11y.wordFollowup}>
             <div className="word-section-label">
               <span>
                 追问
@@ -429,7 +430,7 @@ export function WordLookupCard({
               </span>
             </div>
 
-            <div className="word-followup-chips" role="group" aria-label="Preset follow-up questions">
+            <div className="word-followup-chips" role="group" aria-label={UI_COPY.a11y.presetFollowupQuestions}>
               {WORD_FOLLOWUP_PRESETS.map((preset) => {
                 const isActive =
                   followup.state.kind !== "idle" &&
@@ -454,7 +455,7 @@ export function WordLookupCard({
                 value={followupDraft}
                 onChange={(e) => setFollowupDraft(e.target.value)}
                 placeholder="输入追问，例如：近义词区别或地道搭配..."
-                aria-label="Custom follow-up question"
+                aria-label={UI_COPY.a11y.customFollowupQuestion}
               />
               {followup.state.kind === "streaming" ? (
                 <button
@@ -477,7 +478,7 @@ export function WordLookupCard({
                   followup.state.streamedText ? (
                     <p className="word-followup-answer">{followup.state.streamedText}</p>
                   ) : (
-                    <div className="word-llm-skeleton" aria-busy="true" aria-label="正在生成追问回答">
+                    <div className="word-llm-skeleton" aria-busy="true" aria-label={UI_COPY.a11y.generatingFollowupAnswer}>
                       <div className="word-skel-bar word-skel-body" />
                       <div className="word-skel-bar word-skel-body-short" />
                     </div>
@@ -516,7 +517,7 @@ export function WordLookupCard({
           <div
             className="word-dict-tabs"
             role="tablist"
-            aria-label="Dictionary sources"
+            aria-label={UI_COPY.a11y.dictionarySources}
             onKeyDown={(e) => handleRovingKeyDown(e.currentTarget, e, '[role="tab"]:not(:disabled)', "horizontal", true)}
           >
             {allTabs.map((tab) => {
@@ -559,7 +560,7 @@ export function WordLookupCard({
                 ))}
               </div>
               {inflections.length > 0 ? (
-                <div className="word-exchange-strip" aria-label="Word forms">
+                <div className="word-exchange-strip" aria-label={UI_COPY.a11y.wordForms}>
                   {inflections.map((inf) => (
                     <span key={inf.code} className="word-exchange-item">
                       {inf.label}

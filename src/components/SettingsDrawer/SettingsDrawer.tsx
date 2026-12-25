@@ -442,7 +442,7 @@ export function SettingsDrawer({
         )}
       </header>
 
-        <nav className="drawer-tabs" aria-label="Settings sections">
+        <nav className="drawer-tabs" aria-label={UI_COPY.a11y.settingsSections}>
           <button
             type="button"
             className={`app-btn${tab === "general" ? " primary" : ""}`}
@@ -679,7 +679,7 @@ export function SettingsDrawer({
 
   if (standalone) {
     return (
-      <div className="settings-standalone-root" data-card-theme={theme} aria-label="Settings">
+      <div className="settings-standalone-root" data-card-theme={theme} aria-label={UI_COPY.a11y.settingsDialog}>
         {panel}
       </div>
     );
@@ -691,7 +691,7 @@ export function SettingsDrawer({
       data-card-theme={theme}
       role="dialog"
       aria-modal="true"
-      aria-label="Settings"
+      aria-label={UI_COPY.a11y.settingsDialog}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
           onClose();

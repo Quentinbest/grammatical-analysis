@@ -13,9 +13,12 @@ import {
   applyDocumentWindowMaterial,
   isMainWindowSizePreset,
   persistStoredMainWindowSizePreset,
+  prefersReducedMotion,
+  prefersReducedTransparency,
   readStoredMainWindowSizePreset,
   readStoredTheme,
   readStoredWindowMaterial,
+  subscribeReducedTransparency,
   syncNativeWindowMaterial,
   syncNativeWindowTheme,
 } from "../windowAppearance.ts";
@@ -218,5 +221,105 @@ describe("windowAppearance", () => {
     });
     expect(readStoredMainWindowSizePreset()).toBe("single");
     expect(() => persistStoredMainWindowSizePreset("dual")).not.toThrow();
+  });
+
+  it("forces clearEffects when prefers-reduced-transparency is active and responds to matchMedia change events", () => {
+    const originalMatchMedia = window.matchMedia;
+    let reducedTransparency = true;
+    let reducedMotion = true;
+    const listeners = new Set<() => void>();
+
+    const reducedTransparencyMql = {
+      get matches() {
+        return reducedTransparency;
+      },
+      media: "(prefers-reduced-transparency: reduce)",
+      onchange: null,
+      addEventListener: (_type: string, cb: () => void) => {
+        listeners.add(cb);
+      },
+      removeEventListener: (_type: string, cb: () => void) => {
+        listeners.delete(cb);
+      },
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => true,
+    } as unknown as MediaQueryList;
+
+    const reducedMotionMql = {
+      get matches() {
+        return reducedMotion;
+      },
+      media: "(prefers-reduced-motion: reduce)",
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => true,
+    } as unknown as MediaQueryList;
+
+    window.matchMedia = vi.fn((query: string) =>
+      query === "(prefers-reduced-transparency: reduce)"
+        ? reducedTransparencyMql
+        : reducedMotionMql,
+    );
+
+    const invokeMock = vi.fn().mockResolvedValue(undefined);
+    Reflect.set(window, "__TAURI_INTERNALS__", {
+      invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+      metadata: {
+        currentWindow: { label: "main" },
+      },
+    });
+
+    try {
+      expect(prefersReducedTransparency()).toBe(true);
+      expect(prefersReducedMotion()).toBe(true);
+
+      const observedChanges: boolean[] = [];
+      const unsubscribe = subscribeReducedTransparency((reduced) => {
+        observedChanges.push(reduced);
+      });
+
+      syncNativeWindowMaterial("popover");
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+        label: "main",
+        value: null,
+      });
+
+      invokeMock.mockClear();
+      reducedTransparency = false;
+      reducedMotion = false;
+      for (const cb of listeners) {
+        cb();
+      }
+
+      expect(prefersReducedTransparency()).toBe(false);
+      expect(prefersReducedMotion()).toBe(false);
+      expect(observedChanges).toEqual([false]);
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+        label: "main",
+        value: {
+          effects: ["popover"],
+          state: "active",
+        },
+      });
+
+      invokeMock.mockClear();
+      reducedTransparency = true;
+      for (const cb of listeners) {
+        cb();
+      }
+      expect(observedChanges).toEqual([false, true]);
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+        label: "main",
+        value: null,
+      });
+
+      unsubscribe();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

@@ -380,6 +380,12 @@ html[data-window-material="solid"] .drawer-panel.is-standalone .drawer-body {
   background: var(--page-bg);
 }
 
+html[data-window-material="solid"] .constituent-popover {
+  background: var(--card-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   :root .app-topbar,
   :root .app-footer-bar,
@@ -395,6 +401,12 @@ html[data-window-material="solid"] .drawer-panel.is-standalone .drawer-body {
   :root .app-stage,
   :root .drawer-panel.is-standalone .drawer-body {
     background: var(--page-bg);
+  }
+
+  :root .constituent-popover {
+    background: var(--card-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 
@@ -1661,6 +1673,14 @@ html:not([data-window-view="selection-pill"]):not([data-window-view="word-popove
 .gsp-raw-details .stream-preview {
   margin-top: 8px;
   font-family: var(--font-mono);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .selection-pill {
+    background: #0f1218;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

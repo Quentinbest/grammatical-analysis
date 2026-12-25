@@ -1506,3 +1506,34 @@
 .drawer-panel.is-standalone .drawer-body {
   background: var(--glass-stage-bg);
 }
+
+html[data-window-material="solid"] .app-drop-overlay {
+  background: var(--card-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .app-drop-overlay {
+    background: var(--card-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .drawer-backdrop,
+  .drawer-panel,
+  .drawer-panel *,
+  .drawer-panel *::before,
+  .drawer-panel *::after,
+  .app-topbar *,
+  .app-footer-bar *,
+  .mdx-progress-fill,
+  .app-drop-overlay,
+  .app-import-toast {
+    animation: none;
+    transition: none;
+  }
+}
