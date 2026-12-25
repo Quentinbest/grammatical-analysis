@@ -570,6 +570,47 @@ function checkUnifiedZhCnAriaLabels() {
   }
 }
 
+function checkPromptGuardAndUrlSecurityInvariants() {
+  for (const relPath of [
+    "src-tauri/src/commands/analysis.rs",
+    "src-tauri/src/commands/review.rs",
+  ]) {
+    const src = readText(relPath);
+    if (!src.includes("wrap_untrusted_text") || !src.includes("append_anti_injection_directive")) {
+      errors.push(
+        `Prompt-injection guardrail missing: ${relPath} must wrap untrusted input via wrap_untrusted_text and append_anti_injection_directive from src-tauri/src/llm/prompt_guard.rs.`,
+      );
+    }
+  }
+
+  const wordLookupSrc = readText("src-tauri/src/word_lookup.rs");
+  if (
+    !wordLookupSrc.includes("UNTRUSTED_INPUT_TAG") ||
+    !wordLookupSrc.includes("sanitize_untrusted_text") ||
+    !wordLookupSrc.includes("append_anti_injection_directive")
+  ) {
+    errors.push(
+      `Prompt-injection guardrail missing: src-tauri/src/word_lookup.rs must delimit untrusted input with UNTRUSTED_INPUT_TAG, sanitize_untrusted_text, and append_anti_injection_directive from src-tauri/src/llm/prompt_guard.rs.`,
+    );
+  }
+
+  for (const relPath of ["src-tauri/src/commands/storage.rs", "src-tauri/src/llm/provider.rs"]) {
+    const src = readText(relPath);
+    if (!src.includes("validate_provider_base_url")) {
+      errors.push(
+        `Unvalidated provider URL: ${relPath} must validate provider base URLs via validate_provider_base_url in src-tauri/src/llm/provider.rs.`,
+      );
+    }
+  }
+
+  const ankiSrc = readText("src-tauri/src/ankiconnect.rs");
+  if (!ankiSrc.includes("validate_ankiconnect_url") || !ankiSrc.includes("Policy::none()")) {
+    errors.push(
+      `AnkiConnect SSRF/redirect hazard: src-tauri/src/ankiconnect.rs must enforce validate_ankiconnect_url and reqwest::redirect::Policy::none().`,
+    );
+  }
+}
+
 checkVersionParity();
 checkThemeAndTokenParity();
 checkZIndexLayering();
@@ -581,6 +622,7 @@ checkMacOsUnmaximizeGuard();
 checkNonActivatingWindowInvariants();
 checkTier1SecurityAndReleaseInvariants();
 checkUnifiedZhCnAriaLabels();
+checkPromptGuardAndUrlSecurityInvariants();
 
 if (errors.length > 0) {
   for (const err of errors) {
