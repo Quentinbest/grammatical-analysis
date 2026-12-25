@@ -40,7 +40,7 @@ export function AppTopbar({
         <div
           className="mode-segmented"
           role="tablist"
-          aria-label="Workspace mode"
+          aria-label={UI_COPY.a11y.workspaceMode}
           onKeyDown={(e) => handleRovingKeyDown(e.currentTarget, e, '[role="tab"]:not(:disabled)', "horizontal", true)}
         >
           <button
@@ -82,7 +82,9 @@ export function AppTopbar({
               : UI_COPY.sentenceInputPlaceholder
           }
           aria-label={
-            activeView === "word" ? "English word to look up" : "English sentence to analyze"
+            activeView === "word"
+              ? UI_COPY.a11y.wordLookupInput
+              : UI_COPY.a11y.sentenceAnalyzeInput
           }
         />
         {activeView === "word" ? (

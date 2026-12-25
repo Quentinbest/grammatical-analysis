@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import type { ProviderConfig } from "../../domain/types.ts";
 import type { DictStatus } from "../../domain/wordLookup.ts";
 import { formatShortDictLabel, type ImportedDictRecord } from "../../hooks/useExtraDictTabs.tsx";
@@ -276,7 +277,7 @@ export function WordSettingsTab({
       <label className="drawer-field">
         <span>查词独立快模型（与句型分析模型解耦）</span>
         <select
-          aria-label="Word lookup fast model"
+          aria-label={UI_COPY.a11y.wordLookupFastModel}
           value={wordProviderId}
           onChange={(e) => void handleSaveWordProvider(e.target.value)}
         >
@@ -293,7 +294,7 @@ export function WordSettingsTab({
       <label className="drawer-field">
         <span>深度辨析强模型（遇到习语 / 隐喻 / 复杂句法时手动点击升级）</span>
         <select
-          aria-label="Word escalation deep model"
+          aria-label={UI_COPY.a11y.wordEscalationDeepModel}
           value={escalationProviderId}
           onChange={(e) => void handleSaveEscalationProvider(e.target.value)}
         >
@@ -318,7 +319,7 @@ export function WordSettingsTab({
           type="button"
           role="switch"
           aria-checked={heuristicGlossMode}
-          aria-label="Heuristic gloss mode"
+          aria-label={UI_COPY.a11y.heuristicGlossMode}
           className={`app-btn${heuristicGlossMode ? " primary" : ""}`}
           onClick={() => void handleToggleHeuristicMode()}
         >
@@ -330,7 +331,7 @@ export function WordSettingsTab({
         <span className="drawer-assistant-title">本地 MDict 词典导入 (.mdx / .mdd)</span>
         <div
           className={`mdx-dropzone${isDragOver ? " is-drag-over" : ""}`}
-          aria-label="MDict dictionary dropzone"
+          aria-label={UI_COPY.a11y.mdictDropzone}
         >
           <div className="mdx-dropzone-title">
             {isDragOver ? "松手即可直接安装词典" : "拖入 .mdx / .mdd 文件到窗口即可安装"}
@@ -352,7 +353,7 @@ export function WordSettingsTab({
           <div
             className="mdx-import-progress"
             role="progressbar"
-            aria-label="MDict import progress"
+            aria-label={UI_COPY.a11y.mdictImportProgress}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progress.percent}
@@ -392,7 +393,7 @@ export function WordSettingsTab({
               <button
                 type="button"
                 className={`app-btn${d.enabled ? " primary" : ""}`}
-                aria-label={`Toggle ${d.title}`}
+                aria-label={UI_COPY.a11y.toggleDictionary(d.title)}
                 onClick={() => void handleToggleDict(d.id, !d.enabled)}
               >
                 {d.enabled ? "已启用" : "已停用"}
@@ -421,7 +422,7 @@ export function WordSettingsTab({
                 <button
                   type="button"
                   className="vocab-delete-btn"
-                  aria-label={`Remove ${d.title}`}
+                  aria-label={UI_COPY.a11y.removeDictionary(d.title)}
                   onClick={() => setConfirmingDictId(d.id)}
                 >
                   ×
@@ -453,7 +454,7 @@ export function WordSettingsTab({
             rows={5}
             value={blacklistText}
             onChange={(e) => setBlacklistText(e.target.value)}
-            aria-label="Privacy blacklist apps"
+            aria-label={UI_COPY.a11y.privacyBlacklistApps}
           />
         </label>
         <button type="submit" className="app-btn">

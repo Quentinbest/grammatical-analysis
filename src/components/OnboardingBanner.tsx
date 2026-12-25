@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
+import { UI_COPY } from "../domain/copy.ts";
 
 export interface OnboardingReadinessStatus {
   readonly accessibilityTrusted: boolean;
@@ -94,7 +95,7 @@ export function OnboardingBanner({ onOpenSettings }: OnboardingBannerProps) {
     <div
       className="onboarding-banner"
       role="status"
-      aria-label="Setup and permission readiness checklist"
+      aria-label={UI_COPY.a11y.setupReadinessChecklist}
       style={{
         display: "flex",
         flexDirection: "column",

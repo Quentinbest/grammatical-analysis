@@ -192,7 +192,7 @@ export function SelectionPill() {
       <div
         className={`selection-pill${hoveredMode !== null ? " has-hover" : ""}`}
         role="toolbar"
-        aria-label="Selection actions"
+        aria-label={UI_COPY.a11y.selectionActions}
       >
         {PILL_ACTIONS.map((action) => (
           <button
@@ -213,7 +213,7 @@ export function SelectionPill() {
         <button
           type="button"
           className="selection-pill-dismiss"
-          aria-label="Dismiss selection popup"
+          aria-label={UI_COPY.a11y.dismissSelectionPopup}
           onClick={handleDismiss}
         >
           <svg width="11" height="11" viewBox="0 0 20 20" fill="none" aria-hidden="true">

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import { CARD_THEMES, type CardTheme, getThemeDefinition } from "../../domain/themes.ts";
 
@@ -72,7 +73,7 @@ export function ThemePicker({ theme, onSelectTheme }: ThemePickerProps) {
       <button
         type="button"
         className="theme-picker-trigger"
-        aria-label="Theme"
+        aria-label={UI_COPY.a11y.themeSelect}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
@@ -106,7 +107,7 @@ export function ThemePicker({ theme, onSelectTheme }: ThemePickerProps) {
           ref={popoverRef}
           className="theme-picker-popover"
           role="listbox"
-          aria-label="Theme"
+          aria-label={UI_COPY.a11y.themeOptions}
           data-align={align}
         >
           {CARD_THEMES.map((def) => {

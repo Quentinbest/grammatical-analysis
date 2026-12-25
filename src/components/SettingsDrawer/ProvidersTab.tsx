@@ -8,6 +8,7 @@ import {
   getModelsForVendor,
   resolveVendorId,
 } from "../../domain/modelCatalog.ts";
+import { isInsecureRemoteHttpUrl } from "../../domain/providerUrl.ts";
 import { type ProviderConfig, isProviderId } from "../../domain/types.ts";
 import { VendorIcon } from "../VendorIcon/index.ts";
 
@@ -282,7 +283,7 @@ export function ProvidersTab({
   return (
     <div className="providers-master-detail">
       <div className="providers-list-pane">
-        <div className="providers-list-scroll" role="list" aria-label="Configured providers">
+        <div className="providers-list-scroll" role="list" aria-label={UI_COPY.a11y.configuredProviders}>
           {groups.map((group) => (
             <div key={group.label} className="providers-group" role="group" aria-label={group.label}>
               <div className="providers-group-label">{group.label}</div>
@@ -355,7 +356,7 @@ export function ProvidersTab({
           </div>
 
           {vendorModelPresets.length > 0 ? (
-            <div className="drawer-model-chips providers-presets-compact" aria-label="Vendor models">
+            <div className="drawer-model-chips providers-presets-compact" aria-label={UI_COPY.a11y.vendorModels}>
               <span className="drawer-presets-label">{UI_COPY.vendorModels}</span>
               {vendorModelPresets.map((modelPreset) => (
                 <button
@@ -409,6 +410,24 @@ export function ProvidersTab({
               placeholder="http://localhost:11434"
             />
           </label>
+
+          {isInsecureRemoteHttpUrl(providerDraft.baseUrl) ? (
+            <div
+              role="status"
+              className="drawer-url-warning"
+              style={{
+                padding: "8px 10px",
+                borderRadius: "8px",
+                background: "var(--warn-bg)",
+                border: "1px solid var(--warn-bd)",
+                color: "var(--warn-fg)",
+                fontSize: "12px",
+                lineHeight: 1.45,
+              }}
+            >
+              当前使用非本机明文 HTTP 地址，API Key 与文本内容将以明文传输；建议改用 HTTPS。
+            </div>
+          ) : null}
 
           {providerDraft.kind !== "ollama" ? (
             <label className="drawer-field">

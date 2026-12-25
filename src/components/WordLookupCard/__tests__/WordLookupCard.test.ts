@@ -18,6 +18,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { WordSettingsTab } from "../../SettingsDrawer/WordSettingsTab.tsx";
 import { WordPopoverContent } from "../../WordPopover/WordPopoverContent.tsx";
+import { UI_COPY } from "../../../domain/copy.ts";
 import { WordLookupCard } from "../WordLookupCard.tsx";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -99,7 +100,9 @@ describe("Variant C, Variant D, and heuristic gloss mode", () => {
       );
     });
 
-    const card = container.querySelector('article.word-lookup-card[aria-label="Word lookup result"]');
+    const card = container.querySelector(
+      `article.word-lookup-card[aria-label="${UI_COPY.a11y.wordLookupResult}"]`,
+    );
     expect(card).not.toBeNull();
     expect(container.querySelector(".word-editorial-grid")).not.toBeNull();
     expect(container.querySelector(".word-col-primary")).not.toBeNull();
@@ -208,7 +211,7 @@ describe("Variant C, Variant D, and heuristic gloss mode", () => {
     });
 
     const toggle = container.querySelector(
-      'button[role="switch"][aria-label="Heuristic gloss mode"]',
+      `button[role="switch"][aria-label="${UI_COPY.a11y.heuristicGlossMode}"]`,
     ) as HTMLButtonElement | null;
     expect(toggle).not.toBeNull();
     expect(toggle?.getAttribute("aria-checked")).toBe("false");

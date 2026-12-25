@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UI_COPY } from "../../../domain/copy.ts";
 import type { ActionId, CustomAction, ProviderConfig, ProviderId } from "../../../domain/types.ts";
 import { MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY } from "../../../domain/windowAppearance.ts";
 
@@ -308,7 +309,7 @@ describe("SettingsDrawer and App regressions", () => {
     await flushMicrotasks();
 
     const actionSelect = container.querySelector(
-      'select[aria-label="Action"]',
+      `select[aria-label="${UI_COPY.a11y.actionSelect}"]`,
     ) as HTMLSelectElement | null;
     await act(async () => {
       if (actionSelect) setNativeValue(actionSelect, "act-compact-html");
@@ -440,7 +441,7 @@ describe("SettingsDrawer and App regressions", () => {
 
     // Footer ModelPicker displays short label + vendor SVG icon
     const pickerTrigger = container.querySelector<HTMLButtonElement>(
-      '.app-footer-bar button[aria-label="Provider"]',
+      `.app-footer-bar button[aria-label="${UI_COPY.a11y.providerSelect}"]`,
     );
     expect(pickerTrigger).not.toBeNull();
     expect(pickerTrigger?.textContent).toContain("GPT-6.2 Sol");
@@ -493,7 +494,7 @@ describe("SettingsDrawer and App regressions", () => {
     expect(openPrivacyCalls).toBe(1);
 
     const assistantSwitch = container.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="Background Selection Assistant"]',
+      `button[role="switch"][aria-label="${UI_COPY.a11y.backgroundSelectionAssistant}"]`,
     );
     expect(assistantSwitch?.getAttribute("aria-checked")).toBe("true");
     await act(async () => {
@@ -781,7 +782,7 @@ describe("SettingsDrawer and App regressions", () => {
     await flushMicrotasks();
 
     await clickSettingsTab(container, "通用");
-    const group = container.querySelector('[role="group"][aria-label="Main window size preset"]');
+    const group = container.querySelector(`[role="group"][aria-label="${UI_COPY.a11y.mainWindowSizePreset}"]`);
     expect(group).not.toBeNull();
     const buttons = Array.from(group?.querySelectorAll("button") ?? []);
     expect(buttons.map((btn) => btn.textContent?.trim())).toEqual([
@@ -852,7 +853,7 @@ describe("SettingsDrawer and App regressions", () => {
 
       await clickSettingsTab(container, "通用");
       const buttons = Array.from(
-        container.querySelectorAll('[role="group"][aria-label="Main window size preset"] button'),
+        container.querySelectorAll(`[role="group"][aria-label="${UI_COPY.a11y.mainWindowSizePreset}"] button`),
       );
       expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
       expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
@@ -900,13 +901,13 @@ describe("SettingsDrawer and App regressions", () => {
     await clickSettingsTab(container, "通用");
     expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(8);
     expect(
-      container.querySelector('button[role="switch"][aria-label="Background Selection Assistant"]'),
+      container.querySelector(`button[role="switch"][aria-label="${UI_COPY.a11y.backgroundSelectionAssistant}"]`),
     ).not.toBeNull();
     expect(
-      container.querySelector('button[role="switch"][aria-label="Frosted Glass Window"]'),
+      container.querySelector(`button[role="switch"][aria-label="${UI_COPY.a11y.frostedGlassWindow}"]`),
     ).not.toBeNull();
     expect(
-      container.querySelector('[role="group"][aria-label="Main window size preset"]'),
+      container.querySelector(`[role="group"][aria-label="${UI_COPY.a11y.mainWindowSizePreset}"]`),
     ).not.toBeNull();
 
     await clickSettingsTab(container, "分析历史");
@@ -993,5 +994,78 @@ describe("SettingsDrawer and App regressions", () => {
     expect(advanced?.open).toBe(false);
     expect(advanced?.querySelector("select")).not.toBeNull();
     expect(advanced?.textContent).toContain("API Key 引用");
+  });
+
+  it("shows a non-blocking role=status warning for remote http:// Base URLs and clears it for loopback or https://", async () => {
+    invokeMock.mockResolvedValue(undefined);
+    const savedConfigs: ProviderConfig[] = [];
+    const providers: ProviderConfig[] = [
+      {
+        kind: "ollama",
+        id: "prov-ollama" as ProviderId,
+        name: "Local Ollama",
+        baseUrl: "http://localhost:11434",
+        model: "qwen2.5:14b",
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        createElement(SettingsDrawer, {
+          isOpen: true,
+          standalone: true,
+          theme: "oxford-navy",
+          providers,
+          configuredKeyRefs: [],
+          actions: [],
+          history: [],
+          onClose: () => {},
+          onSaveProvider: async (config) => {
+            savedConfigs.push(config);
+          },
+          onSaveAction: async () => {},
+          onSelectHistory: () => {},
+          onRefreshHistory: async () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const baseUrlInput = container.querySelector<HTMLInputElement>(
+      'input[placeholder="http://localhost:11434"]',
+    );
+    expect(baseUrlInput).not.toBeNull();
+    expect(container.querySelector('.drawer-url-warning[role="status"]')).toBeNull();
+
+    await act(async () => {
+      if (baseUrlInput) setNativeValue(baseUrlInput, "http://example.com/v1");
+    });
+    const warning = container.querySelector<HTMLElement>('.drawer-url-warning[role="status"]');
+    expect(warning).not.toBeNull();
+    expect(warning?.textContent).toContain("HTTP");
+
+    // Non-blocking: saving still succeeds
+    const form = container.querySelector<HTMLFormElement>(".drawer-form");
+    await act(async () => {
+      form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+    expect(savedConfigs).toHaveLength(1);
+    expect(savedConfigs[0]?.baseUrl).toBe("http://example.com/v1");
+
+    for (const safeUrl of [
+      "http://localhost:11434",
+      "http://127.0.0.1:11434",
+      "http://[::1]:11434",
+      "https://example.com/v1",
+    ]) {
+      await act(async () => {
+        if (baseUrlInput) setNativeValue(baseUrlInput, safeUrl);
+      });
+      expect(
+        container.querySelector('.drawer-url-warning[role="status"]'),
+        `expected no warning for ${safeUrl}`,
+      ).toBeNull();
+    }
   });
 });

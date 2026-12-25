@@ -2,9 +2,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import { speakOffline } from "../../domain/tts.ts";
 import { isProviderId, type ProviderId } from "../../domain/types.ts";
+import {
+  applyDocumentWindowMaterial,
+  isTauriRuntime,
+  prefersReducedTransparency,
+  readStoredWindowMaterial,
+  subscribeReducedTransparency,
+  syncNativeWindowMaterial,
+} from "../../domain/windowAppearance.ts";
 import type { WordLookupTriggerEvent } from "../../domain/wordLookup.ts";
 import { useExtraDictTabs } from "../../hooks/useExtraDictTabs.tsx";
 import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
@@ -13,10 +22,6 @@ import type { WordDictTabItem } from "../WordLookupCard/index.ts";
 import { WordPopoverContent } from "./WordPopoverContent.tsx";
 import "../../styles/tokens.css";
 import "./WordPopover.css";
-
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
 
 interface ShadowSelectableRoot extends ShadowRoot {
   getSelection?: () => Selection | null;
@@ -89,6 +94,20 @@ export function WordPopover() {
   selectedProviderIdRef.current = selectedProviderId;
   const [isPinned, setIsPinned] = useState(false);
   const inputActiveRef = useRef(false);
+
+  useEffect(() => {
+    const syncMaterial = () => {
+      const stored = readStoredWindowMaterial();
+      const effectiveMaterial =
+        stored === "solid" || prefersReducedTransparency() ? "solid" : "hudWindow";
+      applyDocumentWindowMaterial(effectiveMaterial, { persist: false });
+      syncNativeWindowMaterial(effectiveMaterial);
+    };
+    syncMaterial();
+    return subscribeReducedTransparency(() => {
+      syncMaterial();
+    });
+  }, []);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -370,7 +389,7 @@ export function WordPopover() {
             className={`wp-pin-btn${isPinned ? " is-pinned" : ""}`}
             data-testid="wp-pin-btn"
             aria-pressed={isPinned}
-            aria-label="固定窗口"
+            aria-label={UI_COPY.a11y.pinWindow}
             title="固定窗口（点击外部与 Esc 不自动关闭）"
             onClick={handleTogglePin}
           >
@@ -387,7 +406,7 @@ export function WordPopover() {
           <button
             type="button"
             className="wp-close-btn"
-            aria-label="Close lookup popover"
+            aria-label={UI_COPY.a11y.closeLookupPopover}
             title="关闭 (Esc)"
             onClick={() => void invoke("dismiss_word_popover").catch(() => {})}
           >
@@ -457,7 +476,7 @@ export function WordPopover() {
           <div
             className="wp-seg-control"
             role="tablist"
-            aria-label="Dictionary sources"
+            aria-label={UI_COPY.a11y.dictionarySources}
             onKeyDown={(e) => handleRovingKeyDown(e.currentTarget, e, '[role="tab"]:not(:disabled)', "horizontal", true)}
           >
             {allTabs.map((tab) => {

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UI_COPY } from "../../../domain/copy.ts";
 
 const { invokeMock, listeners } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -40,8 +41,19 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
+  Effect: {
+    Popover: "popover",
+    HudWindow: "hudWindow",
+    Sidebar: "sidebar",
+    UnderWindowBackground: "underWindowBackground",
+  },
+  EffectState: {
+    Active: "active",
+  },
   getCurrentWindow: () => ({
     startDragging: vi.fn().mockResolvedValue(undefined),
+    setEffects: vi.fn().mockResolvedValue(undefined),
+    clearEffects: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 
@@ -602,7 +614,7 @@ describe("WordPopover regressions", () => {
     expect(followupToggle.getAttribute("aria-expanded")).toBe("true");
 
     const input = container.querySelector(
-      'input[aria-label="Custom follow-up question"]',
+      `input[aria-label="${UI_COPY.a11y.customFollowupQuestion}"]`,
     ) as HTMLInputElement;
     act(() => {
       input.focus();
@@ -734,7 +746,7 @@ describe("WordPopover regressions", () => {
       followupToggle.click();
     });
     const followupInput = container.querySelector(
-      'input[aria-label="Custom follow-up question"]',
+      `input[aria-label="${UI_COPY.a11y.customFollowupQuestion}"]`,
     ) as HTMLInputElement;
     act(() => {
       followupInput.focus();

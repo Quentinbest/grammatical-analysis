@@ -637,3 +637,13 @@
     border-top: 1px solid var(--note-bd);
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .word-skel-bar {
+    animation: none;
+  }
+
+  .word-dict-progress-fill {
+    transition: none;
+  }
+}

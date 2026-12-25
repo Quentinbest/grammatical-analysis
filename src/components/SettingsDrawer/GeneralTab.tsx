@@ -164,7 +164,7 @@ export function GeneralTab({
           type="button"
           role="switch"
           aria-checked={selectionPopupEnabled}
-          aria-label="Background Selection Assistant"
+          aria-label={UI_COPY.a11y.backgroundSelectionAssistant}
           className={`app-btn${selectionPopupEnabled ? " primary" : ""}`}
           onClick={() => void onToggleSelectionPopup()}
         >
@@ -211,7 +211,7 @@ export function GeneralTab({
         <div className="drawer-appearance-controls">
           {glassEnabled ? (
             <select
-              aria-label="Window Material"
+              aria-label={UI_COPY.a11y.windowMaterial}
               className="topbar-select"
               value={windowMaterial}
               onChange={(event) => {
@@ -231,7 +231,7 @@ export function GeneralTab({
             type="button"
             role="switch"
             aria-checked={glassEnabled}
-            aria-label="Frosted Glass Window"
+            aria-label={UI_COPY.a11y.frostedGlassWindow}
             className={`app-btn${glassEnabled ? " primary" : ""}`}
             onClick={() => onChangeWindowMaterial?.(glassEnabled ? "solid" : lastGlassMaterial)}
           >
@@ -251,7 +251,7 @@ export function GeneralTab({
         <div
           className="drawer-size-presets"
           role="group"
-          aria-label="Main window size preset"
+          aria-label={UI_COPY.a11y.mainWindowSizePreset}
         >
           {MAIN_WINDOW_SIZE_PRESETS.map((preset) => {
             const active = mainWindowSizePreset === preset.id;
@@ -277,7 +277,7 @@ export function GeneralTab({
             默认美式英语（en-US），可一键切换英式英语（en-GB）离线朗读
           </span>
         </div>
-        <div className="drawer-size-presets" role="group" aria-label="TTS accent">
+        <div className="drawer-size-presets" role="group" aria-label={UI_COPY.a11y.ttsAccent}>
           {(["us", "uk"] as const).map((accent) => {
             const active = ttsAccent === accent;
             return (
@@ -304,7 +304,7 @@ export function GeneralTab({
           <span className="drawer-assistant-title">截图 OCR 全局快捷键</span>
           <input
             type="text"
-            aria-label="OCR global shortcut"
+            aria-label={UI_COPY.a11y.ocrGlobalShortcut}
             className="topbar-select"
             value={ocrHotkey}
             onChange={(event) => setOcrHotkey(event.target.value)}
@@ -384,7 +384,7 @@ export function GeneralTab({
           <span className="drawer-assistant-title">从快照恢复</span>
           <input
             type="text"
-            aria-label="Backup file path"
+            aria-label={UI_COPY.a11y.backupFilePath}
             className="topbar-select"
             placeholder="输入 .db 备份文件路径"
             value={restorePath}

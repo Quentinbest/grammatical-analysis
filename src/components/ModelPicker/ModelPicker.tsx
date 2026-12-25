@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { UI_COPY } from "../../domain/copy.ts";
 import {
   type VendorId,
   formatShortModelLabel,
@@ -113,7 +114,7 @@ export function ModelPicker({
       <button
         type="button"
         className="model-picker-trigger"
-        aria-label="Provider"
+        aria-label={UI_COPY.a11y.providerSelect}
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
@@ -141,7 +142,7 @@ export function ModelPicker({
       </button>
 
       {open ? (
-        <div className="model-picker-popover" role="listbox" aria-label="Provider models">
+        <div className="model-picker-popover" role="listbox" aria-label={UI_COPY.a11y.providerModels}>
           {groups.map((group) => (
             <div key={group.label} className="model-picker-group">
               <div className="model-picker-group-label">{group.label}</div>
