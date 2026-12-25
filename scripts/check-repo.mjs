@@ -302,7 +302,6 @@ function checkMainWindowSizePresetParity() {
 function checkModuleLineLimits() {
   const MAX_LINES = 800;
   const GRANDFATHERED_CEILINGS = {
-    "src-tauri/src/storage/mod.rs": 2576,
     "src-tauri/src/word_lookup.rs": 1162,
     "src/components/SettingsDrawer/SettingsDrawer.tsx": 1114,
     "src-tauri/src/llm/mod.rs": 1080,

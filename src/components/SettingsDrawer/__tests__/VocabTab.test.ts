@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UI_COPY } from "../../../domain/copy.ts";
 import type { ProviderId } from "../../../domain/types.ts";
 import type { WordLookupEntry } from "../../../domain/wordLookup.ts";
 import type { VocabStoryTransport } from "../../../hooks/useVocabStoryReview.ts";
@@ -89,10 +90,14 @@ describe("VocabTab Variant A", () => {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
-  it("switches across all, blindspot, and weekly filters and submits Good/Again FSRS ratings", async () => {
+  it("switches across all, blindspot, and weekly filters and submits 4-button FSRS ratings", async () => {
     const ratingCalls: Array<{ word: string; rating: number }> = [];
 
     invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_fsrs_desired_retention") return 0.9;
+      if (cmd === "get_ankiconnect_config") {
+        return { url: "http://127.0.0.1:8765", deck: "Default", model: "Basic" };
+      }
       if (cmd === "list_due_review_words") return [];
       if (cmd === "list_blindspot_word_lookups") {
         return sampleEntries.filter((e) => e.lookupCount >= 3);
@@ -108,9 +113,9 @@ describe("VocabTab Variant A", () => {
         ratingCalls.push({ word, rating });
         return {
           cardId: `word:${word}`,
-          stability: rating === 3 ? 3.7 : 0.48,
-          difficulty: rating === 3 ? 5.16 : 7.6,
-          dueAt: now + (rating === 3 ? 4 * 86_400_000 : 3_600_000),
+          stability: rating >= 3 ? 3.7 : 0.48,
+          difficulty: rating >= 3 ? 5.16 : 7.6,
+          dueAt: now + (rating === 4 ? 8 * 86_400_000 : rating === 3 ? 4 * 86_400_000 : rating === 2 ? 2 * 86_400_000 : 3_600_000),
           reps: 1,
           lapses: rating === 1 ? 1 : 0,
           updatedAt: now,
@@ -152,15 +157,31 @@ describe("VocabTab Variant A", () => {
     expect(container.querySelector('[data-vocab-word="boil the ocean"]')).toBeNull();
 
     const goodBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="已掌握 ubiquitous"]',
+      'button[aria-label="良好 ubiquitous"]',
     );
     await act(async () => {
       goodBtn?.click();
     });
     await flushMicrotasks();
 
+    const easyBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="简单 ubiquitous"]',
+    );
+    await act(async () => {
+      easyBtn?.click();
+    });
+    await flushMicrotasks();
+
+    const hardBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="困难 candor"]',
+    );
+    await act(async () => {
+      hardBtn?.click();
+    });
+    await flushMicrotasks();
+
     const againBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="仍模糊 candor"]',
+      'button[aria-label="忘记 candor"]',
     );
     await act(async () => {
       againBtn?.click();
@@ -169,12 +190,93 @@ describe("VocabTab Variant A", () => {
 
     expect(ratingCalls).toEqual([
       { word: "ubiquitous", rating: 3 },
+      { word: "ubiquitous", rating: 4 },
+      { word: "candor", rating: 2 },
       { word: "candor", rating: 1 },
     ]);
-    expect(goodBtn?.classList.contains("is-selected")).toBe(true);
+    expect(easyBtn?.classList.contains("is-selected")).toBe(true);
     expect(againBtn?.classList.contains("is-selected")).toBe(true);
-    expect(container.textContent).toContain("已掌握 · 4天后复习");
-    expect(container.textContent).toContain("仍模糊 · 稍后复习");
+    expect(container.textContent).toContain("简单 · 8天后复习");
+    expect(container.textContent).toContain("忘记 · 稍后复习");
+  });
+
+  it("updates desired retention and runs AnkiConnect connection test and sync", async () => {
+    const retentionUpdates: number[] = [];
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_fsrs_desired_retention") return 0.9;
+      if (cmd === "set_fsrs_desired_retention") {
+        const val = Number(args?.retention ?? 0.9);
+        retentionUpdates.push(val);
+        return val;
+      }
+      if (cmd === "get_ankiconnect_config") {
+        return { url: "http://127.0.0.1:8765", deck: "English", model: "Basic" };
+      }
+      if (cmd === "check_ankiconnect_status") {
+        return {
+          connected: true,
+          version: 6,
+          decks: ["Default", "English"],
+          models: ["Basic"],
+          error: null,
+        };
+      }
+      if (cmd === "sync_words_to_ankiconnect") {
+        return { added: 2, updated: 1, skipped: 0 };
+      }
+      return [];
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          formatTimestamp: () => "刚刚",
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    const slider = container.querySelector<HTMLInputElement>(
+      'input[aria-label="目标记忆保留率"]',
+    );
+    expect(slider).not.toBeNull();
+    expect(slider?.value).toBe("0.9");
+
+    await act(async () => {
+      if (slider) {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set;
+        setter?.call(slider, "0.85");
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+        slider.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    await flushMicrotasks();
+    expect(retentionUpdates).toContain(0.85);
+    expect(container.textContent).toContain("85% (0.85)");
+
+    const testBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "测试连接",
+    );
+    await act(async () => {
+      testBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(container.textContent).toContain("已连接 AnkiConnect v6");
+    expect(container.textContent).toContain("Default、English");
+
+    const syncBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "同步到 Anki",
+    );
+    await act(async () => {
+      syncBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(container.textContent).toContain("已同步到 Anki：新增 2 · 更新 1 · 跳过 0");
   });
 
   it("streams a contextual review story and focuses/expands a word when its highlight is clicked", async () => {
@@ -399,7 +501,7 @@ describe("VocabTab Variant A", () => {
     await flushMicrotasks();
 
     const expandBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Contexts for ubiquitous"]',
+      `button[aria-label="${UI_COPY.a11y.wordContexts("ubiquitous")}"]`,
     );
     expect(expandBtn).not.toBeNull();
     await act(async () => {
@@ -429,7 +531,7 @@ describe("VocabTab Variant A", () => {
     await flushMicrotasks();
 
     const expandBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Contexts for ubiquitous"]',
+      `button[aria-label="${UI_COPY.a11y.wordContexts("ubiquitous")}"]`,
     );
     expect(expandBtn).not.toBeNull();
     expect(expandBtn?.classList.contains("vocab-expand-btn")).toBe(true);
@@ -454,7 +556,7 @@ describe("VocabTab Variant A", () => {
     await flushMicrotasks();
 
     const deleteBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Delete ubiquitous"]',
+      `button[aria-label="${UI_COPY.a11y.deleteWord("ubiquitous")}"]`,
     );
     act(() => {
       deleteBtn?.click();
@@ -499,7 +601,7 @@ describe("VocabTab Variant A", () => {
     await flushMicrotasks();
 
     act(() => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Delete ubiquitous"]')?.click();
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${UI_COPY.a11y.deleteWord("ubiquitous")}"]`)?.click();
     });
     act(() => {
       vi.advanceTimersByTime(2_000);
@@ -507,7 +609,7 @@ describe("VocabTab Variant A", () => {
     expect(onDelete).not.toHaveBeenCalled();
 
     act(() => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Delete candor"]')?.click();
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${UI_COPY.a11y.deleteWord("candor")}"]`)?.click();
     });
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(onDelete).toHaveBeenCalledWith("wl-1");
@@ -538,7 +640,7 @@ describe("VocabTab Variant A", () => {
     await flushMicrotasks();
 
     act(() => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="Delete candor"]')?.click();
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${UI_COPY.a11y.deleteWord("candor")}"]`)?.click();
     });
     expect(onDelete).not.toHaveBeenCalled();
 
@@ -547,5 +649,79 @@ describe("VocabTab Variant A", () => {
     });
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(onDelete).toHaveBeenCalledWith("wl-3");
+  });
+
+  it("uses auto scrollIntoView behavior when prefers-reduced-motion is reduce and smooth otherwise", async () => {
+    invokeMock.mockImplementation(async () => []);
+    const originalMatchMedia = window.matchMedia;
+    let reducedMotion = true;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)" ? reducedMotion : false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => true,
+    })) as unknown as typeof window.matchMedia;
+
+    const transport: VocabStoryTransport = {
+      runVocabStoryReview: vi.fn(async (_params, onEvent) => {
+        onEvent({
+          kind: "completed",
+          story: "The **ubiquitous** sign appeared.",
+          latencyMs: 50,
+          modelLabel: "Mock",
+        });
+      }),
+      cancelVocabStoryReview: vi.fn(async () => {}),
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(VocabTab, {
+            wordLookups: sampleEntries,
+            formatTimestamp: () => "刚刚",
+            storyTransport: transport,
+            onClose: () => {},
+          }),
+        );
+      });
+      await flushMicrotasks();
+
+      const genBtn = Array.from(container.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("生成语境复习短文"),
+      );
+      await act(async () => {
+        genBtn?.click();
+      });
+      await flushMicrotasks();
+
+      const itemEl = container.querySelector<HTMLElement>('[data-vocab-word="ubiquitous"]');
+      const scrollSpy = vi.fn();
+      if (itemEl) {
+        itemEl.scrollIntoView = scrollSpy;
+      }
+
+      const highlightBtn = container.querySelector<HTMLButtonElement>(
+        '.vocab-story-highlight[data-story-word="ubiquitous"]',
+      );
+      expect(highlightBtn).not.toBeNull();
+
+      await act(async () => {
+        highlightBtn?.click();
+      });
+      expect(scrollSpy).toHaveBeenLastCalledWith({ behavior: "auto", block: "nearest" });
+
+      reducedMotion = false;
+      await act(async () => {
+        highlightBtn?.click();
+      });
+      expect(scrollSpy).toHaveBeenLastCalledWith({ behavior: "smooth", block: "nearest" });
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

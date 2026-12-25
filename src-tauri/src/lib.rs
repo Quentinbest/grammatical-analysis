@@ -1,3 +1,4 @@
+pub mod ankiconnect;
 pub mod commands;
 pub mod diagnostics;
 pub mod dict;
@@ -447,6 +448,12 @@ pub fn run() {
             commands::list_recent_word_lookups_with_contexts,
             commands::list_due_review_words,
             commands::submit_word_review_rating,
+            commands::get_fsrs_desired_retention,
+            commands::set_fsrs_desired_retention,
+            commands::get_ankiconnect_config,
+            commands::set_ankiconnect_config,
+            commands::check_ankiconnect_status,
+            commands::sync_words_to_ankiconnect,
             commands::run_vocab_story_review,
             commands::cancel_vocab_story_review,
             commands::get_app_preferences,
