@@ -3,13 +3,15 @@ use serde::{Deserialize, Serialize};
 pub const WORD_CARD_PREFIX: &str = "word:";
 pub const MS_PER_DAY: i64 = 86_400_000;
 
-const DEFAULT_WEIGHTS: [f64; 17] = [
-    0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031, 1.6474, 0.1367, 1.0461,
-    2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755,
+pub const DEFAULT_DESIRED_RETENTION: f64 = 0.90;
+pub const MIN_DESIRED_RETENTION: f64 = 0.80;
+pub const MAX_DESIRED_RETENTION: f64 = 0.95;
+
+const DEFAULT_WEIGHTS: [f64; 21] = [
+    0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835,
+    0.0614, 0.2629, 1.6483, 0.6014, 1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
 ];
-const DECAY: f64 = -0.5;
-const FACTOR: f64 = 19.0 / 81.0;
-const REQUEST_RETENTION: f64 = 0.9;
+
 const MIN_DIFFICULTY: f64 = 1.0;
 const MAX_DIFFICULTY: f64 = 10.0;
 const MIN_STABILITY: f64 = 0.1;
@@ -52,8 +54,32 @@ pub struct FsrsCardState {
     pub updated_at: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleOutcome {
+    pub next_state: FsrsCardState,
+    pub elapsed_days: f64,
+    pub scheduled_days: f64,
+    pub desired_retention: f64,
+}
+
 pub fn word_card_id(word_lower: &str) -> String {
     format!("{WORD_CARD_PREFIX}{}", word_lower.trim().to_ascii_lowercase())
+}
+
+pub fn clamp_desired_retention(value: f64) -> f64 {
+    if !value.is_finite() {
+        return DEFAULT_DESIRED_RETENTION;
+    }
+    value.clamp(MIN_DESIRED_RETENTION, MAX_DESIRED_RETENTION)
+}
+
+fn decay() -> f64 {
+    -DEFAULT_WEIGHTS[20]
+}
+
+fn factor() -> f64 {
+    0.9_f64.powf(1.0 / decay()) - 1.0
 }
 
 fn initial_stability(rating: FsrsRating) -> f64 {
@@ -62,25 +88,39 @@ fn initial_stability(rating: FsrsRating) -> f64 {
 
 fn initial_difficulty(rating: FsrsRating) -> f64 {
     let r = f64::from(rating.as_u8());
-    (DEFAULT_WEIGHTS[4] - (r - 3.0) * DEFAULT_WEIGHTS[5]).clamp(MIN_DIFFICULTY, MAX_DIFFICULTY)
+    (DEFAULT_WEIGHTS[4] - (DEFAULT_WEIGHTS[5] * (r - 1.0)).exp() + 1.0)
+        .clamp(MIN_DIFFICULTY, MAX_DIFFICULTY)
 }
 
 fn forgetting_curve(elapsed_days: f64, stability: f64) -> f64 {
     let s = stability.max(MIN_STABILITY);
-    (1.0 + FACTOR * elapsed_days.max(0.0) / s).powf(DECAY)
+    (1.0 + factor() * elapsed_days.max(0.0) / s).powf(decay())
 }
 
-fn next_interval_days(stability: f64) -> f64 {
-    let raw = (stability / FACTOR) * (REQUEST_RETENTION.powf(1.0 / DECAY) - 1.0);
+fn next_interval_days(stability: f64, desired_retention: f64) -> f64 {
+    let r = clamp_desired_retention(desired_retention);
+    let raw = (stability.max(MIN_STABILITY) / factor()) * (r.powf(1.0 / decay()) - 1.0);
     raw.clamp(1.0, MAX_INTERVAL_DAYS)
 }
 
 fn next_difficulty(prev_difficulty: f64, rating: FsrsRating) -> f64 {
     let r = f64::from(rating.as_u8());
     let delta = -DEFAULT_WEIGHTS[6] * (r - 3.0);
-    let d0_good = initial_difficulty(FsrsRating::Good);
-    let mean_reverted = DEFAULT_WEIGHTS[7] * d0_good + (1.0 - DEFAULT_WEIGHTS[7]) * (prev_difficulty + delta);
+    let damped = prev_difficulty + delta * (10.0 - prev_difficulty) / 9.0;
+    let d0_easy = initial_difficulty(FsrsRating::Easy);
+    let mean_reverted = DEFAULT_WEIGHTS[7] * d0_easy + (1.0 - DEFAULT_WEIGHTS[7]) * damped;
     mean_reverted.clamp(MIN_DIFFICULTY, MAX_DIFFICULTY)
+}
+
+fn next_short_term_stability(stability: f64, rating: FsrsRating) -> f64 {
+    let s = stability.max(MIN_STABILITY);
+    let r = f64::from(rating.as_u8());
+    let mut sinc = (DEFAULT_WEIGHTS[17] * (r - 3.0 + DEFAULT_WEIGHTS[18])).exp()
+        * s.powf(-DEFAULT_WEIGHTS[19]);
+    if matches!(rating, FsrsRating::Good | FsrsRating::Easy) {
+        sinc = sinc.max(1.0);
+    }
+    (s * sinc).clamp(MIN_STABILITY, MAX_INTERVAL_DAYS)
 }
 
 fn next_recall_stability(
@@ -99,22 +139,15 @@ fn next_recall_stability(
     } else {
         1.0
     };
+    let s = stability.max(MIN_STABILITY);
     let growth = 1.0
         + DEFAULT_WEIGHTS[8].exp()
             * (11.0 - difficulty)
-            * stability.max(MIN_STABILITY).powf(-DEFAULT_WEIGHTS[9])
+            * s.powf(-DEFAULT_WEIGHTS[9])
             * ((DEFAULT_WEIGHTS[10] * (1.0 - retrievability)).exp() - 1.0)
             * hard_penalty
             * easy_bonus;
-
-    let min_growth = match rating {
-        FsrsRating::Hard => 1.15,
-        FsrsRating::Good => 1.4,
-        FsrsRating::Easy => 1.8,
-        FsrsRating::Again => 1.0,
-    };
-
-    (stability.max(MIN_STABILITY) * growth.max(min_growth)).min(MAX_INTERVAL_DAYS)
+    (s * growth).clamp(MIN_STABILITY, MAX_INTERVAL_DAYS)
 }
 
 fn next_forget_stability(difficulty: f64, stability: f64, retrievability: f64) -> f64 {
@@ -123,16 +156,17 @@ fn next_forget_stability(difficulty: f64, stability: f64, retrievability: f64) -
         * difficulty.powf(-DEFAULT_WEIGHTS[12])
         * ((s + 1.0).powf(DEFAULT_WEIGHTS[13]) - 1.0)
         * (DEFAULT_WEIGHTS[14] * (1.0 - retrievability)).exp();
-    let cap = (s * 0.6).max(MIN_STABILITY);
-    raw.clamp(MIN_STABILITY, cap)
+    raw.clamp(MIN_STABILITY, s)
 }
 
-pub fn schedule_review(
+pub fn schedule_review_with_retention(
     card_id: &str,
     previous: Option<&FsrsCardState>,
     rating: FsrsRating,
     now_ms: i64,
-) -> FsrsCardState {
+    desired_retention: f64,
+) -> ScheduleOutcome {
+    let retention = clamp_desired_retention(desired_retention);
     let is_new = match previous {
         None => true,
         Some(prev) => prev.reps == 0 || prev.stability <= 0.0,
@@ -141,50 +175,97 @@ pub fn schedule_review(
     if is_new {
         let stability = initial_stability(rating);
         let difficulty = initial_difficulty(rating);
-        let interval_days = match rating {
+        let scheduled_days = match rating {
             FsrsRating::Again => stability.min(0.5).max(0.05),
-            FsrsRating::Hard | FsrsRating::Good | FsrsRating::Easy => next_interval_days(stability),
+            FsrsRating::Hard | FsrsRating::Good | FsrsRating::Easy => {
+                next_interval_days(stability, retention)
+            }
         };
-        let due_at = now_ms.saturating_add((interval_days * MS_PER_DAY as f64).round() as i64);
-        return FsrsCardState {
-            card_id: card_id.to_string(),
-            stability,
-            difficulty,
-            due_at,
-            reps: 1,
-            lapses: if rating == FsrsRating::Again { 1 } else { 0 },
-            updated_at: now_ms,
+        let due_at = now_ms.saturating_add((scheduled_days * MS_PER_DAY as f64).round() as i64);
+        return ScheduleOutcome {
+            next_state: FsrsCardState {
+                card_id: card_id.to_string(),
+                stability,
+                difficulty,
+                due_at,
+                reps: 1,
+                lapses: if rating == FsrsRating::Again { 1 } else { 0 },
+                updated_at: now_ms,
+            },
+            elapsed_days: 0.0,
+            scheduled_days,
+            desired_retention: retention,
         };
     }
 
     let prev = previous.expect("checked non-new state");
-    let elapsed_days = ((now_ms - prev.updated_at).max(0) as f64) / (MS_PER_DAY as f64);
-    let retrievability = forgetting_curve(elapsed_days, prev.stability);
-    let difficulty = next_difficulty(prev.difficulty, rating);
+    let prev_stability = if prev.stability.is_finite() {
+        prev.stability.max(MIN_STABILITY)
+    } else {
+        initial_stability(rating)
+    };
+    let prev_difficulty = if prev.difficulty.is_finite() {
+        prev.difficulty.clamp(MIN_DIFFICULTY, MAX_DIFFICULTY)
+    } else {
+        initial_difficulty(rating)
+    };
+    let elapsed_days = (now_ms.saturating_sub(prev.updated_at).max(0) as f64) / (MS_PER_DAY as f64);
+    let difficulty = next_difficulty(prev_difficulty, rating);
 
-    let (stability, lapses, interval_days) = match rating {
-        FsrsRating::Again => {
-            let next_s = next_forget_stability(difficulty, prev.stability, retrievability);
-            let interval = next_s.min(0.5).max(0.05);
-            (next_s, prev.lapses.saturating_add(1), interval)
+    let (stability, lapses, scheduled_days) = if elapsed_days < 1.0 {
+        let next_s = next_short_term_stability(prev_stability, rating);
+        match rating {
+            FsrsRating::Again => {
+                let interval = next_s.min(0.5).max(0.05);
+                (next_s, prev.lapses.saturating_add(1), interval)
+            }
+            FsrsRating::Hard | FsrsRating::Good | FsrsRating::Easy => {
+                let interval = next_interval_days(next_s, retention);
+                (next_s, prev.lapses, interval)
+            }
         }
-        FsrsRating::Hard | FsrsRating::Good | FsrsRating::Easy => {
-            let next_s = next_recall_stability(difficulty, prev.stability, retrievability, rating);
-            let interval = next_interval_days(next_s);
-            (next_s, prev.lapses, interval)
+    } else {
+        let retrievability = forgetting_curve(elapsed_days, prev_stability);
+        match rating {
+            FsrsRating::Again => {
+                let next_s = next_forget_stability(difficulty, prev_stability, retrievability);
+                let interval = next_s.min(0.5).max(0.05);
+                (next_s, prev.lapses.saturating_add(1), interval)
+            }
+            FsrsRating::Hard | FsrsRating::Good | FsrsRating::Easy => {
+                let next_s =
+                    next_recall_stability(difficulty, prev_stability, retrievability, rating);
+                let interval = next_interval_days(next_s, retention);
+                (next_s, prev.lapses, interval)
+            }
         }
     };
 
-    let due_at = now_ms.saturating_add((interval_days * MS_PER_DAY as f64).round() as i64);
-    FsrsCardState {
-        card_id: card_id.to_string(),
-        stability,
-        difficulty,
-        due_at,
-        reps: prev.reps.saturating_add(1),
-        lapses,
-        updated_at: now_ms,
+    let due_at = now_ms.saturating_add((scheduled_days * MS_PER_DAY as f64).round() as i64);
+    ScheduleOutcome {
+        next_state: FsrsCardState {
+            card_id: card_id.to_string(),
+            stability,
+            difficulty,
+            due_at,
+            reps: prev.reps.saturating_add(1),
+            lapses,
+            updated_at: now_ms,
+        },
+        elapsed_days,
+        scheduled_days,
+        desired_retention: retention,
     }
+}
+
+pub fn schedule_review(
+    card_id: &str,
+    previous: Option<&FsrsCardState>,
+    rating: FsrsRating,
+    now_ms: i64,
+) -> FsrsCardState {
+    schedule_review_with_retention(card_id, previous, rating, now_ms, DEFAULT_DESIRED_RETENTION)
+        .next_state
 }
 
 #[cfg(test)]
@@ -215,8 +296,50 @@ mod tests {
         assert!(s_good.due_at < s_easy.due_at);
         assert_eq!(s_again.lapses, 1);
         assert_eq!(s_good.lapses, 0);
-        assert!(s_again.difficulty > s_good.difficulty);
+        assert!(s_again.difficulty > s_hard.difficulty);
+        assert!(s_hard.difficulty > s_good.difficulty);
         assert!(s_good.difficulty > s_easy.difficulty);
+    }
+
+    #[test]
+    fn same_day_short_term_review_handles_all_ratings_smoothly() {
+        let t0 = 1_700_000_000_000i64;
+        let first = schedule_review_with_retention(
+            "word:ephemeral",
+            None,
+            FsrsRating::Good,
+            t0,
+            DEFAULT_DESIRED_RETENTION,
+        );
+        let t_same_day = t0 + 3_600_000;
+
+        let good = schedule_review_with_retention(
+            "word:ephemeral",
+            Some(&first.next_state),
+            FsrsRating::Good,
+            t_same_day,
+            DEFAULT_DESIRED_RETENTION,
+        );
+        let easy = schedule_review_with_retention(
+            "word:ephemeral",
+            Some(&first.next_state),
+            FsrsRating::Easy,
+            t_same_day,
+            DEFAULT_DESIRED_RETENTION,
+        );
+        let again = schedule_review_with_retention(
+            "word:ephemeral",
+            Some(&first.next_state),
+            FsrsRating::Again,
+            t_same_day,
+            DEFAULT_DESIRED_RETENTION,
+        );
+
+        assert!(good.elapsed_days < 1.0);
+        assert!(good.next_state.stability >= first.next_state.stability);
+        assert!(easy.next_state.stability > good.next_state.stability);
+        assert!(again.next_state.stability < first.next_state.stability);
+        assert_eq!(again.next_state.lapses, 1);
     }
 
     #[test]
@@ -233,12 +356,6 @@ mod tests {
         assert_eq!(r2.reps, 2);
         assert_eq!(r2.lapses, 0);
 
-        let r2_same_day = schedule_review("word:ephemeral", Some(&r2), FsrsRating::Good, t1 + 60_000);
-        assert!(
-            r2_same_day.stability > r2.stability,
-            "same-day Good review must still expand stability"
-        );
-
         let t2 = r2.due_at;
         let lapsed = schedule_review("word:ephemeral", Some(&r2), FsrsRating::Again, t2);
         let lapsed_interval = lapsed.due_at - lapsed.updated_at;
@@ -247,5 +364,93 @@ mod tests {
         assert!(lapsed.difficulty > r2.difficulty, "difficulty must increase on Again");
         assert_eq!(lapsed.lapses, 1);
         assert_eq!(lapsed.reps, 3);
+    }
+
+    #[test]
+    fn desired_retention_scales_intervals_monotonically() {
+        let t0 = 1_700_000_000_000i64;
+        let r1 = schedule_review("word:retention", None, FsrsRating::Good, t0);
+        let t1 = r1.due_at;
+        let r2 = schedule_review("word:retention", Some(&r1), FsrsRating::Good, t1);
+        let t2 = r2.due_at;
+
+        let out_80 =
+            schedule_review_with_retention("word:retention", Some(&r2), FsrsRating::Good, t2, 0.80);
+        let out_90 =
+            schedule_review_with_retention("word:retention", Some(&r2), FsrsRating::Good, t2, 0.90);
+        let out_95 =
+            schedule_review_with_retention("word:retention", Some(&r2), FsrsRating::Good, t2, 0.95);
+
+        assert!(
+            out_80.scheduled_days > out_90.scheduled_days,
+            "0.80 retention ({}) must schedule longer than 0.90 ({})",
+            out_80.scheduled_days,
+            out_90.scheduled_days
+        );
+        assert!(
+            out_90.scheduled_days > out_95.scheduled_days,
+            "0.90 retention ({}) must schedule longer than 0.95 ({})",
+            out_90.scheduled_days,
+            out_95.scheduled_days
+        );
+        assert_eq!(clamp_desired_retention(0.50), MIN_DESIRED_RETENTION);
+        assert_eq!(clamp_desired_retention(0.99), MAX_DESIRED_RETENTION);
+        assert_eq!(clamp_desired_retention(f64::NAN), DEFAULT_DESIRED_RETENTION);
+    }
+
+    #[test]
+    fn fsrs6_10000_review_steps_complete_under_50ms() {
+        let ratings = [
+            FsrsRating::Good,
+            FsrsRating::Good,
+            FsrsRating::Easy,
+            FsrsRating::Hard,
+            FsrsRating::Again,
+        ];
+        let mut state: Option<FsrsCardState> = None;
+        let mut now = 1_700_000_000_000i64;
+
+        let started = std::time::Instant::now();
+        for i in 0..10_000usize {
+            let rating = ratings[i % ratings.len()];
+            let outcome = schedule_review_with_retention(
+                "word:bench",
+                state.as_ref(),
+                rating,
+                now,
+                DEFAULT_DESIRED_RETENTION,
+            );
+            now = outcome.next_state.due_at;
+            state = Some(outcome.next_state);
+        }
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("[bench fsrs6] 10,000 review steps took {elapsed_ms:.3}ms");
+        assert!(
+            elapsed_ms < 50.0,
+            "10,000 FSRS-6 review steps took {elapsed_ms:.3}ms (budget: < 50ms)"
+        );
+    }
+
+    #[test]
+    fn sanitizes_non_finite_state_and_handles_timestamp_underflow_without_panic() {
+        let corrupted = FsrsCardState {
+            card_id: "word:nan".to_string(),
+            stability: f64::NAN,
+            difficulty: f64::NAN,
+            due_at: 0,
+            reps: 2,
+            lapses: 0,
+            updated_at: i64::MAX,
+        };
+        let out = schedule_review_with_retention(
+            "word:nan",
+            Some(&corrupted),
+            FsrsRating::Good,
+            i64::MIN / 2,
+            DEFAULT_DESIRED_RETENTION,
+        );
+        assert!(out.next_state.stability.is_finite());
+        assert!(out.next_state.difficulty.is_finite());
+        assert!(out.elapsed_days >= 0.0);
     }
 }

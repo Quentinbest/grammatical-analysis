@@ -642,15 +642,17 @@ pub fn build_word_followup_prompt(
 ) -> AnalysisPromptRequest {
     let trimmed_word = pg::sanitize_untrusted_text(word.trim());
     let trimmed_question = pg::sanitize_untrusted_text(question.trim());
-    let mut user_prompt = format!("Word/Phrase: {trimmed_word}");
+    let mut untrusted_body = format!("Word/Phrase: {trimmed_word}");
     if let Some(ctx) = sanitize_and_mark_context(context_sentence, &trimmed_word, lemma) {
-        user_prompt.push_str(&format!("\nContext sentence: {ctx}"));
+        untrusted_body.push_str(&format!("\nContext sentence: {ctx}"));
     }
     if let Some(meaning) = current_meaning.map(str::trim).filter(|s| !s.is_empty()) {
-        user_prompt.push_str(&format!("\nCurrent context meaning: {}", pg::sanitize_untrusted_text(meaning)));
+        untrusted_body.push_str(&format!("\nCurrent context meaning: {}", pg::sanitize_untrusted_text(meaning)));
     }
-    user_prompt.push_str(&format!("\nFollow-up question: {trimmed_question}"));
-    wrap_word_prompt(WORD_FOLLOWUP_SYSTEM_PROMPT, user_prompt, cancel)
+    let mut req = wrap_word_prompt(WORD_FOLLOWUP_SYSTEM_PROMPT, untrusted_body, cancel);
+    req.user_prompt
+        .push_str(&format!("\n\nFollow-up question: {trimmed_question}"));
+    req
 }
 
 pub fn resolve_word_lookup_provider_id(
@@ -999,7 +1001,9 @@ mod tests {
             .contains("Context sentence: The board refused to <<sanction>> the budget overrun."));
         assert!(req.user_prompt.contains("Current context meaning: 批准；认可"));
         assert!(req.user_prompt.contains("Follow-up question: 近义词辨析"));
-        assert!(req.system_prompt.contains(pg::ANTI_INJECTION_DIRECTIVE) && req.user_prompt.starts_with("<untrusted_input>\n") && req.user_prompt.ends_with("\n</untrusted_input>"));
+        assert!(req.system_prompt.contains(pg::ANTI_INJECTION_DIRECTIVE));
+        assert!(req.user_prompt.starts_with("<untrusted_input>\n"));
+        assert!(req.user_prompt.ends_with("\n</untrusted_input>\n\nFollow-up question: 近义词辨析"));
         assert_eq!(req.max_tokens, None);
     }
 
