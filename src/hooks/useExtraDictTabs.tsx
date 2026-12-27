@@ -98,6 +98,11 @@ export interface UseExtraDictTabsArgs {
   readonly onNavigateWord: (nextWord: string) => void;
 }
 
+type MdxCacheEntry =
+  | { readonly kind: "hit"; readonly entry: MdictEntryPayload }
+  | { readonly kind: "miss" }
+  | { readonly kind: "error"; readonly message: string };
+
 export function useExtraDictTabs({
   word,
   theme,
@@ -106,7 +111,7 @@ export function useExtraDictTabs({
   const [importedDicts, setImportedDicts] = useState<readonly ImportedDictRecord[]>([]);
   const [kaikkiStatus, setKaikkiStatus] = useState<DictStatus>({ kind: "missing" });
   const [activeTabId, setActiveTabId] = useState("ecdict");
-  const [mdxCache, setMdxCache] = useState<Readonly<Record<string, MdictEntryPayload | null>>>({});
+  const [mdxCache, setMdxCache] = useState<Readonly<Record<string, MdxCacheEntry>>>({});
   const [kaikkiCache, setKaikkiCache] = useState<Readonly<Record<string, KaikkiDictEntry | null>>>(
     {},
   );
@@ -135,6 +140,7 @@ export function useExtraDictTabs({
     let unlisten: (() => void) | null = null;
     void listen("dict://catalog-updated", () => {
       if (active) {
+        setMdxCache({});
         void refreshDictionaries();
       }
     }).then((fn) => {
@@ -185,9 +191,14 @@ export function useExtraDictTabs({
             dictId,
             word: targetWord,
           });
-          setMdxCache((prev) => ({ ...prev, [cacheKey]: hit }));
-        } catch {
-          setMdxCache((prev) => ({ ...prev, [cacheKey]: null }));
+          setMdxCache((prev) => ({
+            ...prev,
+            [cacheKey]: hit ? { kind: "hit", entry: hit } : { kind: "miss" },
+          }));
+        } catch (err) {
+          const message =
+            typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+          setMdxCache((prev) => ({ ...prev, [cacheKey]: { kind: "error", message } }));
         } finally {
           setLoadingTabKey((cur) => (cur === cacheKey ? null : cur));
         }
@@ -259,14 +270,21 @@ export function useExtraDictTabs({
         );
       }
       if (tabId.startsWith("mdx:")) {
-        const entry = mdxCache[cacheKey];
-        if (!entry) {
+        const cached = mdxCache[cacheKey];
+        if (!cached || cached.kind === "miss") {
           return <p className="word-offline-empty">该 .mdx 词典未收录此词条。</p>;
+        }
+        if (cached.kind === "error") {
+          return (
+            <p className="word-offline-empty" role="alert">
+              词典加载失败：{cached.message}（若文件已移动或删除，请在设置 → 词典与隐私中移除后重新导入。）
+            </p>
+          );
         }
         return (
           <MdictEntryView
-            dictId={entry.dictId}
-            html={entry.html}
+            dictId={cached.entry.dictId}
+            html={cached.entry.html}
             theme={theme}
             onNavigateEntry={onNavigateWord}
           />
