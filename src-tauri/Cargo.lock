@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "grammatical-analysis"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "adler2",
  "cc",
