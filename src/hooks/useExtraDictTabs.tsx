@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { MdictEntryView } from "../components/MdictEntryView/index.ts";
 import type { WordDictTabItem } from "../components/WordLookupCard/index.ts";
 import type { CardTheme } from "../domain/themes.ts";
@@ -116,6 +116,8 @@ export function useExtraDictTabs({
     {},
   );
   const [loadingTabKey, setLoadingTabKey] = useState<string | null>(null);
+  const catalogEpochRef = useRef(0);
+  const inFlightMdxKeysRef = useRef<Set<string>>(new Set());
 
   const refreshDictionaries = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -126,8 +128,18 @@ export function useExtraDictTabs({
         invoke<ImportedDictRecord[]>("list_imported_dictionaries"),
         invoke<DictStatus>("get_kaikki_status"),
       ]);
-      setImportedDicts(dicts.filter((d) => d.enabled));
+      const enabledDicts = dicts.filter((d) => d.enabled);
+      setImportedDicts(enabledDicts);
       setKaikkiStatus(kStatus);
+      setActiveTabId((cur) => {
+        if (cur.startsWith("mdx:")) {
+          const dictId = cur.slice("mdx:".length);
+          if (!enabledDicts.some((d) => d.id === dictId)) {
+            return "ecdict";
+          }
+        }
+        return cur;
+      });
     } catch {}
   }, []);
 
@@ -139,10 +151,16 @@ export function useExtraDictTabs({
     let active = true;
     let unlisten: (() => void) | null = null;
     void listen("dict://catalog-updated", () => {
-      if (active) {
-        setMdxCache({});
-        void refreshDictionaries();
+      if (!active) {
+        return;
       }
+      catalogEpochRef.current += 1;
+      inFlightMdxKeysRef.current.clear();
+      void refreshDictionaries().finally(() => {
+        if (active) {
+          setMdxCache({});
+        }
+      });
     }).then((fn) => {
       if (active) {
         unlisten = fn;
@@ -157,7 +175,7 @@ export function useExtraDictTabs({
   }, [refreshDictionaries]);
 
   const loadTabContent = useCallback(
-    async (tabId: string, targetWord: string) => {
+    async (tabId: string, targetWord: string, forceRetry = false) => {
       if (!isTauriRuntime() || !targetWord.trim()) {
         return;
       }
@@ -181,25 +199,38 @@ export function useExtraDictTabs({
       }
 
       if (tabId.startsWith("mdx:")) {
-        if (cacheKey in mdxCache) {
+        const existing = mdxCache[cacheKey];
+        if (existing && (existing.kind !== "error" || !forceRetry)) {
+          return;
+        }
+        if (inFlightMdxKeysRef.current.has(cacheKey)) {
           return;
         }
         const dictId = tabId.slice("mdx:".length);
+        const epoch = catalogEpochRef.current;
+        inFlightMdxKeysRef.current.add(cacheKey);
         setLoadingTabKey(cacheKey);
         try {
           const hit = await invoke<MdictEntryPayload | null>("lookup_mdx_entry", {
             dictId,
             word: targetWord,
           });
+          if (catalogEpochRef.current !== epoch) {
+            return;
+          }
           setMdxCache((prev) => ({
             ...prev,
             [cacheKey]: hit ? { kind: "hit", entry: hit } : { kind: "miss" },
           }));
         } catch (err) {
+          if (catalogEpochRef.current !== epoch) {
+            return;
+          }
           const message =
             typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
           setMdxCache((prev) => ({ ...prev, [cacheKey]: { kind: "error", message } }));
         } finally {
+          inFlightMdxKeysRef.current.delete(cacheKey);
           setLoadingTabKey((cur) => (cur === cacheKey ? null : cur));
         }
       }
@@ -225,7 +256,7 @@ export function useExtraDictTabs({
     (tabId: string) => {
       setActiveTabId(tabId);
       if (word && tabId !== "ecdict") {
-        void loadTabContent(tabId, word);
+        void loadTabContent(tabId, word, true);
       }
     },
     [loadTabContent, word],
