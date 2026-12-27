@@ -1,3 +1,4 @@
+pub mod alternatives;
 pub mod backup;
 pub mod dicts;
 pub mod fsrs;
@@ -5,6 +6,7 @@ pub mod history;
 pub mod providers;
 pub mod secrets;
 pub mod vocab;
+pub mod vocab_contexts;
 
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
@@ -13,6 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+pub use alternatives::{
+    compute_analysis_hash, CachedAlternativeParse, MAX_ANALYSIS_ALTERNATIVES,
+};
 pub use dicts::ImportedDictRecord;
 pub use fsrs::{
     clamp_desired_retention, word_card_id, FsrsCardState, FsrsRating, ScheduleOutcome,
@@ -38,6 +43,8 @@ pub const VOCAB_REVIEW_MIGRATION_SQL: &str =
     include_str!("../../migrations/004_vocab_review.sql");
 pub const FSRS_REVIEW_LOGS_MIGRATION_SQL: &str =
     include_str!("../../migrations/005_fsrs_review_logs.sql");
+pub const ANALYSIS_ALTERNATIVES_MIGRATION_SQL: &str =
+    include_str!("../../migrations/006_analysis_alternatives.sql");
 pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/default-providers.json");
 
 pub const PREF_WORD_LOOKUP_PROVIDER_ID: &str = "word_lookup_provider_id";
@@ -161,6 +168,7 @@ impl Storage {
         conn.execute_batch(PHASE2_WORD_LOOKUP_MIGRATION_SQL)?;
         conn.execute_batch(VOCAB_REVIEW_MIGRATION_SQL)?;
         conn.execute_batch(FSRS_REVIEW_LOGS_MIGRATION_SQL)?;
+        conn.execute_batch(ANALYSIS_ALTERNATIVES_MIGRATION_SQL)?;
         Self::init_api_key_refs_schema(&conn)?;
         Self::backfill_v030_contexts_once(&conn)?;
         Ok(())

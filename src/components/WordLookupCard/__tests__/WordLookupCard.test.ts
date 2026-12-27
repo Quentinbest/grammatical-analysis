@@ -173,6 +173,12 @@ describe("Variant C, Variant D, and heuristic gloss mode", () => {
       revealBtn!.click();
     });
     expect(container.querySelector(".wp-context-meaning")?.textContent).toBe("批准；认可");
+    const timelineToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="word-encounter-toggle"]',
+    );
+    expect(timelineToggle).not.toBeNull();
+    expect(timelineToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="anki-quick-sync-btn"]')).not.toBeNull();
 
     act(() => {
       root.unmount();

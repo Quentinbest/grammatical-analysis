@@ -724,4 +724,91 @@ describe("VocabTab Variant A", () => {
       window.matchMedia = originalMatchMedia;
     }
   });
+
+  it("supports due filter tab, prioritizes due/high-count words in story review, and sends scoped Anki sync", async () => {
+    const syncCalls: Array<Record<string, unknown>> = [];
+    const dueRows = [
+      {
+        ...sampleEntries[2]!,
+        fsrs: {
+          cardId: "word:candor",
+          stability: 1.5,
+          difficulty: 5.0,
+          dueAt: now - 1_000,
+          reps: 2,
+          lapses: 0,
+          updatedAt: now - 86_400_000,
+        },
+      },
+    ];
+
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_fsrs_desired_retention") return 0.9;
+      if (cmd === "get_ankiconnect_config") {
+        return { url: "http://127.0.0.1:8765", deck: "Default", model: "Basic" };
+      }
+      if (cmd === "list_due_review_words") return dueRows;
+      if (cmd === "sync_words_to_ankiconnect") {
+        syncCalls.push(args ?? {});
+        return { added: 1, updated: 0, skipped: 0, failed: 0, errors: [] };
+      }
+      return [];
+    });
+
+    const storyWordsCaptured: string[][] = [];
+    const storyTransport: VocabStoryTransport = {
+      runVocabStoryReview: vi.fn(async (params, onEvent) => {
+        storyWordsCaptured.push(params.words.map((w: { readonly word: string }) => w.word));
+        onEvent({
+          kind: "completed",
+          story: "With **candor** and **ubiquitous** focus.",
+          latencyMs: 30,
+          modelLabel: "gpt-test",
+        });
+      }),
+      cancelVocabStoryReview: vi.fn(async () => {}),
+    };
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          formatTimestamp: () => "刚刚",
+          storyTransport,
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    // Story generation on "all" prioritizes due word ("candor") first, then highest lookupCount ("ubiquitous")
+    const genBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "生成语境复习短文",
+    );
+    await act(async () => {
+      genBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(storyWordsCaptured[0]).toEqual(["candor", "ubiquitous", "boil the ocean"]);
+
+    // Switch to "due" tab
+    const dueTab = container.querySelector<HTMLButtonElement>('[data-vocab-filter="due"]');
+    expect(dueTab?.textContent).toContain("待复习 (1)");
+    await act(async () => {
+      dueTab?.click();
+    });
+    await flushMicrotasks();
+    expect(container.querySelectorAll(".vocab-item-block")).toHaveLength(1);
+    expect(container.querySelector('[data-vocab-word="candor"]')).not.toBeNull();
+
+    // Toolbar Anki sync under "due" tab sends scope: { kind: "due" }
+    const syncBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "同步到 Anki",
+    );
+    await act(async () => {
+      syncBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(syncCalls[0]?.scope).toEqual({ kind: "due" });
+  });
 });
