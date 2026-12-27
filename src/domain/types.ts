@@ -139,6 +139,28 @@ export interface SurfaceFidelityReport {
   readonly summary: string;
 }
 
+export type ParseViewMode = "primary" | "alternative";
+
+export interface AlternativeGrammarParse {
+  readonly label: string;
+  readonly meaning: string;
+  readonly sentencePattern?: BasicSentencePattern;
+  readonly parts: readonly SentencePart[];
+  readonly recombination: string;
+  readonly fidelity?: SurfaceFidelityReport;
+}
+
+export interface AlternativeParseResult {
+  readonly hasAlternative: boolean;
+  readonly explanation: string;
+  readonly alternative: AlternativeGrammarParse | null;
+}
+
+export type AlternativeParseStreamEvent =
+  | { readonly kind: "token-delta"; readonly chunk: string }
+  | { readonly kind: "completed"; readonly rawJson: string; readonly latencyMs: number; readonly cached: boolean }
+  | { readonly kind: "failed"; readonly code: string; readonly message: string };
+
 export interface StructuredGrammarCard {
   readonly kind: "structured";
   readonly sourceText: string;
@@ -147,6 +169,7 @@ export interface StructuredGrammarCard {
   readonly parts: readonly SentencePart[];
   readonly recombination: string;
   readonly caveatNote: string | null;
+  readonly ambiguityNote?: string | null;
   readonly bookRef: BookRef | null;
   readonly fidelity?: SurfaceFidelityReport;
 }

@@ -74,6 +74,73 @@ fn build_prompt_request(
     req
 }
 
+pub(super) async fn stream_with_schema_fallback<F>(
+    state: &AppState,
+    provider_id: &str,
+    provider_base_url: &str,
+    provider_model: &str,
+    client: &crate::llm::ProviderClient,
+    mut prompt_req: AnalysisPromptRequest,
+    on_event: F,
+) -> Result<(), String>
+where
+    F: Fn(AnalysisStreamEvent) + Send + Sync,
+{
+    if state.is_schema_unsupported(provider_id, provider_base_url, provider_model) {
+        prompt_req.structured_output = None;
+    }
+
+    let has_schema = prompt_req.structured_output.is_some();
+    let fallback_req = if has_schema {
+        let mut plain = prompt_req.clone();
+        plain.structured_output = None;
+        Some(plain)
+    } else {
+        None
+    };
+
+    let first_res = client
+        .stream_analysis(prompt_req, |event| {
+            if has_schema && matches!(event, AnalysisStreamEvent::Failed { .. }) {
+                return;
+            }
+            on_event(event);
+        })
+        .await;
+
+    match first_res {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            if let (Some(plain_req), crate::llm::ProviderError::Protocol { message }) =
+                (fallback_req, &err)
+            {
+                let status = message
+                    .strip_prefix("HTTP ")
+                    .and_then(|rest| rest.split(':').next())
+                    .and_then(|code| code.trim().parse::<u16>().ok())
+                    .unwrap_or(0);
+                if crate::llm::schema::is_schema_unsupported_status_error(status, message) {
+                    state.mark_schema_unsupported(provider_id, provider_base_url, provider_model);
+                    tracing::warn!(
+                        provider_id = %provider_id,
+                        model = %provider_model,
+                        status = status,
+                        "provider rejected structured output schema; cached fallback and retrying without schema"
+                    );
+                    return client
+                        .stream_analysis(plain_req, on_event)
+                        .await
+                        .map_err(|e| e.to_string());
+                }
+            }
+            if has_schema {
+                on_event(err.to_failed_event());
+            }
+            Err(err.to_string())
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn run_analysis(
     request: RunAnalysisInput,
@@ -136,10 +203,7 @@ pub async fn run_analysis(
         }
     };
 
-    let mut prompt_req = build_prompt_request(&state, &action, source_text, &hits, cancel);
-    if state.is_schema_unsupported(&request.provider_id, &provider_base_url, &provider_model) {
-        prompt_req.structured_output = None;
-    }
+    let prompt_req = build_prompt_request(&state, &action, source_text, &hits, cancel);
     let http_client = state.http_client().map_err(|err| {
         let _ = channel.send(err.to_failed_event());
         err.to_string()
@@ -149,61 +213,18 @@ pub async fn run_analysis(
         err.to_string()
     })?;
 
-    let has_schema = prompt_req.structured_output.is_some();
-    let fallback_req = if has_schema {
-        let mut plain = prompt_req.clone();
-        plain.structured_output = None;
-        Some(plain)
-    } else {
-        None
-    };
-
-    let first_res = client
-        .stream_analysis(prompt_req, |event| {
-            if has_schema && matches!(event, AnalysisStreamEvent::Failed { .. }) {
-                return;
-            }
+    stream_with_schema_fallback(
+        &state,
+        &request.provider_id,
+        &provider_base_url,
+        &provider_model,
+        &client,
+        prompt_req,
+        |event| {
             let _ = channel.send(event);
-        })
-        .await;
-
-    match first_res {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            if let (Some(plain_req), crate::llm::ProviderError::Protocol { message }) =
-                (fallback_req, &err)
-            {
-                let status = message
-                    .strip_prefix("HTTP ")
-                    .and_then(|rest| rest.split(':').next())
-                    .and_then(|code| code.trim().parse::<u16>().ok())
-                    .unwrap_or(0);
-                if crate::llm::schema::is_schema_unsupported_status_error(status, message) {
-                    state.mark_schema_unsupported(
-                        &request.provider_id,
-                        &provider_base_url,
-                        &provider_model,
-                    );
-                    tracing::warn!(
-                        provider_id = %request.provider_id,
-                        model = %provider_model,
-                        status = status,
-                        "provider rejected structured output schema; cached fallback and retrying without schema"
-                    );
-                    return client
-                        .stream_analysis(plain_req, |event| {
-                            let _ = channel.send(event);
-                        })
-                        .await
-                        .map_err(|e| e.to_string());
-                }
-            }
-            if has_schema {
-                let _ = channel.send(err.to_failed_event());
-            }
-            Err(err.to_string())
-        }
-    }
+        },
+    )
+    .await
 }
 
 #[tauri::command]

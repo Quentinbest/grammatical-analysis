@@ -305,7 +305,6 @@ function checkModuleLineLimits() {
     "src-tauri/src/word_lookup.rs": 1162,
     "src/components/SettingsDrawer/SettingsDrawer.tsx": 1114,
     "src-tauri/src/llm/mod.rs": 1080,
-    "src/components/UnifiedCard/UnifiedCard.tsx": 1030,
     "src-tauri/src/commands/word.rs": 838,
   };
 

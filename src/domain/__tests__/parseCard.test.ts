@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CLAUSE_DEPTH, parseGrammarCard } from "../parseCard.ts";
+import { MAX_CLAUSE_DEPTH, parseAlternativeParseResponse, parseGrammarCard } from "../parseCard.ts";
 
 export const GOLDEN_SENTENCES = {
   relativeClauseSingleGap: {
@@ -690,5 +690,107 @@ describe("parseGrammarCard", () => {
       const card = parseGrammarCard(invalid, "Sample.");
       expect(card.kind).toBe("fallback");
     }
+  });
+
+  it("treats ambiguityNote null/undefined/blank as null and rejects non-null non-string into fallback", () => {
+    const base = {
+      meaning: "我看见了那个拿望远镜的人。",
+      parts: [
+        { kind: "token", id: "t1", text: "I", role: "subj", note: "主语" },
+        { kind: "token", id: "t2", text: "saw", role: "pred", note: "谓语" },
+        { kind: "token", id: "t3", text: "him", role: "obj", note: "宾语" },
+      ],
+      recombination: "主谓宾。",
+    };
+
+    const omitted = parseGrammarCard(base, "I saw him.");
+    expect(omitted.kind).toBe("structured");
+    if (omitted.kind === "structured") {
+      expect(omitted.ambiguityNote).toBeNull();
+    }
+
+    const explicitNull = parseGrammarCard({ ...base, ambiguityNote: null }, "I saw him.");
+    expect(explicitNull.kind).toBe("structured");
+    if (explicitNull.kind === "structured") {
+      expect(explicitNull.ambiguityNote).toBeNull();
+    }
+
+    const withNote = parseGrammarCard(
+      { ...base, ambiguityNote: "介词短语附着歧义。" },
+      "I saw him.",
+    );
+    expect(withNote.kind).toBe("structured");
+    if (withNote.kind === "structured") {
+      expect(withNote.ambiguityNote).toBe("介词短语附着歧义。");
+    }
+
+    const invalidType = parseGrammarCard({ ...base, ambiguityNote: 42 }, "I saw him.");
+    expect(invalidType.kind).toBe("fallback");
+    if (invalidType.kind === "fallback") {
+      expect(invalidType.parseError).toContain("ambiguityNote");
+    }
+  });
+
+  it("parses Pass-2 alternative parse independently, strips orphan gaps, and computes surface fidelity", () => {
+    const source = "The man saw the bird.";
+    const noAlt = parseAlternativeParseResponse(
+      JSON.stringify({
+        hasAlternative: false,
+        explanation: "该句只有一个自然句法结构。",
+        alternative: null,
+      }),
+      source,
+    );
+    expect(noAlt.ok).toBe(true);
+    if (noAlt.ok) {
+      expect(noAlt.result.hasAlternative).toBe(false);
+      expect(noAlt.result.alternative).toBeNull();
+    }
+
+    const withAlt = parseAlternativeParseResponse(
+      {
+        hasAlternative: true,
+        explanation: "后置定语读法。",
+        alternative: {
+          label: "后置定语",
+          meaning: "那个男人看见了那只鸟。",
+          sentencePattern: "S+V+O",
+          parts: [
+            { kind: "token", id: "t1", text: "The man", role: "subj", note: "主语" },
+            { kind: "token", id: "t2", text: "saw", role: "pred", note: "谓语" },
+            {
+              kind: "clause",
+              id: "c1",
+              badge: "宾语短语",
+              items: [
+                { kind: "sub-token", id: "st1", text: "the bird", role: "obj", note: "宾语" },
+                { kind: "gap", id: "g-orphan", index: 2, note: "孤立空位应被清除" },
+              ],
+            },
+            { kind: "punct", text: "." },
+          ],
+          recombination: "主干 + 宾语短语。",
+        },
+      },
+      source,
+    );
+    expect(withAlt.ok).toBe(true);
+    if (withAlt.ok && withAlt.result.alternative) {
+      expect(withAlt.result.alternative.fidelity?.ok).toBe(true);
+      const clause = withAlt.result.alternative.parts[2];
+      expect(clause?.kind).toBe("clause");
+      if (clause?.kind === "clause") {
+        expect(clause.items.some((item) => item.kind === "gap")).toBe(false);
+      }
+    }
+
+    const malformed = parseAlternativeParseResponse("{broken json", source);
+    expect(malformed.ok).toBe(false);
+
+    const missingAlt = parseAlternativeParseResponse(
+      { hasAlternative: true, explanation: "missing", alternative: null },
+      source,
+    );
+    expect(missingAlt.ok).toBe(false);
   });
 });

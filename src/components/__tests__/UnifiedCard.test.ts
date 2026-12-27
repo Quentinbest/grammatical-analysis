@@ -1347,4 +1347,124 @@ describe("UnifiedCard", () => {
     expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
     expect(document.activeElement).toBe(interactiveTok);
   });
+
+  it("renders zero dual-parse chrome for unambiguous sentences and toggles primary/alternative views with state reset", () => {
+    const unambiguous = parseGrammarCard(
+      {
+        sourceText: "Cats sleep.",
+        meaning: "猫睡觉。",
+        sentencePattern: "S+V",
+        ambiguityNote: null,
+        parts: [
+          { kind: "token", id: "t1", text: "Cats", role: "subj", note: "主语" },
+          { kind: "token", id: "t2", text: "sleep", role: "pred", note: "谓语" },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "主谓。",
+      },
+      "Cats sleep.",
+    );
+    expect(unambiguous.kind).toBe("structured");
+
+    act(() => {
+      root.render(createElement(UnifiedCard, { card: unambiguous, theme: "oxford-navy" }));
+    });
+    expect(container.querySelector(".dual-parse-seg")).toBeNull();
+    expect(container.querySelector(".dual-parse-banner")).toBeNull();
+    expect(container.querySelector('[data-action="generate-alternative"]')).toBeNull();
+
+    const ambiguous = parseGrammarCard(
+      {
+        sourceText: "I saw the man with the telescope.",
+        meaning: "我用望远镜看见了那个男人。",
+        sentencePattern: "S+V+O",
+        ambiguityNote: "with the telescope 存在附着歧义。",
+        parts: [
+          { kind: "token", id: "t1", text: "I", role: "subj", note: "主语" },
+          { kind: "token", id: "t2", text: "saw", role: "pred", note: "谓语" },
+          { kind: "token", id: "t3", text: "the man", role: "obj", note: "宾语" },
+          {
+            kind: "clause",
+            id: "c1",
+            badge: "方式状语",
+            items: [{ kind: "sub-token", id: "st1", text: "with the telescope", role: "mod", note: "修饰 saw" }],
+          },
+          { kind: "punct", text: "." },
+        ],
+        recombination: "主谓宾 + 方式状语。",
+      },
+      "I saw the man with the telescope.",
+    );
+    expect(ambiguous.kind).toBe("structured");
+
+    const altState = {
+      kind: "ready" as const,
+      cached: false,
+      latencyMs: 120,
+      result: {
+        hasAlternative: true,
+        explanation: "with the telescope 可作后置定语修饰 the man。",
+        alternative: {
+          label: "后置定语",
+          meaning: "我看见了那个拿着望远镜的男人。",
+          sentencePattern: "S+V+O+C" as const,
+          parts: [
+            { kind: "token" as const, id: "at1" as never, text: "I", role: "subj" as const, note: "主语" },
+            { kind: "token" as const, id: "at2" as never, text: "saw", role: "pred" as const, note: "谓语" },
+            { kind: "token" as const, id: "at3" as never, text: "the man", role: "obj" as const, note: "宾语" },
+            {
+              kind: "clause" as const,
+              id: "ac1" as never,
+              badge: "后置定语",
+              items: [
+                {
+                  kind: "sub-token" as const,
+                  id: "ast1" as never,
+                  text: "with the telescope",
+                  role: "comp" as const,
+                  note: "修饰 the man",
+                },
+              ],
+            },
+            { kind: "punct" as const, text: "." },
+          ],
+          recombination: "宾语 + 后置定语。",
+        },
+      },
+    };
+
+    act(() => {
+      root.render(
+        createElement(UnifiedCard, {
+          card: ambiguous,
+          theme: "oxford-navy",
+          alternativeState: altState,
+        }),
+      );
+    });
+
+    const primaryBtn = container.querySelector<HTMLButtonElement>('[data-parse-view="primary"]');
+    const altBtn = container.querySelector<HTMLButtonElement>('[data-parse-view="alternative"]');
+    expect(primaryBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(altBtn?.getAttribute("aria-pressed")).toBe("false");
+
+    // Lock a constituent popover and fold a clause before toggling
+    act(() => {
+      container.querySelector<HTMLElement>('[data-tok-id="t1"]')?.click();
+      container.querySelector<HTMLButtonElement>('.clause-badge[data-fold-clause="c1"]')?.click();
+    });
+    expect(container.querySelector('[data-constituent-popover="true"]')).not.toBeNull();
+    expect(container.querySelector('.fold-pill[data-fold-clause="c1"]')).not.toBeNull();
+
+    // Switch to alternative view -> resets popover & fold state and swaps displayed tree/meaning
+    act(() => {
+      altBtn?.click();
+    });
+    expect(primaryBtn?.getAttribute("aria-pressed")).toBe("false");
+    expect(altBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector('[data-constituent-popover="true"]')).toBeNull();
+    expect(container.querySelector(".translation-box")?.textContent).toBe("我看见了那个拿着望远镜的男人。");
+    expect(container.querySelector('[data-contrast="pattern-shift"]')?.textContent).toContain("S+V+O → S+V+O+C");
+    expect(container.querySelector('[data-contrast="badge-delta"]')?.textContent).toContain("方式状语 → 后置定语");
+  });
 });

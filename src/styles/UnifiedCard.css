@@ -1,0 +1,91 @@
+.dual-parse-seg {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--btn-bd);
+  border-radius: 999px;
+  background: var(--btn-bg);
+  padding: 2px;
+  gap: 2px;
+}
+
+.dual-parse-seg-btn {
+  appearance: none;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--btn-fg);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.dual-parse-seg-btn.active {
+  background: var(--btn-active-bg);
+  color: var(--btn-active-fg);
+}
+
+.dual-parse-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dual-parse-badge-muted {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--note-bd);
+  background: var(--note-bg);
+  color: var(--text-sub);
+  font-size: 11px;
+}
+
+.dual-parse-banner {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--note-bd);
+  background: var(--note-bg);
+  color: var(--text-main);
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.dual-parse-banner.is-error {
+  border-color: var(--warn-bd);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.dual-parse-banner.is-hint {
+  border-color: var(--caveat-bd);
+  background: var(--caveat-bg);
+  color: var(--caveat-fg);
+}
+
+.dual-parse-contrast-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dual-parse-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--card-bd);
+  background: var(--card-bg);
+  color: var(--text-sub);
+  font-size: 11px;
+}

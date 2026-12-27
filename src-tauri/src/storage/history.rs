@@ -1,8 +1,11 @@
 use std::sync::atomic::Ordering;
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+use super::alternatives::{
+    clear_analysis_alternatives_conn, delete_analysis_alternatives_for_source_conn,
+};
 use super::{unix_timestamp_millis, Storage, StorageError, CARD_ID_COUNTER};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +81,43 @@ impl Storage {
             entries.push(row?);
         }
         Ok(entries)
+    }
+
+    pub fn delete_history(&self, id: &str) -> Result<bool, StorageError> {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let source_text: Option<String> = conn
+            .query_row(
+                "SELECT source_text FROM history WHERE id = ?1",
+                params![trimmed],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(source_text) = source_text else {
+            return Ok(false);
+        };
+        let deleted = conn.execute("DELETE FROM history WHERE id = ?1", params![trimmed])?;
+        if deleted > 0 {
+            let remaining: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM history WHERE trim(source_text) = trim(?1)",
+                params![source_text],
+                |row| row.get(0),
+            )?;
+            if remaining == 0 {
+                let _ = delete_analysis_alternatives_for_source_conn(&conn, &source_text)?;
+            }
+        }
+        Ok(deleted > 0)
+    }
+
+    pub fn clear_history(&self) -> Result<usize, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let deleted = conn.execute("DELETE FROM history", [])?;
+        let _ = clear_analysis_alternatives_conn(&conn)?;
+        Ok(deleted)
     }
 }
 
@@ -207,5 +247,72 @@ mod tests {
         let listed_ids: Vec<String> = listed.into_iter().map(|e| e.id).collect();
         let expected_ids: Vec<String> = saved_ids.into_iter().rev().collect();
         assert_eq!(listed_ids, expected_ids);
+    }
+
+    #[test]
+    fn delete_and_clear_history_prune_analysis_alternatives() {
+        let storage = Storage::open_in_memory().expect("in-memory db");
+        let s1 = "I saw the man with the telescope.";
+        let s2 = "Visiting relatives can be annoying.";
+
+        let id1a = storage
+            .save_history(&HistoryEntryInput {
+                source_text: s1.into(),
+                provider_id: "prov-openai".into(),
+                action_id: "act-english-structure".into(),
+                raw_json: "{}".into(),
+                latency_ms: 100,
+            })
+            .expect("save s1a");
+        let id1b = storage
+            .save_history(&HistoryEntryInput {
+                source_text: s1.into(),
+                provider_id: "prov-openai".into(),
+                action_id: "act-english-structure".into(),
+                raw_json: "{}".into(),
+                latency_ms: 110,
+            })
+            .expect("save s1b");
+        let _id2 = storage
+            .save_history(&HistoryEntryInput {
+                source_text: s2.into(),
+                provider_id: "prov-openai".into(),
+                action_id: "act-english-structure".into(),
+                raw_json: "{}".into(),
+                latency_ms: 120,
+            })
+            .expect("save s2");
+
+        storage
+            .put_analysis_alternative(s1, "p1", "prov-openai", "gpt-6.2-sol", r#"{"hasAlternative":false,"explanation":"none","alternative":null}"#)
+            .expect("cache s1");
+        storage
+            .put_analysis_alternative(s2, "p2", "prov-openai", "gpt-6.2-sol", r#"{"hasAlternative":false,"explanation":"none","alternative":null}"#)
+            .expect("cache s2");
+
+        // Deleting one of two history rows for s1 keeps s1's cached alternative
+        assert!(storage.delete_history(&id1a).expect("delete s1a"));
+        assert!(storage
+            .get_analysis_alternative(s1, "p1", "prov-openai", "gpt-6.2-sol")
+            .unwrap()
+            .is_some());
+
+        // Deleting the last history row for s1 prunes s1's cached alternative but preserves s2
+        assert!(storage.delete_history(&id1b).expect("delete s1b"));
+        assert!(storage
+            .get_analysis_alternative(s1, "p1", "prov-openai", "gpt-6.2-sol")
+            .unwrap()
+            .is_none());
+        assert!(storage
+            .get_analysis_alternative(s2, "p2", "prov-openai", "gpt-6.2-sol")
+            .unwrap()
+            .is_some());
+
+        // Clearing history prunes remaining cached alternatives
+        assert_eq!(storage.clear_history().expect("clear history"), 1);
+        assert!(storage
+            .get_analysis_alternative(s2, "p2", "prov-openai", "gpt-6.2-sol")
+            .unwrap()
+            .is_none());
     }
 }

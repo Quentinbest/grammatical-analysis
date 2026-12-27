@@ -1,4 +1,6 @@
 mod analysis;
+mod analysis_alt;
+mod deep_link;
 mod dict;
 mod review;
 mod state;
@@ -9,6 +11,8 @@ mod word;
 
 pub use crate::os::selection_monitor::SelectionAssistantStatus;
 pub use analysis::*;
+pub use analysis_alt::*;
+pub use deep_link::*;
 pub use dict::*;
 pub use review::*;
 pub use state::AppState;

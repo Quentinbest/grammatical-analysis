@@ -418,6 +418,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::run_analysis,
             commands::cancel_analysis,
+            commands::run_alternative_parse,
+            commands::cancel_alternative_parse,
+            commands::get_cached_alternative_parse,
             commands::list_providers,
             commands::upsert_provider,
             commands::set_api_key,
@@ -494,6 +497,7 @@ pub fn run() {
             commands::get_onboarding_readiness,
             commands::speak_text,
             commands::stop_speaking,
+            commands::claim_pending_deep_links,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -506,6 +510,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => {
                 show_and_focus_main(app_handle);
+            }
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            tauri::RunEvent::Opened { urls } => {
+                crate::os::deep_link::handle_deep_link_urls(app_handle, &urls);
             }
             _ => {}
         });

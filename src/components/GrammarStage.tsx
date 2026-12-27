@@ -1,7 +1,9 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { UI_COPY } from "../domain/copy.ts";
-import type { CardTheme, CustomAction } from "../domain/types.ts";
+import { resolveActiveParse } from "../domain/dualParseViewModel.ts";
+import type { CardTheme, CustomAction, ParseViewMode, ProviderId } from "../domain/types.ts";
 import type { AnalysisStreamState } from "../hooks/useAnalysisStream.ts";
+import { useAlternativeParse } from "../hooks/useAlternativeParse.ts";
 import { CustomTemplateSandbox } from "./CustomTemplateSandbox/index.ts";
 import { ErrorBanner } from "./ErrorBanner.tsx";
 import { GrammarStageProgress } from "./GrammarStageProgress.tsx";
@@ -42,6 +44,7 @@ export interface GrammarStageProps {
   readonly actions: readonly CustomAction[];
   readonly activeAction: CustomAction | null;
   readonly theme: CardTheme;
+  readonly providerId?: ProviderId | null;
   readonly onAnalyzeClipboard: () => void;
   readonly onRetry: (sourceText: string) => void;
   readonly onSpeak: (text: string) => void;
@@ -53,11 +56,44 @@ export function GrammarStage({
   actions,
   activeAction,
   theme,
+  providerId,
   onAnalyzeClipboard,
   onRetry,
   onSpeak,
   onOpenSettings,
 }: GrammarStageProps) {
+  const structuredCard =
+    state.kind === "ready" && state.card.kind === "structured" ? state.card : null;
+  const altParse = useAlternativeParse(structuredCard, { providerId });
+  const [parseMode, setParseMode] = useState<ParseViewMode>("primary");
+  const autoSwitchOnReadyRef = useRef(false);
+
+  useEffect(() => {
+    setParseMode("primary");
+    autoSwitchOnReadyRef.current = false;
+  }, [structuredCard]);
+
+  useEffect(() => {
+    if (
+      autoSwitchOnReadyRef.current &&
+      altParse.state.kind === "ready" &&
+      altParse.state.result.hasAlternative &&
+      altParse.state.result.alternative !== null
+    ) {
+      autoSwitchOnReadyRef.current = false;
+      setParseMode("alternative");
+    } else if (altParse.state.kind === "error" || altParse.state.kind === "idle") {
+      autoSwitchOnReadyRef.current = false;
+    }
+  }, [altParse.state]);
+
+  const activeAlternative =
+    altParse.state.kind === "ready" && altParse.state.result.hasAlternative
+      ? altParse.state.result.alternative
+      : null;
+  const activeCardForFidelity = structuredCard
+    ? resolveActiveParse(structuredCard, activeAlternative, parseMode).card
+    : null;
   const startedAtRef = useRef<number | null>(null);
   const streamRequestIdRef = useRef<string | null>(null);
   if (state.kind === "streaming") {
@@ -127,13 +163,28 @@ export function GrammarStage({
           </section>
         ) : (
           <>
-            {state.card.kind === "structured" ? (
+            {activeCardForFidelity ? (
               <FidelityWarningBanner
-                card={state.card}
+                card={activeCardForFidelity}
                 onRepair={() => onRetry(state.sourceText)}
               />
             ) : null}
-            <UnifiedCard card={state.card} theme={theme} onSpeak={onSpeak} />
+            <UnifiedCard
+              card={state.card}
+              theme={theme}
+              onSpeak={onSpeak}
+              parseMode={parseMode}
+              onParseModeChange={setParseMode}
+              alternativeState={altParse.state}
+              onGenerateAlternative={() => {
+                autoSwitchOnReadyRef.current = true;
+                void altParse.generate();
+              }}
+              onCancelAlternative={() => {
+                autoSwitchOnReadyRef.current = false;
+                void altParse.cancel();
+              }}
+            />
           </>
         )
       ) : null}
