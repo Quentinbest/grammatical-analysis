@@ -65,11 +65,21 @@ export function GrammarStage({
   const structuredCard =
     state.kind === "ready" && state.card.kind === "structured" ? state.card : null;
   const altParse = useAlternativeParse(structuredCard, { providerId });
-  const [parseMode, setParseMode] = useState<ParseViewMode>("primary");
+  const [parseModeState, setParseModeState] = useState<{
+    readonly card: typeof structuredCard;
+    readonly mode: ParseViewMode;
+  }>({ card: structuredCard, mode: "primary" });
   const autoSwitchOnReadyRef = useRef(false);
 
+  const parseMode: ParseViewMode =
+    parseModeState.card === structuredCard ? parseModeState.mode : "primary";
+
+  const setParseMode = (mode: ParseViewMode) => {
+    setParseModeState({ card: structuredCard, mode });
+  };
+
   useEffect(() => {
-    setParseMode("primary");
+    setParseModeState({ card: structuredCard, mode: "primary" });
     autoSwitchOnReadyRef.current = false;
   }, [structuredCard]);
 
@@ -81,11 +91,11 @@ export function GrammarStage({
       altParse.state.result.alternative !== null
     ) {
       autoSwitchOnReadyRef.current = false;
-      setParseMode("alternative");
+      setParseModeState({ card: structuredCard, mode: "alternative" });
     } else if (altParse.state.kind === "error" || altParse.state.kind === "idle") {
       autoSwitchOnReadyRef.current = false;
     }
-  }, [altParse.state]);
+  }, [altParse.state, structuredCard]);
 
   const activeAlternative =
     altParse.state.kind === "ready" && altParse.state.result.hasAlternative

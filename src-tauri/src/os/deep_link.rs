@@ -210,7 +210,8 @@ pub fn parse_deep_link_url(raw: &str) -> Result<DeepLinkAction, DeepLinkError> {
 
     match kind {
         ActionKind::Analyze => {
-            let text = strip_control_and_bidi(&raw_text, true).trim().to_string();
+            let normalized = raw_text.replace("\r\n", "\n").replace('\r', "\n");
+            let text = strip_control_and_bidi(&normalized, true).trim().to_string();
             if text.is_empty() {
                 return Err(DeepLinkError::EmptyText);
             }
@@ -222,7 +223,8 @@ pub fn parse_deep_link_url(raw: &str) -> Result<DeepLinkAction, DeepLinkError> {
             Ok(DeepLinkAction::Analyze { text, source_app })
         }
         ActionKind::Lookup => {
-            let text = strip_control_and_bidi(&raw_text, false).trim().to_string();
+            let normalized = raw_text.replace("\r\n", " ").replace('\r', " ");
+            let text = strip_control_and_bidi(&normalized, false).trim().to_string();
             if text.is_empty() {
                 return Err(DeepLinkError::EmptyText);
             }
@@ -233,7 +235,8 @@ pub fn parse_deep_link_url(raw: &str) -> Result<DeepLinkAction, DeepLinkError> {
             }
             let context_sentence = match raw_context {
                 Some(raw_ctx) => {
-                    let cleaned = strip_control_and_bidi(&raw_ctx, true).trim().to_string();
+                    let normalized_ctx = raw_ctx.replace("\r\n", "\n").replace('\r', "\n");
+                    let cleaned = strip_control_and_bidi(&normalized_ctx, true).trim().to_string();
                     if cleaned.is_empty() {
                         None
                     } else if cleaned.chars().count() > MAX_DEEP_LINK_CONTEXT_CHARS {

@@ -10,15 +10,20 @@ fn is_stripped_control_or_bidi(ch: char, allow_whitespace_controls: bool) -> boo
     code <= 0x1F
         || code == 0x7F
         || code == 0x061C
+        || code == 0x200B
+        || code == 0x200C
+        || code == 0x200D
         || code == 0x200E
         || code == 0x200F
+        || code == 0xFEFF
         || (0x202A..=0x202E).contains(&code)
         || (0x2066..=0x2069).contains(&code)
 }
 
-/// Strip NUL, C0 controls (preserving `\n` and `\t` when `allow_whitespace_controls` is true),
-/// DEL (`0x7F`), and Unicode bidi controls (`U+061C`, `U+200E`, `U+200F`, `U+202A..=U+202E`,
-/// `U+2066..=U+2069`), while keeping `<`, `>`, and `&` untouched for UI and surface fidelity.
+/// Strip NUL, C0 controls (preserving `\n` and `\t` when `allow_whitespace_controls` is true,
+/// normalizing `\r\n` and standalone `\r` to `\n` or space so adjacent words never fuse),
+/// DEL (`0x7F`), zero-width invisibles (`U+200B..=U+200D`, `U+FEFF`), and Unicode bidi controls,
+/// while keeping `<`, `>`, and `&` untouched for UI and surface fidelity.
 pub fn strip_control_and_bidi(raw: &str, allow_whitespace_controls: bool) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {

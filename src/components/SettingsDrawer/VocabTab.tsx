@@ -152,9 +152,16 @@ export function VocabTab({
 
   const dueWordSet = useMemo(() => {
     const next = new Set(dueReviewWords.map((r) => r.wordLower));
+    const now = Date.now();
     for (const [wordLower, fb] of Object.entries(ratingByWord)) {
-      if (fb.rating === 3 || fb.rating === 4) next.delete(wordLower);
-      else next.add(wordLower);
+      if (fb.fsrs) {
+        if (fb.fsrs.dueAt <= now) next.add(wordLower);
+        else next.delete(wordLower);
+      } else if (fb.rating === 3 || fb.rating === 4) {
+        next.delete(wordLower);
+      } else {
+        next.add(wordLower);
+      }
     }
     return next;
   }, [dueReviewWords, ratingByWord]);
@@ -239,8 +246,11 @@ export function VocabTab({
   const modeFiltered = useMemo(() => {
     if (filterMode === "due") {
       const dueFromBackend = dueReviewWords.filter((item) => dueWordSet.has(item.wordLower));
-      if (dueFromBackend.length > 0) return dueFromBackend;
-      return wordLookups.filter((item) => dueWordSet.has(item.wordLower));
+      const seen = new Set(dueFromBackend.map((item) => item.wordLower));
+      const extraDue = wordLookups.filter(
+        (item) => dueWordSet.has(item.wordLower) && !seen.has(item.wordLower),
+      );
+      return [...dueFromBackend, ...extraDue];
     }
     if (filterMode === "blindspot") {
       if (backendBlindspots !== null) return backendBlindspots;

@@ -88,6 +88,7 @@ export function useSelectionEvents({
   const providersCountRef = useRef(providersCount);
   providersCountRef.current = providersCount;
   const claimedDeepLinksRef = useRef(false);
+  const deferredDeepLinksRef = useRef<PendingDeepLinkPayload[]>([]);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -255,6 +256,7 @@ export function useSelectionEvents({
         selectWordPromise,
       ]);
 
+      let bootstrapSucceeded = false;
       const bootstrapReady = Promise.all([
         invoke<ProviderConfig[]>("list_providers"),
         invoke<CustomAction[]>("list_actions"),
@@ -263,6 +265,7 @@ export function useSelectionEvents({
         if (!Array.isArray(loadedProviders)) {
           return;
         }
+        bootstrapSucceeded = true;
         hydratedProviders = loadedProviders;
         const persistedProvider =
           savedProviderId && isProviderId(savedProviderId)
@@ -296,6 +299,11 @@ export function useSelectionEvents({
             const effectiveActionId =
               hydratedProviders !== null ? hydratedActionId : selectedActionRef.current;
 
+            if (!bootstrapSucceeded && !effectiveProviderId) {
+              deferredDeepLinksRef.current = [...deferredDeepLinksRef.current, ...pending];
+              return;
+            }
+
             for (const item of pending) {
               if (item.kind === "analyze") {
                 dispatchCaptured(item.payload, {
@@ -328,6 +336,51 @@ export function useSelectionEvents({
     onChangeView,
     onSetSentence,
     onSetWordQuery,
+    startAnalysis,
+    startWordLookup,
+  ]);
+
+  useEffect(() => {
+    if (!selectedProviderId || deferredDeepLinksRef.current.length === 0) {
+      return;
+    }
+    const pending = deferredDeepLinksRef.current;
+    deferredDeepLinksRef.current = [];
+    for (const item of pending) {
+      if (item.kind === "analyze") {
+        const text = item.payload?.text?.trim();
+        if (!text) continue;
+        onChangeView("grammar");
+        onSetSentence(text);
+        if (selectedActionId) {
+          onCaptureError(null);
+          void startAnalysis({
+            sourceText: text,
+            providerId: selectedProviderId,
+            actionId: selectedActionId,
+          });
+        }
+      } else if (item.kind === "lookup") {
+        const word = item.payload?.word?.trim();
+        if (!word) continue;
+        onCaptureError(null);
+        onChangeView("word");
+        onSetWordQuery(word);
+        void startWordLookup({
+          word,
+          contextSentence: item.payload?.contextSentence ?? null,
+          sourceApp: item.payload?.sourceApp ?? null,
+          providerId: selectedProviderId,
+        });
+      }
+    }
+  }, [
+    onCaptureError,
+    onChangeView,
+    onSetSentence,
+    onSetWordQuery,
+    selectedActionId,
+    selectedProviderId,
     startAnalysis,
     startWordLookup,
   ]);

@@ -52,11 +52,15 @@ export function WordEncounterTimeline({
   );
   const [loading, setLoading] = useState(false);
   const loadedKeyRef = useRef<string | null>(null);
+  const activeInstanceKeyRef = useRef(instanceKey);
+  const fetchSeqRef = useRef(0);
   const prevStreamingRef = useRef(isStreaming);
 
   const isExpanded = isControlled ? expanded : internalExpanded;
 
   useEffect(() => {
+    activeInstanceKeyRef.current = instanceKey;
+    fetchSeqRef.current += 1;
     loadedKeyRef.current = null;
     setContexts(initialContexts ?? null);
     setLoading(false);
@@ -80,21 +84,24 @@ export function WordEncounterTimeline({
       return;
     }
     const targetKey = instanceKey;
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const rows = await invoke<WordLookupContextEntry[]>("list_word_lookup_contexts", {
         word: wordLower,
       });
-      if (loadedKeyRef.current === targetKey || loadedKeyRef.current === null) {
+      if (activeInstanceKeyRef.current === targetKey && fetchSeqRef.current === seq) {
         loadedKeyRef.current = targetKey;
         setContexts(Array.isArray(rows) ? rows : []);
       }
     } catch {
-      if (loadedKeyRef.current === null) {
+      if (activeInstanceKeyRef.current === targetKey && fetchSeqRef.current === seq) {
         setContexts((prev) => prev ?? []);
       }
     } finally {
-      setLoading(false);
+      if (activeInstanceKeyRef.current === targetKey && fetchSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [instanceKey, wordLower]);
 

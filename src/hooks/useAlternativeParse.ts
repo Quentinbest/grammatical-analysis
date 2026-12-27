@@ -115,7 +115,27 @@ export function useAlternativeParse(
     [card, primaryHash, providerId],
   );
 
-  const [state, setState] = useState<AlternativeParseState>({ kind: "idle" });
+  const [stateEntry, setStateEntry] = useState<{
+    readonly identity: string | null;
+    readonly state: AlternativeParseState;
+  }>({ identity: cardIdentity, state: { kind: "idle" } });
+  const state: AlternativeParseState =
+    stateEntry.identity === cardIdentity ? stateEntry.state : { kind: "idle" };
+  const setStateForIdentity = useCallback(
+    (
+      identity: string | null,
+      updater:
+        | AlternativeParseState
+        | ((prev: AlternativeParseState) => AlternativeParseState),
+    ) => {
+      setStateEntry((prev) => {
+        const base = prev.identity === identity ? prev.state : { kind: "idle" as const };
+        const next = typeof updater === "function" ? updater(base) : updater;
+        return { identity, state: next };
+      });
+    },
+    [],
+  );
   const activeRequestIdRef = useRef<string | null>(null);
   const activeCardIdentityRef = useRef<string | null>(cardIdentity);
 
@@ -127,7 +147,7 @@ export function useAlternativeParse(
       void transport.cancelAlternativeParse(prevRequestId).catch(() => {});
     }
 
-    setState({ kind: "idle" });
+    setStateForIdentity(cardIdentity, { kind: "idle" });
 
     if (!card || !primaryHash || !cardIdentity) {
       return undefined;
@@ -140,12 +160,17 @@ export function useAlternativeParse(
     void transport
       .getCached({ sourceText, primaryHash, providerId })
       .then((cached) => {
-        if (cancelled || activeCardIdentityRef.current !== expectedIdentity || !cached) {
+        if (
+          cancelled ||
+          activeCardIdentityRef.current !== expectedIdentity ||
+          activeRequestIdRef.current !== null ||
+          !cached
+        ) {
           return;
         }
         const parsed = parseAlternativeParseResponse(cached.rawJson, sourceText);
         if (parsed.ok) {
-          setState({
+          setStateForIdentity(expectedIdentity, {
             kind: "ready",
             result: parsed.result,
             cached: true,
@@ -157,8 +182,13 @@ export function useAlternativeParse(
 
     return () => {
       cancelled = true;
+      const inFlightId = activeRequestIdRef.current;
+      if (inFlightId !== null) {
+        activeRequestIdRef.current = null;
+        void transport.cancelAlternativeParse(inFlightId).catch(() => {});
+      }
     };
-  }, [card, primaryHash, cardIdentity, providerId, transport]);
+  }, [card, primaryHash, cardIdentity, providerId, transport, setStateForIdentity]);
 
   const cancel = useCallback(async () => {
     const prevRequestId = activeRequestIdRef.current;
@@ -166,8 +196,10 @@ export function useAlternativeParse(
     if (prevRequestId !== null) {
       await transport.cancelAlternativeParse(prevRequestId).catch(() => {});
     }
-    setState((prev) => (prev.kind === "loading" ? { kind: "idle" } : prev));
-  }, [transport]);
+    setStateForIdentity(activeCardIdentityRef.current, (prev) =>
+      prev.kind === "loading" ? { kind: "idle" } : prev,
+    );
+  }, [transport, setStateForIdentity]);
 
   const generate = useCallback(async () => {
     if (!card || !primaryHash || !cardIdentity) {
@@ -185,7 +217,7 @@ export function useAlternativeParse(
     activeRequestIdRef.current = requestId;
     let receivedTerminal = false;
 
-    setState({
+    setStateForIdentity(expectedIdentity, {
       kind: "loading",
       requestId,
       streamedText: "",
@@ -201,7 +233,7 @@ export function useAlternativeParse(
 
       switch (event.kind) {
         case "token-delta": {
-          setState((prev) =>
+          setStateForIdentity(expectedIdentity, (prev) =>
             prev.kind === "loading" && prev.requestId === requestId
               ? { ...prev, streamedText: prev.streamedText + event.chunk }
               : prev,
@@ -213,10 +245,10 @@ export function useAlternativeParse(
           activeRequestIdRef.current = null;
           const parsed = parseAlternativeParseResponse(event.rawJson, card.sourceText);
           if (!parsed.ok) {
-            setState({ kind: "error", message: parsed.error });
+            setStateForIdentity(expectedIdentity, { kind: "error", message: parsed.error });
             return;
           }
-          setState({
+          setStateForIdentity(expectedIdentity, {
             kind: "ready",
             result: parsed.result,
             cached: event.cached,
@@ -228,9 +260,9 @@ export function useAlternativeParse(
           receivedTerminal = true;
           activeRequestIdRef.current = null;
           if (event.code === "cancelled") {
-            setState({ kind: "idle" });
+            setStateForIdentity(expectedIdentity, { kind: "idle" });
           } else {
-            setState({ kind: "error", message: event.message });
+            setStateForIdentity(expectedIdentity, { kind: "error", message: event.message });
           }
           break;
         }
@@ -259,7 +291,7 @@ export function useAlternativeParse(
         activeCardIdentityRef.current === expectedIdentity
       ) {
         activeRequestIdRef.current = null;
-        setState({ kind: "error", message: "备选解析未返回结果，请重试" });
+        setStateForIdentity(expectedIdentity, { kind: "error", message: "备选解析未返回结果，请重试" });
       }
     } catch (err) {
       if (
@@ -269,10 +301,10 @@ export function useAlternativeParse(
       ) {
         activeRequestIdRef.current = null;
         const message = err instanceof Error ? err.message : String(err);
-        setState({ kind: "error", message });
+        setStateForIdentity(expectedIdentity, { kind: "error", message });
       }
     }
-  }, [card, primaryHash, cardIdentity, providerId, transport]);
+  }, [card, primaryHash, cardIdentity, providerId, transport, setStateForIdentity]);
 
   return { state, generate, cancel };
 }

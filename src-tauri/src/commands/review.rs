@@ -162,7 +162,10 @@ pub(crate) fn enrich_story_words_with_secondary_contexts(
         .map(|w| w.word.trim().to_ascii_lowercase())
         .filter(|w| !w.is_empty())
         .collect();
-    let Ok(contexts_map) = storage.list_word_lookup_contexts_for_words(&words_lower, 2) else {
+    let Ok(contexts_map) = storage.list_word_lookup_contexts_for_words(
+        &words_lower,
+        crate::storage::DEFAULT_MAX_WORD_CONTEXTS as u32,
+    ) else {
         return;
     };
     for item in words.iter_mut() {

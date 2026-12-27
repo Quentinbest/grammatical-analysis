@@ -57,7 +57,7 @@ export function resolveActiveParse(
 function fingerprintClauseItem(item: ClauseItem): string {
   switch (item.kind) {
     case "sub-token":
-      return `st:${item.role}:${item.text.trim().toLowerCase()}`;
+      return `st:${item.role}:${item.antecedentIndex ?? ""}:${item.text.trim().toLowerCase()}`;
     case "gap":
       return `g:${item.index}`;
     case "connector":
@@ -73,7 +73,7 @@ function fingerprintClauseItem(item: ClauseItem): string {
 
 function fingerprintClause(clause: ClauseGroup): string {
   const inner = clause.items.map(fingerprintClauseItem).join(",");
-  return `cl:${clause.badge.trim()}:${clause.pattern ?? ""}[${inner}]`;
+  return `cl:${clause.badge.trim()}:${clause.pattern ?? ""}:${clause.connector?.trim() ?? ""}:${clause.omittedHint?.trim() ?? ""}[${inner}]`;
 }
 
 function fingerprintParts(parts: readonly SentencePart[]): string {
@@ -81,7 +81,7 @@ function fingerprintParts(parts: readonly SentencePart[]): string {
     .map((part) => {
       switch (part.kind) {
         case "token":
-          return `t:${part.role}:${part.text.trim().toLowerCase()}`;
+          return `t:${part.role}:${part.antecedentIndex ?? ""}:${part.text.trim().toLowerCase()}`;
         case "connector":
           return `cn:${part.badge.trim()}:${part.text.trim().toLowerCase()}`;
         case "punct":

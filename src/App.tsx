@@ -339,6 +339,7 @@ export function App() {
             actions={data.actions}
             activeAction={data.activeAction}
             theme={theme}
+            providerId={data.selectedProviderId}
             onAnalyzeClipboard={() => void handleAnalyzeClipboard()}
             onRetry={(sourceText) => {
               if (data.selectedProviderId && data.selectedActionId) {

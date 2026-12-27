@@ -101,12 +101,18 @@ impl Storage {
         };
         let deleted = conn.execute("DELETE FROM history WHERE id = ?1", params![trimmed])?;
         if deleted > 0 {
-            let remaining: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM history WHERE trim(source_text) = trim(?1)",
-                params![source_text],
-                |row| row.get(0),
-            )?;
-            if remaining == 0 {
+            let deleted_hash = super::alternatives::compute_analysis_hash(&source_text);
+            let mut stmt = conn.prepare("SELECT source_text FROM history")?;
+            let remaining_rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            let mut still_referenced = false;
+            for row in remaining_rows {
+                if super::alternatives::compute_analysis_hash(&row?) == deleted_hash {
+                    still_referenced = true;
+                    break;
+                }
+            }
+            drop(stmt);
+            if !still_referenced {
                 let _ = delete_analysis_alternatives_for_source_conn(&conn, &source_text)?;
             }
         }

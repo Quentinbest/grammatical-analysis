@@ -98,14 +98,127 @@ pub(crate) fn resolve_alt_provider(
         .ok_or_else(|| "no provider configured".to_string())
 }
 
-pub(crate) fn is_valid_alternative_parse_json(raw_json: &str) -> bool {
+const MAX_ALT_CLAUSE_DEPTH: usize = 6;
+
+fn strip_json_fence(raw_json: &str) -> &str {
     let trimmed = raw_json.trim();
-    let stripped = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```"))
-        .and_then(|s| s.strip_suffix("```"))
-        .map(str::trim)
-        .unwrap_or(trimmed);
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        let after_lang = rest
+            .find('\n')
+            .map(|idx| &rest[idx + 1..])
+            .unwrap_or(rest);
+        if let Some(inner) = after_lang.strip_suffix("```") {
+            return inner.trim();
+        }
+    }
+    trimmed
+}
+
+fn is_valid_sentence_pattern(val: Option<&serde_json::Value>) -> bool {
+    match val {
+        None => true,
+        Some(v) if v.is_null() => true,
+        Some(v) => matches!(
+            v.as_str(),
+            Some("S+V" | "S+V+O" | "S+V+O+O" | "S+V+C" | "S+V+O+C")
+        ),
+    }
+}
+
+fn is_valid_role(val: Option<&serde_json::Value>) -> bool {
+    matches!(
+        val.and_then(|v| v.as_str()),
+        Some("subj" | "pred" | "obj" | "comp" | "mod")
+    )
+}
+
+fn is_non_empty_str(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+    obj.get(key)
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+fn is_valid_optional_str(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+    obj.get(key).is_none_or(|v| v.is_null() || v.is_string())
+}
+
+fn is_valid_optional_bool(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+    obj.get(key).is_none_or(|v| v.is_null() || v.is_boolean())
+}
+
+fn is_valid_optional_gap_index(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+    obj.get(key)
+        .is_none_or(|v| v.is_null() || matches!(v.as_u64(), Some(1 | 2 | 3)))
+}
+
+fn is_valid_token_obj(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
+    is_non_empty_str(obj, "id")
+        && is_non_empty_str(obj, "text")
+        && is_valid_role(obj.get("role"))
+        && obj.get("note").is_some_and(|v| v.is_string())
+        && is_valid_optional_str(obj, "subLabel")
+        && is_valid_optional_bool(obj, "star")
+        && is_valid_optional_gap_index(obj, "antecedentIndex")
+}
+
+fn is_valid_connector_obj(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
+    is_non_empty_str(obj, "id")
+        && is_non_empty_str(obj, "text")
+        && is_non_empty_str(obj, "badge")
+        && obj.get("note").is_some_and(|v| v.is_string())
+        && is_valid_optional_str(obj, "subLabel")
+        && is_valid_optional_bool(obj, "star")
+}
+
+fn is_valid_clause_obj(obj: &serde_json::Map<String, serde_json::Value>, depth: usize) -> bool {
+    if depth > MAX_ALT_CLAUSE_DEPTH
+        || !is_non_empty_str(obj, "id")
+        || !is_non_empty_str(obj, "badge")
+        || !is_valid_sentence_pattern(obj.get("pattern"))
+        || !is_valid_optional_str(obj, "connector")
+        || !is_valid_optional_str(obj, "omittedHint")
+        || !is_valid_optional_bool(obj, "star")
+    {
+        return false;
+    }
+    let Some(items) = obj.get("items").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    !items.is_empty() && items.iter().all(|item| is_valid_clause_item(item, depth))
+}
+
+fn is_valid_clause_item(val: &serde_json::Value, depth: usize) -> bool {
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    match obj.get("kind").and_then(|v| v.as_str()) {
+        Some("sub-token") => is_valid_token_obj(obj),
+        Some("gap") => {
+            is_non_empty_str(obj, "id")
+                && matches!(obj.get("index").and_then(|v| v.as_u64()), Some(1 | 2 | 3))
+                && obj.get("note").is_some_and(|v| v.is_string())
+        }
+        Some("connector") => is_valid_connector_obj(obj),
+        Some("clause") => is_valid_clause_obj(obj, depth + 1),
+        _ => false,
+    }
+}
+
+fn is_valid_sentence_part(val: &serde_json::Value) -> bool {
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    match obj.get("kind").and_then(|v| v.as_str()) {
+        Some("token") => is_valid_token_obj(obj),
+        Some("connector") => is_valid_connector_obj(obj),
+        Some("punct") => is_non_empty_str(obj, "text"),
+        Some("clause") => is_valid_clause_obj(obj, 1),
+        _ => false,
+    }
+}
+
+pub(crate) fn is_valid_alternative_parse_json(raw_json: &str) -> bool {
+    let stripped = strip_json_fence(raw_json);
     let Ok(val) = serde_json::from_str::<serde_json::Value>(stripped) else {
         return false;
     };
@@ -122,23 +235,15 @@ pub(crate) fn is_valid_alternative_parse_json(raw_json: &str) -> bool {
         let Some(alt) = obj.get("alternative").and_then(|v| v.as_object()) else {
             return false;
         };
-        let has_parts = alt
+        let has_valid_parts = alt
             .get("parts")
             .and_then(|v| v.as_array())
-            .is_some_and(|arr| !arr.is_empty());
-        let has_label = alt
-            .get("label")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
-        let has_meaning = alt
-            .get("meaning")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
-        let has_recomb = alt
-            .get("recombination")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
-        has_parts && has_label && has_meaning && has_recomb
+            .is_some_and(|arr| !arr.is_empty() && arr.iter().all(is_valid_sentence_part));
+        has_valid_parts
+            && is_non_empty_str(alt, "label")
+            && is_non_empty_str(alt, "meaning")
+            && is_non_empty_str(alt, "recombination")
+            && is_valid_sentence_pattern(alt.get("sentencePattern"))
     } else {
         obj.get("alternative").is_none_or(|v| v.is_null())
     }
