@@ -17,6 +17,7 @@ import {
 import type { WordLookupTriggerEvent } from "../../domain/wordLookup.ts";
 import { useExtraDictTabs } from "../../hooks/useExtraDictTabs.tsx";
 import { useHeuristicGlossMode } from "../../hooks/useHeuristicGlossMode.ts";
+import type { PendingDeepLinkPayload } from "../../hooks/useSelectionEvents.ts";
 import { useWordLookup } from "../../hooks/useWordLookup.ts";
 import type { WordDictTabItem } from "../WordLookupCard/index.ts";
 import { WordPopoverContent } from "./WordPopoverContent.tsx";
@@ -92,6 +93,8 @@ export function WordPopover() {
   const [selectedProviderId, setSelectedProviderId] = useState<ProviderId | null>(null);
   const selectedProviderIdRef = useRef<ProviderId | null>(null);
   selectedProviderIdRef.current = selectedProviderId;
+  const providerBootstrapPromiseRef = useRef<Promise<void> | null>(null);
+  const claimedDeepLinksRef = useRef(false);
   const [isPinned, setIsPinned] = useState(false);
   const inputActiveRef = useRef(false);
 
@@ -116,7 +119,7 @@ export function WordPopover() {
     let active = true;
     let unlistenPrefs: (() => void) | null = null;
 
-    void invoke<string | null>("get_selected_provider_id")
+    const providerBootstrap = invoke<string | null>("get_selected_provider_id")
       .then((id) => {
         if (active) {
           const normalized = normalizeProviderId(id);
@@ -125,6 +128,7 @@ export function WordPopover() {
         }
       })
       .catch(() => {});
+    providerBootstrapPromiseRef.current = providerBootstrap;
 
     void listen<{ readonly key?: string; readonly value?: string }>(
       "preferences://updated",
@@ -175,7 +179,7 @@ export function WordPopover() {
     let unlistenLookup: (() => void) | null = null;
     let unlistenDismissed: (() => void) | null = null;
 
-    void listen<WordLookupTriggerEvent>("selection://word-lookup", (event) => {
+    const lookupListenerReady = listen<WordLookupTriggerEvent>("selection://word-lookup", (event) => {
       if (!active || !event.payload?.word) {
         return;
       }
@@ -194,6 +198,37 @@ export function WordPopover() {
         fn();
       }
     });
+
+    if (!claimedDeepLinksRef.current) {
+      const providerReady = providerBootstrapPromiseRef.current ?? Promise.resolve();
+      void Promise.allSettled([lookupListenerReady, providerReady]).finally(() => {
+        if (!active || claimedDeepLinksRef.current) {
+          return;
+        }
+        claimedDeepLinksRef.current = true;
+        void invoke<PendingDeepLinkPayload[]>("claim_pending_deep_links", {
+          windowLabel: "word-popover",
+        })
+          .then((pending) => {
+            if (!active || !Array.isArray(pending)) {
+              return;
+            }
+            for (const item of pending) {
+              if (item.kind === "lookup" && item.payload?.word) {
+                lastReportedHeightRef.current = null;
+                void wordLookup.start({
+                  word: item.payload.word,
+                  contextSentence: item.payload.contextSentence,
+                  sourceApp: item.payload.sourceApp,
+                  providerId: selectedProviderIdRef.current,
+                  expectLlm: true,
+                });
+              }
+            }
+          })
+          .catch(() => {});
+      });
+    }
 
     void listen("word-popover://dismissed", () => {
       if (active) {

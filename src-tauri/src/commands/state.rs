@@ -7,6 +7,7 @@ use crate::dict::mdict::MdictRegistry;
 use crate::dict::{DictManager, DEFAULT_DICT_FILENAME};
 use crate::domain::types::{ProviderConfig, RetrievalHit};
 use crate::llm::{build_http_client, CancellationToken, ProviderError};
+use crate::os::deep_link::{DeepLinkGuard, PendingDeepLinkQueue};
 use crate::retrieval::{KnowledgeService, PromptBuilder, PromptConfig};
 use crate::storage::{SecretStore, Storage};
 #[cfg(test)]
@@ -124,6 +125,8 @@ pub struct AppState {
     pub(super) in_flight: InFlightRegistry,
     pub(super) word_in_flight: InFlightRegistry,
     schema_unsupported: Mutex<HashSet<(String, String, String)>>,
+    pub deep_link_guard: Mutex<DeepLinkGuard>,
+    pub pending_deep_links: Mutex<PendingDeepLinkQueue>,
 }
 
 fn default_secret_store() -> Arc<dyn SecretStore> {
@@ -184,6 +187,8 @@ impl AppState {
             in_flight: InFlightRegistry::new(),
             word_in_flight: InFlightRegistry::new(),
             schema_unsupported: Mutex::new(HashSet::new()),
+            deep_link_guard: Mutex::new(DeepLinkGuard::new()),
+            pending_deep_links: Mutex::new(PendingDeepLinkQueue::new()),
         }
     }
 

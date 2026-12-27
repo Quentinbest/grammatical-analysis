@@ -87,6 +87,7 @@ pnpm tauri dev
 | --- | --- |
 | `⌥ E` 或 `⌘ ⇧ E` | 在 macOS 上捕获当前选区 |
 | `⌘ ,` | 打开「设置与历史」 |
+| `grammatical-analysis://` | 从 PopClip、Raycast 或终端触发分析与查词，见[外部集成指南](docs/integrations.md) |
 | 设置 → 分析历史 / 查词记录 | 分别查看句子和词语的历史记录 |
 | S / V / O / C | 主语 / 谓语 / 宾语 / 补语 |
 

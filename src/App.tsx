@@ -94,6 +94,7 @@ export function App() {
   const { handleAnalyzeClipboard } = useSelectionEvents({
     selectedProviderId: data.selectedProviderId,
     selectedActionId: data.selectedActionId,
+    providersCount: data.providers.length,
     onCaptureError: setCaptureError,
     onChangeView: setActiveView,
     onSetSentence: setSentence,
@@ -242,19 +243,35 @@ export function App() {
               <div>
                 <strong>[{captureError.hotkey}]</strong> {captureError.message}
               </div>
-              <div className="capture-error-hint">
-                macOS 权限路径：<code>系统设置 → 隐私与安全性 → 辅助功能</code>（授权后可使用鼠标划词浮窗或{" "}
-                <kbd>Alt+E</kbd> / <kbd>Cmd+Shift+E</kbd> 取词，也可直接分析剪贴板）。
-              </div>
+              {captureError.code === "provider-not-configured" ? (
+                <div className="capture-error-hint">
+                  请先点击右侧「打开设置」配置模型与 API Key（或启用本地 Ollama），随后点击上方「分析」即可开始。
+                </div>
+              ) : (
+                <div className="capture-error-hint">
+                  macOS 权限路径：<code>系统设置 → 隐私与安全性 → 辅助功能</code>（授权后可使用鼠标划词浮窗或{" "}
+                  <kbd>Alt+E</kbd> / <kbd>Cmd+Shift+E</kbd> 取词，也可直接分析剪贴板）。
+                </div>
+              )}
             </div>
             <div className="capture-error-actions">
-              <button
-                type="button"
-                className="app-btn primary"
-                onClick={() => void handleAnalyzeClipboard()}
-              >
-                分析当前剪贴板
-              </button>
+              {captureError.code === "provider-not-configured" ? (
+                <button
+                  type="button"
+                  className="app-btn primary"
+                  onClick={handleOpenSettings}
+                >
+                  打开设置
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="app-btn primary"
+                  onClick={() => void handleAnalyzeClipboard()}
+                >
+                  分析当前剪贴板
+                </button>
+              )}
               <button
                 type="button"
                 className="app-btn"
