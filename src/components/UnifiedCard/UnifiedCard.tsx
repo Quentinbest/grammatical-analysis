@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type ConstituentFocusState,
   type FoldedClauses,
@@ -218,7 +218,10 @@ function StructuredCardView({
       ? alternativeState.result.alternative
       : null;
   const requestedMode = controlledParseMode ?? internalParseMode;
-  const projection = resolveActiveParse(card, activeAlternative, requestedMode);
+  const projection = useMemo(
+    () => resolveActiveParse(card, activeAlternative, requestedMode),
+    [card, activeAlternative, requestedMode],
+  );
   const displayCard = projection.card;
   const effectiveMode = projection.mode;
 
