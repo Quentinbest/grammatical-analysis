@@ -128,9 +128,19 @@ pub fn resize_word_popover(height: f64, app: AppHandle) -> Result<(), String> {
     resize_word_popover_height(&app, height)
 }
 
+pub(crate) fn should_dismiss_popover_on_handoff(dismiss_popover: Option<bool>) -> bool {
+    dismiss_popover.unwrap_or(true)
+}
+
 #[tauri::command]
-pub fn handoff_sentence_to_main(sentence: String, app: AppHandle) -> Result<(), String> {
-    hide_word_popover(&app);
+pub fn handoff_sentence_to_main(
+    sentence: String,
+    dismiss_popover: Option<bool>,
+    app: AppHandle,
+) -> Result<(), String> {
+    if should_dismiss_popover_on_handoff(dismiss_popover) {
+        hide_word_popover(&app);
+    }
     let cleaned = sentence.trim().to_string();
     if !cleaned.is_empty() {
         let payload = SelectionCapturedPayload {
@@ -282,4 +292,16 @@ pub fn confirm_selection_pill(
     });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_dismiss_popover_on_handoff;
+
+    #[test]
+    fn handoff_dismiss_popover_defaults_true_and_respects_false() {
+        assert!(should_dismiss_popover_on_handoff(None));
+        assert!(should_dismiss_popover_on_handoff(Some(true)));
+        assert!(!should_dismiss_popover_on_handoff(Some(false)));
+    }
 }

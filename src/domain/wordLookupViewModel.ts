@@ -20,6 +20,7 @@ export interface WordLookupViewModel {
   readonly posGroups: readonly EcdictPosGroup[];
   readonly inflections: readonly EcdictInflection[];
   readonly prevLookupText: string | null;
+  readonly prevLookupSentence: string | null;
   readonly contextSegments: readonly ContextSegment[];
 }
 
@@ -88,6 +89,8 @@ export function buildWordLookupViewModel(
     return `上次查${appPart}${appPart && age ? " · " : ""}${age}`;
   })();
 
+  const prevLookupSentence = state.previousLookup?.sourceSentence?.trim() || null;
+
   const contextSegments = state.contextSentence
     ? splitHighlightedSentence(state.contextSentence, state.word)
     : [];
@@ -100,6 +103,7 @@ export function buildWordLookupViewModel(
     posGroups,
     inflections,
     prevLookupText,
+    prevLookupSentence,
     contextSegments,
   };
 }

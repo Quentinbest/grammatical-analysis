@@ -1,5 +1,7 @@
 import { verifySurfaceFidelity } from "./surfaceFidelity.ts";
 import {
+  type AlternativeGrammarParse,
+  type AlternativeParseResult,
   type BasicSentencePattern,
   type BookRef,
   type ClauseGroup,
@@ -345,12 +347,12 @@ function parseBookRef(value: unknown): ParseResult<BookRef | null> {
   });
 }
 
-function parseCaveatNote(value: unknown): ParseResult<string | null> {
+function parseNullableNote(value: unknown, field: string): ParseResult<string | null> {
   if (value === undefined || value === null) {
     return ok(null);
   }
   if (typeof value !== "string") {
-    return fail("caveatNote must be a string or null");
+    return fail(`${field} must be a string or null`);
   }
   return ok(value.trim().length > 0 ? value : null);
 }
@@ -486,9 +488,14 @@ export function parseGrammarCard(raw: unknown, sourceText: string): GrammarCard 
     return makeFallback(sourceText, rawText, sentencePattern.error, meaningText);
   }
 
-  const caveatNote = parseCaveatNote(candidate.caveatNote);
+  const caveatNote = parseNullableNote(candidate.caveatNote, "caveatNote");
   if (!caveatNote.ok) {
     return makeFallback(sourceText, rawText, caveatNote.error, meaningText);
+  }
+
+  const ambiguityNote = parseNullableNote(candidate.ambiguityNote, "ambiguityNote");
+  if (!ambiguityNote.ok) {
+    return makeFallback(sourceText, rawText, ambiguityNote.error, meaningText);
   }
 
   const bookRef = parseBookRef(candidate.bookRef);
@@ -514,7 +521,122 @@ export function parseGrammarCard(raw: unknown, sourceText: string): GrammarCard 
     parts: cleanedParts,
     recombination: candidate.recombination,
     caveatNote: caveatNote.value,
+    ambiguityNote: ambiguityNote.value,
     bookRef: bookRef.value,
     fidelity,
+  };
+}
+
+export type AlternativeParseOutcome =
+  | { readonly ok: true; readonly result: AlternativeParseResult }
+  | { readonly ok: false; readonly error: string };
+
+export function parseAlternativeParseResponse(
+  raw: unknown,
+  sourceText: string,
+): AlternativeParseOutcome {
+  let candidate: unknown = raw;
+
+  if (typeof raw === "string") {
+    const cleaned = stripMarkdownFences(raw);
+    if (cleaned.length === 0) {
+      return { ok: false, error: "Empty alternative parse JSON input" };
+    }
+    try {
+      candidate = JSON.parse(cleaned);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Invalid JSON";
+      return { ok: false, error: `Alternative parse JSON error: ${message}` };
+    }
+  }
+
+  if (!isRecord(candidate)) {
+    return { ok: false, error: "Alternative parse payload must be a JSON object" };
+  }
+
+  if (typeof candidate.hasAlternative !== "boolean") {
+    return { ok: false, error: "hasAlternative must be a boolean" };
+  }
+
+  if (typeof candidate.explanation !== "string") {
+    return { ok: false, error: "explanation must be a string" };
+  }
+
+  const explanation = candidate.explanation.trim();
+
+  if (!candidate.hasAlternative) {
+    if (candidate.alternative !== undefined && candidate.alternative !== null) {
+      return {
+        ok: false,
+        error: "alternative must be null when hasAlternative is false",
+      };
+    }
+    return {
+      ok: true,
+      result: {
+        hasAlternative: false,
+        explanation,
+        alternative: null,
+      },
+    };
+  }
+
+  if (!isRecord(candidate.alternative)) {
+    return {
+      ok: false,
+      error: "alternative must be an object when hasAlternative is true",
+    };
+  }
+
+  const altObj = candidate.alternative;
+  if (!isNonEmptyString(altObj.label)) {
+    return { ok: false, error: "alternative.label must be a non-empty string" };
+  }
+  if (!isNonEmptyString(altObj.meaning)) {
+    return { ok: false, error: "alternative.meaning must be a non-empty string" };
+  }
+  if (!isNonEmptyString(altObj.recombination)) {
+    return { ok: false, error: "alternative.recombination must be a non-empty string" };
+  }
+  if (!Array.isArray(altObj.parts) || altObj.parts.length === 0) {
+    return { ok: false, error: "alternative.parts must be a non-empty array" };
+  }
+
+  const parsedParts: SentencePart[] = [];
+  for (let i = 0; i < altObj.parts.length; i += 1) {
+    const parsedPart = parseSentencePart(altObj.parts[i], i);
+    if (!parsedPart.ok) {
+      return { ok: false, error: `alternative.${parsedPart.error}` };
+    }
+    parsedParts.push(parsedPart.value);
+  }
+
+  const sentencePattern = parseOptionalSentencePattern(
+    altObj.sentencePattern,
+    "alternative.sentencePattern",
+  );
+  if (!sentencePattern.ok) {
+    return { ok: false, error: sentencePattern.error };
+  }
+
+  const cleanedParts = stripOrphanGaps(parsedParts);
+  const fidelity = verifySurfaceFidelity(sourceText, cleanedParts);
+
+  const alternative: AlternativeGrammarParse = {
+    label: altObj.label.trim(),
+    meaning: altObj.meaning,
+    ...(sentencePattern.value !== undefined ? { sentencePattern: sentencePattern.value } : {}),
+    parts: cleanedParts,
+    recombination: altObj.recombination,
+    fidelity,
+  };
+
+  return {
+    ok: true,
+    result: {
+      hasAlternative: true,
+      explanation,
+      alternative,
+    },
   };
 }

@@ -105,6 +105,12 @@ export const UI_COPY = {
     constituentNote: (title: string) => `成分说明 · ${title}`,
     closeConstituentNote: "关闭成分说明",
     patternBreakdown: "句型结构分解",
+    parseViewToggle: "切换句法解析视角",
+    primaryParseView: "主解析视角",
+    alternativeParseView: "备选解析视角",
+    generateAlternativeParse: "生成备选解析",
+    cancelAlternativeParse: "取消生成备选解析",
+    parseContrastSummary: "主备解析结构差异",
 
     // WordPopover & WordLookupCard
     pinWindow: "固定窗口",
@@ -120,6 +126,10 @@ export const UI_COPY = {
     presetFollowupQuestions: "快捷追问问题",
     customFollowupQuestion: "自定义追问问题",
     generatingFollowupAnswer: "正在生成追问回答",
+    encounterTimeline: (word: string) => `${word} 的历史语境时间线`,
+    toggleEncounterTimeline: (word: string) => `展开或收起 ${word} 的历史语境时间线`,
+    analyzeEncounterSentence: "分析此句句型",
+    syncWordToAnki: (word: string) => `将 ${word} 同步到 Anki`,
 
     // Settings -> GeneralTab
     backgroundSelectionAssistant: "后台划词助手",

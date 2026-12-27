@@ -1,0 +1,47 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "grammatical-analysis",
+  "title": "Grammatical Analysis",
+  "description": "Analyze English sentence structure or look up a word in Grammatical Analysis.",
+  "icon": "command-icon.png",
+  "author": "grammatical-analysis",
+  "license": "MIT",
+  "platforms": ["macOS"],
+  "commands": [
+    {
+      "name": "analyze-sentence",
+      "title": "Analyze Sentence",
+      "description": "Analyze the selected or typed English sentence in Grammatical Analysis.",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "text",
+          "placeholder": "English sentence (leave empty to use selection)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "lookup-word",
+      "title": "Lookup Word",
+      "description": "Look up the selected or typed English word in Grammatical Analysis.",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "text",
+          "placeholder": "English word (leave empty to use selection)",
+          "type": "text",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^1.85.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

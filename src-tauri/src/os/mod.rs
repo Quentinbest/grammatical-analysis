@@ -1,4 +1,5 @@
 pub mod clipboard;
+pub mod deep_link;
 pub mod floating_window;
 pub mod hotkey;
 pub mod lookup_popover;

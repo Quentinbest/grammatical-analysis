@@ -1,0 +1,17 @@
+#popclip
+name: Grammatical Analysis
+identifier: com.grammatical-analysis.popclip
+description: Analyze English sentence grammar or look up a word in Grammatical Analysis.
+popclip version: 4225
+actions:
+  - title: Analyze Sentence
+    icon: symbol:text.magnifyingglass
+    requirements: [text]
+    after: hide
+    url: grammatical-analysis://analyze?text={popclip text}&sourceApp=PopClip
+  - title: Lookup Word
+    icon: symbol:book
+    requirements: [text]
+    regex: ^\s*\S+(?:\s+\S+){0,2}\s*$
+    after: hide
+    url: grammatical-analysis://lookup?text={popclip text}&sourceApp=PopClip

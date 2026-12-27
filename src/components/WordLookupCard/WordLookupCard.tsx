@@ -11,6 +11,8 @@ import {
 import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
 import { type WordFollowupTransport, useWordFollowup } from "../../hooks/useWordFollowup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
+import { AnkiSyncButton } from "../AnkiSyncButton.tsx";
+import { WordEncounterTimeline } from "../WordEncounterTimeline/WordEncounterTimeline.tsx";
 import "./WordLookupCard.css";
 
 export interface WordDictTabItem {
@@ -86,6 +88,7 @@ export function WordLookupCard({
     posGroups,
     inflections,
     prevLookupText,
+    prevLookupSentence,
     contextSegments,
   } = buildWordLookupViewModel(state);
 
@@ -176,9 +179,17 @@ export function WordLookupCard({
               </svg>
             </button>
           </div>
-          {state.lookupCount !== null && state.lookupCount > 0 ? (
-            <span className="word-count-chip">已查 {state.lookupCount} 次</span>
-          ) : null}
+          <div className="word-card-header-actions">
+            {state.lookupCount !== null && state.lookupCount > 0 ? (
+              <span className="word-count-chip">已查 {state.lookupCount} 次</span>
+            ) : null}
+            <AnkiSyncButton
+              word={state.word}
+              scopeKey={state.requestId}
+              disabled={state.llm.kind === "streaming"}
+              compact
+            />
+          </div>
         </div>
 
         {tags.length > 0 || collinsStars > 0 ? (
@@ -256,6 +267,18 @@ export function WordLookupCard({
               </form>
             ) : null}
           </section>
+
+          {state.lookupCount !== null && state.lookupCount > 1 ? (
+            <WordEncounterTimeline
+              word={state.word}
+              lookupCount={state.lookupCount}
+              scopeKey={`${state.requestId}:${state.word.toLowerCase()}:${state.lookupCount}`}
+              isStreaming={state.llm.kind === "streaming"}
+              defaultExpanded={false}
+              fallbackSentence={prevLookupSentence}
+              onAnalyzeSentence={onAnalyzeContextSentence}
+            />
+          ) : null}
 
           <section className="word-llm-panel" aria-live="polite">
             <div className="word-section-label">

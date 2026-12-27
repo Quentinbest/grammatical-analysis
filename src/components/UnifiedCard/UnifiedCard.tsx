@@ -1,9 +1,8 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type ConstituentFocusState,
   type FoldedClauses,
   IDLE_CONSTITUENT_FOCUS,
-  type TokenNoteRole,
   areAllClausesFolded,
   createEmptyFoldState,
   deriveSentencePatternSummary,
@@ -28,7 +27,6 @@ import {
   unfoldClausePath,
 } from "../../domain/cardViewModel.ts";
 import {
-  type BasicSentencePattern,
   type CardTheme,
   type ClauseGroup,
   type ClauseId,
@@ -39,6 +37,7 @@ import {
   type GrammarCard,
   type InlineConnector,
   type MainToken,
+  type ParseViewMode,
   type StructuredGrammarCard,
   type SubToken,
   type SyntacticRole,
@@ -46,7 +45,13 @@ import {
 } from "../../domain/types.ts";
 import "../../styles/tokens.css";
 import { UI_COPY } from "../../domain/copy.ts";
+import { resolveActiveParse } from "../../domain/dualParseViewModel.ts";
+import type { AlternativeParseState } from "../../hooks/useAlternativeParse.ts";
 import { ErrorBanner } from "../ErrorBanner.tsx";
+import { CardControlsBar } from "./CardControlsBar.tsx";
+import { ConstituentPopover } from "./ConstituentPopover.tsx";
+import { DualParseBanner, DualParseControls } from "./DualParseControls.tsx";
+import { PatternPanel } from "./PatternPanel.tsx";
 import { buildConstituentInteractionProps } from "./tokenInteraction.ts";
 
 export interface UnifiedCardProps {
@@ -54,6 +59,11 @@ export interface UnifiedCardProps {
   readonly theme?: CardTheme;
   readonly compact?: boolean;
   readonly onSpeak?: (sourceText: string) => void;
+  readonly parseMode?: ParseViewMode;
+  readonly onParseModeChange?: (mode: ParseViewMode) => void;
+  readonly alternativeState?: AlternativeParseState;
+  readonly onGenerateAlternative?: () => void;
+  readonly onCancelAlternative?: () => void;
 }
 
 interface TraceArc {
@@ -135,35 +145,6 @@ function AudioIcon() {
   );
 }
 
-interface PopoverPosition {
-  readonly left: number;
-  readonly top: number;
-  readonly placement: "above" | "below";
-}
-
-function roleDotColorVar(role: TokenNoteRole): string {
-  switch (role) {
-    case "subj":
-      return "var(--subj-fg)";
-    case "pred":
-      return "var(--pred-fg)";
-    case "obj":
-      return "var(--obj-fg)";
-    case "comp":
-      return "var(--comp-fg)";
-    case "mod":
-      return "var(--mod-fg)";
-    case "conn":
-      return "var(--conn-fg)";
-    case "gap":
-      return "var(--gap-fg)";
-    default: {
-      const _exhaustive: never = role;
-      return _exhaustive;
-    }
-  }
-}
-
 function microSubClassForRole(role: SyntacticRole): string {
   switch (role) {
     case "subj":
@@ -178,44 +159,6 @@ function microSubClassForRole(role: SyntacticRole): string {
       return _exhaustive;
     }
   }
-}
-
-function CardLegend() {
-  const items = [
-    { key: "S", keyClass: "k-s", label: "主语", roleClass: "leg-subj" },
-    { key: "V", keyClass: "k-v", label: "谓语", roleClass: "leg-pred" },
-    { key: "O", keyClass: "k-o", label: "宾语", roleClass: "leg-obj" },
-    { key: "C", keyClass: "k-c", label: "补语", roleClass: "leg-comp" },
-  ] as const;
-
-  return (
-    <div className="legend">
-      {items.map((item) => (
-        <span key={item.key} className="leg-item">
-          <kbd className={`leg-key ${item.keyClass}`}>{item.key}</kbd>
-          <span className={`leg-label ${item.roleClass}`}>{item.label}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function PatternFormula({ pattern }: { readonly pattern: BasicSentencePattern }) {
-  const parts = pattern.split("+");
-  return (
-    <span className="formula-tokens" aria-label={pattern}>
-      {parts.map((symbol, index) => (
-        <Fragment key={`${symbol}-${index}`}>
-          {index > 0 ? (
-            <span className="formula-plus" aria-hidden="true">
-              +
-            </span>
-          ) : null}
-          <span className={`ftok f-${symbol}`}>{symbol}</span>
-        </Fragment>
-      ))}
-    </span>
-  );
 }
 
 function FallbackCardView({
@@ -251,24 +194,43 @@ function FallbackCardView({
   );
 }
 
+type StructuredCardViewProps = Omit<UnifiedCardProps, "card" | "theme" | "compact"> & {
+  readonly card: StructuredGrammarCard;
+  readonly theme: CardTheme;
+  readonly compact: boolean;
+};
+
 function StructuredCardView({
   card,
   theme,
   compact,
   onSpeak,
-}: {
-  readonly card: StructuredGrammarCard;
-  readonly theme: CardTheme;
-  readonly compact: boolean;
-  readonly onSpeak?: (sourceText: string) => void;
-}) {
+  parseMode: controlledParseMode,
+  onParseModeChange,
+  alternativeState,
+  onGenerateAlternative,
+  onCancelAlternative,
+}: StructuredCardViewProps) {
   const [prevCard, setPrevCard] = useState<StructuredGrammarCard>(card);
+  const [internalParseMode, setInternalParseMode] = useState<ParseViewMode>("primary");
+  const activeAlternative =
+    alternativeState?.kind === "ready" && alternativeState.result.hasAlternative
+      ? alternativeState.result.alternative
+      : null;
+  const requestedMode = controlledParseMode ?? internalParseMode;
+  const projection = useMemo(
+    () => resolveActiveParse(card, activeAlternative, requestedMode),
+    [card, activeAlternative, requestedMode],
+  );
+  const displayCard = projection.card;
+  const effectiveMode = projection.mode;
+
+  const [prevMode, setPrevMode] = useState<ParseViewMode>(effectiveMode);
   const [foldedClauses, setFoldedClauses] = useState<FoldedClauses>(createEmptyFoldState);
   const [showGapLayer, setShowGapLayer] = useState(true);
   const [showOmitted, setShowOmitted] = useState(false);
   const [lineBreakMode, setLineBreakMode] = useState(false);
   const [focusState, setFocusState] = useState<ConstituentFocusState>(IDLE_CONSTITUENT_FOCUS);
-  const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
   const [highlightedClauseId, setHighlightedClauseId] = useState<ClauseId | null>(null);
   const [patternClausesCollapsed, setPatternClausesCollapsed] = useState(false);
   const [traceArcs, setTraceArcs] = useState<readonly TraceArc[]>([]);
@@ -276,32 +238,45 @@ function StructuredCardView({
 
   if (prevCard !== card) {
     setPrevCard(card);
+    setInternalParseMode("primary");
+    setPrevMode("primary");
     setFoldedClauses(createEmptyFoldState());
     setFocusState(IDLE_CONSTITUENT_FOCUS);
-    setPopoverPos(null);
     setHighlightedClauseId(null);
     setPatternClausesCollapsed(false);
     setTraceArcs([]);
+  } else if (prevMode !== effectiveMode) {
+    setPrevMode(effectiveMode);
+    setFoldedClauses(createEmptyFoldState());
+    setFocusState(IDLE_CONSTITUENT_FOCUS);
+    setHighlightedClauseId(null);
+    setTraceArcs([]);
   }
+
+  const handleParseModeChange = (nextMode: ParseViewMode) => {
+    if (controlledParseMode === undefined) {
+      setInternalParseMode(nextMode);
+    }
+    onParseModeChange?.(nextMode);
+  };
 
   const cardRef = useRef<HTMLElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
   const lockedTriggerRef = useRef<HTMLElement | null>(null);
   const markerPrefix = useId().replace(/:/g, "");
   const popoverId = `${markerPrefix}-popover`;
 
-  const clausesPresent = hasFoldableClauses(card);
-  const lineBreakAvailable = hasLineBreakTargets(card);
-  const gapsPresent = hasGapSlots(card);
-  const omittedPresent = hasOmittedHints(card);
-  const foldedNow = areAllClausesFolded(card, foldedClauses);
-  const traceVisible = hasVisibleGapSlots(card, foldedClauses) && showGapLayer;
+  const clausesPresent = hasFoldableClauses(displayCard);
+  const lineBreakAvailable = hasLineBreakTargets(displayCard);
+  const gapsPresent = hasGapSlots(displayCard);
+  const omittedPresent = hasOmittedHints(displayCard);
+  const foldedNow = areAllClausesFolded(displayCard, foldedClauses);
+  const traceVisible = hasVisibleGapSlots(displayCard, foldedClauses) && showGapLayer;
   const activeId = resolveActiveConstituentId(focusState);
   const isLocked = isConstituentLocked(focusState);
-  const activeNote = findTokenNote(card, activeId);
+  const activeNote = findTokenNote(displayCard, activeId);
   const hasActiveNote = activeNote !== null;
-  const patternSummary = deriveSentencePatternSummary(card);
+  const patternSummary = deriveSentencePatternSummary(displayCard);
 
   const recomputeTraces = useCallback(() => {
     const wrap = wrapRef.current;
@@ -369,58 +344,11 @@ function StructuredCardView({
     setTraceArcs(nextArcs);
   }, [gapsPresent, showGapLayer, activeId]);
 
-  const recomputePopoverPosition = useCallback(() => {
-    const wrap = wrapRef.current;
-    const pop = popoverRef.current;
-    if (!wrap || !pop || activeId === null || !hasActiveNote) {
-      setPopoverPos((prev) => (prev === null ? prev : null));
-      return;
-    }
-
-    const activeEl = Array.from(wrap.querySelectorAll<HTMLElement>("[data-tok-id]")).find(
-      (el) => el.dataset.tokId === activeId,
-    );
-    if (!activeEl) {
-      setPopoverPos((prev) => (prev === null ? prev : null));
-      return;
-    }
-
-    const wrapRect = wrap.getBoundingClientRect();
-    const elRect = activeEl.getBoundingClientRect();
-    const popW = pop.offsetWidth || 280;
-    const popH = pop.offsetHeight || 86;
-    const hasMicroSub = activeEl.querySelector(".micro-sub") !== null;
-    const centerX = elRect.left - wrapRect.left + elRect.width / 2;
-    const maxLeft = Math.max(0, wrapRect.width - popW);
-    const rawLeft = Math.max(0, Math.min(maxLeft, centerX - popW / 2));
-
-    const topAbove = elRect.top - wrapRect.top - popH - 10;
-    const topBelow = elRect.bottom - wrapRect.top + (hasMicroSub ? 20 : 10);
-    const topbar = document.querySelector<HTMLElement>(".app-topbar");
-    const topbarBottom = topbar ? topbar.getBoundingClientRect().bottom : 0;
-    const viewportPopTop = elRect.top - popH - 10;
-    const clearsTopbar = topbarBottom > 0 ? viewportPopTop >= topbarBottom + 4 : true;
-    const useAbove = topAbove >= -8 && clearsTopbar;
-    const rawTop = useAbove ? topAbove : topBelow;
-
-    const left = Number.isFinite(rawLeft) ? Math.round(rawLeft) : 0;
-    const top = Number.isFinite(rawTop) ? Math.round(rawTop) : 0;
-    const placement = useAbove ? "above" : "below";
-
-    setPopoverPos((prev) =>
-      prev && prev.left === left && prev.top === top && prev.placement === placement
-        ? prev
-        : { left, top, placement },
-    );
-  }, [activeId, hasActiveNote]);
-
   useLayoutEffect(() => {
     recomputeTraces();
-    recomputePopoverPosition();
   }, [
     recomputeTraces,
-    recomputePopoverPosition,
-    card,
+    displayCard,
     theme,
     compact,
     foldedClauses,
@@ -436,30 +364,12 @@ function StructuredCardView({
     }
     const observer = new ResizeObserver(() => {
       recomputeTraces();
-      recomputePopoverPosition();
     });
     observer.observe(wrap);
-    const pop = popoverRef.current;
-    if (pop) {
-      observer.observe(pop);
-    }
     return () => {
       observer.disconnect();
     };
-  }, [recomputeTraces, recomputePopoverPosition, activeId, hasActiveNote, isLocked]);
-
-  useEffect(() => {
-    if (activeId === null || !hasActiveNote) {
-      return undefined;
-    }
-    const onScroll = () => {
-      recomputePopoverPosition();
-    };
-    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll, { capture: true });
-    };
-  }, [activeId, hasActiveNote, recomputePopoverPosition]);
+  }, [recomputeTraces]);
 
   const dismissLockedPopover = useCallback((restoreFocus: boolean) => {
     setFocusState(IDLE_CONSTITUENT_FOCUS);
@@ -469,40 +379,6 @@ function StructuredCardView({
       trigger.focus();
     }
   }, []);
-
-  useEffect(() => {
-    if (focusState.lockedId === null) {
-      return undefined;
-    }
-    const onDocumentClick = (event: MouseEvent) => {
-      if (!(event.target instanceof Element)) {
-        return;
-      }
-      if (
-        event.target.closest('[data-tok-id][data-has-note="true"]') ||
-        event.target.closest(".constituent-popover") ||
-        event.target.closest(".ctrl-btn") ||
-        event.target.closest("[data-fold-clause]")
-      ) {
-        return;
-      }
-      dismissLockedPopover(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
-          return;
-        }
-        dismissLockedPopover(true);
-      }
-    };
-    document.addEventListener("click", onDocumentClick);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("click", onDocumentClick);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [focusState.lockedId, dismissLockedPopover]);
 
   const handleHoverToken = (id: TokenId) => {
     setFocusState((prev) => hoverConstituent(prev, id));
@@ -520,27 +396,27 @@ function StructuredCardView({
   const handleToggleClause = (clauseId: ClauseId) => {
     const nextFolded = toggleClauseFold(foldedClauses, clauseId);
     setFoldedClauses(nextFolded);
-    if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
+    if (highlightedClauseId !== null && isClauseFolded(displayCard, highlightedClauseId, nextFolded)) {
       setHighlightedClauseId(null);
     }
     setFocusState((prev) =>
-      pruneConstituentFocus(prev, (id) => isTokenVisible(card, id, nextFolded, showGapLayer)),
+      pruneConstituentFocus(prev, (id) => isTokenVisible(displayCard, id, nextFolded, showGapLayer)),
     );
   };
 
   const handleToggleFoldAll = () => {
-    const nextFolded = setAllClausesFolded(card, !foldedNow);
+    const nextFolded = setAllClausesFolded(displayCard, !foldedNow);
     setFoldedClauses(nextFolded);
-    if (highlightedClauseId !== null && isClauseFolded(card, highlightedClauseId, nextFolded)) {
+    if (highlightedClauseId !== null && isClauseFolded(displayCard, highlightedClauseId, nextFolded)) {
       setHighlightedClauseId(null);
     }
     setFocusState((prev) =>
-      pruneConstituentFocus(prev, (id) => isTokenVisible(card, id, nextFolded, showGapLayer)),
+      pruneConstituentFocus(prev, (id) => isTokenVisible(displayCard, id, nextFolded, showGapLayer)),
     );
   };
 
   const handleSelectPatternClause = (clauseId: ClauseId) => {
-    const nextFolded = unfoldClausePath(card, foldedClauses, clauseId);
+    const nextFolded = unfoldClausePath(displayCard, foldedClauses, clauseId);
     if (nextFolded !== foldedClauses) {
       setFoldedClauses(nextFolded);
     }
@@ -551,7 +427,7 @@ function StructuredCardView({
     const nextShowGap = !showGapLayer;
     setShowGapLayer(nextShowGap);
     setFocusState((prev) =>
-      pruneConstituentFocus(prev, (id) => isTokenVisible(card, id, foldedClauses, nextShowGap)),
+      pruneConstituentFocus(prev, (id) => isTokenVisible(displayCard, id, foldedClauses, nextShowGap)),
     );
   };
 
@@ -721,39 +597,20 @@ function StructuredCardView({
       <div ref={wrapRef} className={`sent-wrap${traceVisible ? " has-trace" : ""}`}>
         <svg className="trace-svg" aria-hidden="true">
           <defs>
-            <marker
-              id={`${markerPrefix}-arr-1`}
-              viewBox="0 0 10 10"
-              refX="7"
-              refY="5"
-              markerWidth="5.5"
-              markerHeight="5.5"
-              orient="auto"
-            >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill={traceColors[1]} />
-            </marker>
-            <marker
-              id={`${markerPrefix}-arr-2`}
-              viewBox="0 0 10 10"
-              refX="7"
-              refY="5"
-              markerWidth="5.5"
-              markerHeight="5.5"
-              orient="auto"
-            >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill={traceColors[2]} />
-            </marker>
-            <marker
-              id={`${markerPrefix}-arr-3`}
-              viewBox="0 0 10 10"
-              refX="7"
-              refY="5"
-              markerWidth="5.5"
-              markerHeight="5.5"
-              orient="auto"
-            >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill={traceColors[3]} />
-            </marker>
+            {([1, 2, 3] as const).map((idx) => (
+              <marker
+                key={idx}
+                id={`${markerPrefix}-arr-${idx}`}
+                viewBox="0 0 10 10"
+                refX="7"
+                refY="5"
+                markerWidth="5.5"
+                markerHeight="5.5"
+                orient="auto"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill={traceColors[idx]} />
+              </marker>
+            ))}
           </defs>
           {traceArcs.map((arc) => (
             <path
@@ -784,9 +641,9 @@ function StructuredCardView({
           data-has-focus={activeId !== null ? "true" : undefined}
           data-linebreak={lineBreakMode ? "true" : undefined}
         >
-          {card.parts.map((part, idx) => {
+          {displayCard.parts.map((part, idx) => {
             const leadingSpace = idx > 0 && part.kind !== "punct" ? " " : null;
-            const shouldLineBreak = lineBreakMode && shouldBreakBeforePart(card.parts, idx);
+            const shouldLineBreak = lineBreakMode && shouldBreakBeforePart(displayCard.parts, idx);
 
             switch (part.kind) {
               case "punct":
@@ -828,175 +685,73 @@ function StructuredCardView({
         </div>
 
         {activeId !== null && activeNote !== null ? (
-          <div
-            ref={popoverRef}
-            id={popoverId}
-            className={`constituent-popover${isLocked ? " is-locked" : ""}`}
-            role={isLocked ? "dialog" : "tooltip"}
-            aria-label={UI_COPY.a11y.constituentNote(activeNote.title)}
-            data-constituent-popover="true"
-            data-locked={isLocked ? "true" : "false"}
-            data-placement={popoverPos?.placement ?? "below"}
-            style={
-              popoverPos
-                ? { left: `${popoverPos.left}px`, top: `${popoverPos.top}px` }
-                : { left: "0px", top: "0px" }
-            }
-          >
-            <div className="popover-head">
-              <span className="popover-title">
-                <span
-                  className="popover-role-dot"
-                  style={{ backgroundColor: roleDotColorVar(activeNote.role) }}
-                  aria-hidden="true"
-                />
-                <span>成分说明 · {activeNote.title}</span>
-              </span>
-              <span className="popover-meta">
-                <span className="popover-pill">{isLocked ? "已锁定" : "悬停预览"}</span>
-                {isLocked ? (
-                  <button
-                    type="button"
-                    className="popover-close"
-                    aria-label={UI_COPY.a11y.closeConstituentNote}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      dismissLockedPopover(true);
-                    }}
-                  >
-                    ×
-                  </button>
-                ) : null}
-              </span>
-            </div>
-            <div className="popover-body">{activeNote.note}</div>
-          </div>
+          <ConstituentPopover
+            wrapRef={wrapRef}
+            activeId={activeId}
+            popoverId={popoverId}
+            activeNote={activeNote}
+            isLocked={isLocked}
+            layoutVersion={`${card.sourceText}:${theme}:${compact ? 1 : 0}:${foldedClauses.size}:${showOmitted ? 1 : 0}:${lineBreakMode ? 1 : 0}`}
+            onDismiss={dismissLockedPopover}
+          />
         ) : null}
       </div>
 
-      <div className="controls-row">
-        <div className="ctrl-btns">
-          {clausesPresent ? (
-            <button
-              type="button"
-              className={`ctrl-btn${foldedNow ? " active" : ""}`}
-              data-action="fold-all"
-              aria-pressed={foldedNow}
-              onClick={handleToggleFoldAll}
-            >
-              {foldedNow ? "展开全部从句" : "折叠修饰看主干"}
-            </button>
-          ) : null}
-          {lineBreakAvailable ? (
-            <button
-              type="button"
-              className={`ctrl-btn${lineBreakMode ? " active" : ""}`}
-              data-action="toggle-linebreak"
-              aria-pressed={lineBreakMode}
-              onClick={() => setLineBreakMode((prev) => !prev)}
-            >
-              断句
-            </button>
-          ) : null}
-          {gapsPresent ? (
-            <button
-              type="button"
-              className={`ctrl-btn${showGapLayer ? " active" : ""}`}
-              data-action="toggle-gap"
-              aria-pressed={showGapLayer}
-              onClick={handleToggleGapLayer}
-            >
-              空位回指
-            </button>
-          ) : null}
-          {omittedPresent ? (
-            <button
-              type="button"
-              className={`ctrl-btn${showOmitted ? " active" : ""}`}
-              data-action="toggle-omitted"
-              aria-pressed={showOmitted}
-              onClick={() => setShowOmitted((prev) => !prev)}
-            >
-              显隐省略词
-            </button>
-          ) : null}
-        </div>
-        <CardLegend />
-      </div>
+      <CardControlsBar
+        clausesPresent={clausesPresent}
+        foldedNow={foldedNow}
+        onToggleFoldAll={handleToggleFoldAll}
+        lineBreakAvailable={lineBreakAvailable}
+        lineBreakMode={lineBreakMode}
+        onToggleLineBreak={() => setLineBreakMode((prev) => !prev)}
+        gapsPresent={gapsPresent}
+        showGapLayer={showGapLayer}
+        onToggleGapLayer={handleToggleGapLayer}
+        omittedPresent={omittedPresent}
+        showOmitted={showOmitted}
+        onToggleOmitted={() => setShowOmitted((prev) => !prev)}
+        dualParseSlot={
+          <DualParseControls
+            card={card}
+            parseMode={effectiveMode}
+            onParseModeChange={handleParseModeChange}
+            alternativeState={alternativeState}
+            onGenerateAlternative={onGenerateAlternative}
+            onCancelAlternative={onCancelAlternative}
+          />
+        }
+      />
 
-      <section className="pattern-panel" aria-label={UI_COPY.a11y.patternBreakdown}>
-        <div className="pattern-main-row">
-          <div className="pattern-main-content">
-            <span className="pattern-role-tag">
-              {patternSummary.sentenceKind === "complex" ? "主干框架" : "基本句型"}
-            </span>
-            <PatternFormula pattern={patternSummary.mainPattern} />
-            {patternSummary.mainSkeleton.length > 0 ? (
-              <span className="pattern-skeleton">{patternSummary.mainSkeleton}</span>
-            ) : null}
-          </div>
-          {patternSummary.clauses.length > 0 ? (
-            <button
-              type="button"
-              className="pattern-toggle-btn"
-              data-action="toggle-pattern-clauses"
-              aria-expanded={!patternClausesCollapsed}
-              onClick={() => setPatternClausesCollapsed((prev) => !prev)}
-            >
-              {patternClausesCollapsed
-                ? `展开 ${patternSummary.clauses.length} 个从句`
-                : "收起从句"}
-            </button>
-          ) : null}
-        </div>
-        {patternSummary.clauses.length > 0 && !patternClausesCollapsed ? (
-          <div className="pattern-clauses">
-            {patternSummary.clauses.map((clause, idx) => {
-              const isLast = idx === patternSummary.clauses.length - 1;
-              const isHighlighted = highlightedClauseId === clause.clauseId;
-              const isRowDimmed = isClauseFolded(card, clause.clauseId, foldedClauses);
-              return (
-                <button
-                  key={clause.clauseId}
-                  type="button"
-                  className={`pattern-clause-row${isRowDimmed ? " dimmed" : ""}${isHighlighted ? " active" : ""}`}
-                  data-pattern-clause={clause.clauseId}
-                  aria-pressed={isHighlighted}
-                  style={
-                    clause.depth > 1
-                      ? { paddingLeft: `${Math.min(clause.depth - 1, 4) * 14 + 6}px` }
-                      : undefined
-                  }
-                  onClick={() => handleSelectPatternClause(clause.clauseId)}
-                >
-                  <span className="pattern-tree-branch" aria-hidden="true">
-                    {clause.depth > 1 || isLast ? "└─" : "├─"}
-                  </span>
-                  <span className="pattern-clause-badge">{clause.badge}</span>
-                  <PatternFormula pattern={clause.pattern} />
-                  {clause.skeleton.length > 0 ? (
-                    <span className="pattern-skeleton">{clause.skeleton}</span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-      </section>
+      <DualParseBanner
+        card={card}
+        parseMode={effectiveMode}
+        alternativeState={alternativeState}
+        onGenerateAlternative={onGenerateAlternative}
+      />
 
-      <div className="translation-box">{card.meaning}</div>
+      <PatternPanel
+        card={displayCard}
+        patternSummary={patternSummary}
+        foldedClauses={foldedClauses}
+        highlightedClauseId={highlightedClauseId}
+        collapsed={patternClausesCollapsed}
+        onToggleCollapsed={() => setPatternClausesCollapsed((prev) => !prev)}
+        onSelectClause={handleSelectPatternClause}
+      />
+
+      <div className="translation-box">{displayCard.meaning}</div>
 
       <div className="inspector-box">
         <div className="inspector-head">
           <span>{activeNote ? `成分说明 · ${activeNote.title}` : "结构要点"}</span>
-          {card.bookRef ? (
+          {displayCard.bookRef ? (
             <span className="book-chip">
-              {card.bookRef.chapter} · {card.bookRef.section}
+              {displayCard.bookRef.chapter} · {displayCard.bookRef.section}
             </span>
           ) : null}
         </div>
-        <div>{activeNote ? activeNote.note : card.recombination}</div>
-        {card.caveatNote ? <div className="usage-note-strip">{card.caveatNote}</div> : null}
+        <div>{activeNote ? activeNote.note : displayCard.recombination}</div>
+        {displayCard.caveatNote ? <div className="usage-note-strip">{displayCard.caveatNote}</div> : null}
       </div>
     </article>
   );
@@ -1007,6 +762,11 @@ export function UnifiedCard({
   theme = DEFAULT_THEME,
   compact = false,
   onSpeak,
+  parseMode,
+  onParseModeChange,
+  alternativeState,
+  onGenerateAlternative,
+  onCancelAlternative,
 }: UnifiedCardProps) {
   switch (card.kind) {
     case "structured":
@@ -1016,6 +776,11 @@ export function UnifiedCard({
           theme={theme}
           compact={compact}
           onSpeak={onSpeak}
+          parseMode={parseMode}
+          onParseModeChange={onParseModeChange}
+          alternativeState={alternativeState}
+          onGenerateAlternative={onGenerateAlternative}
+          onCancelAlternative={onCancelAlternative}
         />
       );
     case "fallback":

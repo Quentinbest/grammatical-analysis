@@ -11,6 +11,8 @@ import { buildWordLookupViewModel } from "../../domain/wordLookupViewModel.ts";
 import { type WordFollowupTransport, useWordFollowup } from "../../hooks/useWordFollowup.ts";
 import type { WordLookupState } from "../../hooks/useWordLookup.ts";
 import { ErrorBanner, openSettingsWindow } from "../ErrorBanner.tsx";
+import { AnkiSyncButton } from "../AnkiSyncButton.tsx";
+import { WordEncounterTimeline } from "../WordEncounterTimeline/WordEncounterTimeline.tsx";
 
 const INITIAL_EN_DEF_LIMIT = 2;
 const INITIAL_ZH_GROUP_LIMIT = 3;
@@ -124,8 +126,10 @@ export function WordPopoverContent({
     posGroups,
     inflections,
     prevLookupText,
+    prevLookupSentence,
     contextSegments,
   } = buildWordLookupViewModel(state);
+  const effectiveLookupCount = lookupCount ?? state.lookupCount;
 
   const allEnItems = posGroups.flatMap((group) =>
     group.enDefs.map((def) => ({ pos: group.pos, def })),
@@ -254,21 +258,17 @@ export function WordPopoverContent({
             title="朗读发音"
             onClick={() => onSpeak(state.word)}
           >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
               <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
             </svg>
           </button>
+          <AnkiSyncButton
+            word={state.word}
+            scopeKey={state.requestId}
+            disabled={state.llm.kind === "streaming"}
+            compact
+          />
         </div>
 
         {hasMetaDetails ? (
@@ -532,6 +532,19 @@ export function WordPopoverContent({
               </form>
             ) : null}
           </section>
+
+          {effectiveLookupCount !== null && effectiveLookupCount > 1 ? (
+            <WordEncounterTimeline
+              word={state.word}
+              lookupCount={effectiveLookupCount}
+              scopeKey={`${state.requestId}:${state.word.toLowerCase()}:${effectiveLookupCount}`}
+              isStreaming={state.llm.kind === "streaming"}
+              defaultExpanded={false}
+              fallbackSentence={prevLookupSentence}
+              compact
+              onAnalyzeSentence={onAnalyzeContextSentence}
+            />
+          ) : null}
 
           {!offlineEntry ? (
             dictStatus.kind === "downloading" ? (

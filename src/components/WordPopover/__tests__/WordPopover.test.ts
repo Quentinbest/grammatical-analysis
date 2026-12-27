@@ -808,4 +808,149 @@ describe("WordPopover regressions", () => {
     });
     container.remove();
   });
+
+  it("defers claim_pending_deep_links(word-popover) until get_selected_provider_id settles and dispatches claimed lookup", async () => {
+    let resolveProvider!: (value: string | null) => void;
+    const providerPromise = new Promise<string | null>((resolve) => {
+      resolveProvider = resolve;
+    });
+
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_selected_provider_id") {
+        return providerPromise;
+      }
+      if (cmd === "claim_pending_deep_links") {
+        return Promise.resolve([
+          {
+            kind: "lookup",
+            payload: {
+              word: "sanction",
+              contextSentence: "The board refused to sanction the overrun.",
+              sourceApp: "PopClip",
+              cursor: { x: 120, y: 140 },
+              latencyMs: 0,
+            },
+          },
+        ]);
+      }
+      if (cmd === "run_word_lookup") {
+        return Promise.resolve(null);
+      }
+      return baseImpl(cmd, args);
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    expect(invokeMock).not.toHaveBeenCalledWith("claim_pending_deep_links", expect.anything());
+
+    resolveProvider("prov-persisted-wp");
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(invokeMock).toHaveBeenCalledWith("claim_pending_deep_links", {
+      windowLabel: "word-popover",
+    });
+
+    const lookupCall = invokeMock.mock.calls.find(([cmd]) => cmd === "run_word_lookup");
+    expect(lookupCall).toBeDefined();
+    expect(
+      (lookupCall![1] as { request: { word: string; providerId: string | null } }).request,
+    ).toMatchObject({
+      word: "sanction",
+      providerId: "prov-persisted-wp",
+    });
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("renders collapsed encounter timeline when lookupCount > 1 and syncs via AnkiSyncButton", async () => {
+    const baseImpl = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "list_imported_dictionaries") return [];
+      if (cmd === "run_word_lookup") {
+        const channel = (args as { channel?: { onmessage?: ((event: unknown) => void) | null } })
+          ?.channel;
+        channel?.onmessage?.({
+          kind: "offline-ready",
+          dictStatus: { kind: "ready", entryCount: 80000, sizeBytes: 1024 },
+          outcome: { kind: "not-found" },
+          lookupCount: 3,
+          previousLookup: {
+            sourceApp: "Notes",
+            lastSeenAt: Date.now() - 60_000,
+            sourceSentence: "Earlier grim sentence.",
+          },
+          llmSkipped: false,
+        });
+        channel?.onmessage?.({
+          kind: "completed",
+          rawJson: JSON.stringify({
+            word: "grim",
+            lemma: "grim",
+            pos: "adj.",
+            context_meaning: "严峻的",
+            note: "神情凝重",
+          }),
+          latencyMs: 25,
+          cached: false,
+          modelLabel: "gpt-4.1-mini",
+        });
+        return null;
+      }
+      if (cmd === "sync_words_to_ankiconnect") {
+        return { added: 1, updated: 0, skipped: 0, failed: 0, errors: [] };
+      }
+      return baseImpl(cmd, args);
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    act(() => {
+      emitEvent("selection://word-lookup", {
+        word: "grim",
+        contextSentence: "She took in his grim expression.",
+        sourceApp: "Safari",
+      });
+    });
+    await flushMicrotasks();
+
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="word-encounter-toggle"]');
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle?.textContent).toContain("已遇 3 次 · 展开时间线");
+
+    const syncBtn = container.querySelector<HTMLButtonElement>('[data-testid="anki-quick-sync-btn"]');
+    expect(syncBtn).not.toBeNull();
+    expect(syncBtn?.disabled).toBe(false);
+    await act(async () => {
+      syncBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(invokeMock).toHaveBeenCalledWith("sync_words_to_ankiconnect", {
+      scope: { kind: "words", words: ["grim"] },
+    });
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });
