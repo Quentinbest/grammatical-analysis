@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { MdictEntryView } from "../components/MdictEntryView/index.ts";
 import type { WordDictTabItem } from "../components/WordLookupCard/index.ts";
 import type { CardTheme } from "../domain/themes.ts";
@@ -98,6 +98,11 @@ export interface UseExtraDictTabsArgs {
   readonly onNavigateWord: (nextWord: string) => void;
 }
 
+type MdxCacheEntry =
+  | { readonly kind: "hit"; readonly entry: MdictEntryPayload }
+  | { readonly kind: "miss" }
+  | { readonly kind: "error"; readonly message: string };
+
 export function useExtraDictTabs({
   word,
   theme,
@@ -106,11 +111,13 @@ export function useExtraDictTabs({
   const [importedDicts, setImportedDicts] = useState<readonly ImportedDictRecord[]>([]);
   const [kaikkiStatus, setKaikkiStatus] = useState<DictStatus>({ kind: "missing" });
   const [activeTabId, setActiveTabId] = useState("ecdict");
-  const [mdxCache, setMdxCache] = useState<Readonly<Record<string, MdictEntryPayload | null>>>({});
+  const [mdxCache, setMdxCache] = useState<Readonly<Record<string, MdxCacheEntry>>>({});
   const [kaikkiCache, setKaikkiCache] = useState<Readonly<Record<string, KaikkiDictEntry | null>>>(
     {},
   );
   const [loadingTabKey, setLoadingTabKey] = useState<string | null>(null);
+  const catalogEpochRef = useRef(0);
+  const inFlightMdxKeysRef = useRef<Set<string>>(new Set());
 
   const refreshDictionaries = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -121,8 +128,18 @@ export function useExtraDictTabs({
         invoke<ImportedDictRecord[]>("list_imported_dictionaries"),
         invoke<DictStatus>("get_kaikki_status"),
       ]);
-      setImportedDicts(dicts.filter((d) => d.enabled));
+      const enabledDicts = dicts.filter((d) => d.enabled);
+      setImportedDicts(enabledDicts);
       setKaikkiStatus(kStatus);
+      setActiveTabId((cur) => {
+        if (cur.startsWith("mdx:")) {
+          const dictId = cur.slice("mdx:".length);
+          if (!enabledDicts.some((d) => d.id === dictId)) {
+            return "ecdict";
+          }
+        }
+        return cur;
+      });
     } catch {}
   }, []);
 
@@ -134,9 +151,16 @@ export function useExtraDictTabs({
     let active = true;
     let unlisten: (() => void) | null = null;
     void listen("dict://catalog-updated", () => {
-      if (active) {
-        void refreshDictionaries();
+      if (!active) {
+        return;
       }
+      catalogEpochRef.current += 1;
+      inFlightMdxKeysRef.current.clear();
+      void refreshDictionaries().finally(() => {
+        if (active) {
+          setMdxCache({});
+        }
+      });
     }).then((fn) => {
       if (active) {
         unlisten = fn;
@@ -151,7 +175,7 @@ export function useExtraDictTabs({
   }, [refreshDictionaries]);
 
   const loadTabContent = useCallback(
-    async (tabId: string, targetWord: string) => {
+    async (tabId: string, targetWord: string, forceRetry = false) => {
       if (!isTauriRuntime() || !targetWord.trim()) {
         return;
       }
@@ -175,20 +199,38 @@ export function useExtraDictTabs({
       }
 
       if (tabId.startsWith("mdx:")) {
-        if (cacheKey in mdxCache) {
+        const existing = mdxCache[cacheKey];
+        if (existing && (existing.kind !== "error" || !forceRetry)) {
+          return;
+        }
+        if (inFlightMdxKeysRef.current.has(cacheKey)) {
           return;
         }
         const dictId = tabId.slice("mdx:".length);
+        const epoch = catalogEpochRef.current;
+        inFlightMdxKeysRef.current.add(cacheKey);
         setLoadingTabKey(cacheKey);
         try {
           const hit = await invoke<MdictEntryPayload | null>("lookup_mdx_entry", {
             dictId,
             word: targetWord,
           });
-          setMdxCache((prev) => ({ ...prev, [cacheKey]: hit }));
-        } catch {
-          setMdxCache((prev) => ({ ...prev, [cacheKey]: null }));
+          if (catalogEpochRef.current !== epoch) {
+            return;
+          }
+          setMdxCache((prev) => ({
+            ...prev,
+            [cacheKey]: hit ? { kind: "hit", entry: hit } : { kind: "miss" },
+          }));
+        } catch (err) {
+          if (catalogEpochRef.current !== epoch) {
+            return;
+          }
+          const message =
+            typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+          setMdxCache((prev) => ({ ...prev, [cacheKey]: { kind: "error", message } }));
         } finally {
+          inFlightMdxKeysRef.current.delete(cacheKey);
           setLoadingTabKey((cur) => (cur === cacheKey ? null : cur));
         }
       }
@@ -214,7 +256,7 @@ export function useExtraDictTabs({
     (tabId: string) => {
       setActiveTabId(tabId);
       if (word && tabId !== "ecdict") {
-        void loadTabContent(tabId, word);
+        void loadTabContent(tabId, word, true);
       }
     },
     [loadTabContent, word],
@@ -259,14 +301,21 @@ export function useExtraDictTabs({
         );
       }
       if (tabId.startsWith("mdx:")) {
-        const entry = mdxCache[cacheKey];
-        if (!entry) {
+        const cached = mdxCache[cacheKey];
+        if (!cached || cached.kind === "miss") {
           return <p className="word-offline-empty">该 .mdx 词典未收录此词条。</p>;
+        }
+        if (cached.kind === "error") {
+          return (
+            <p className="word-offline-empty" role="alert">
+              词典加载失败：{cached.message}（若文件已移动或删除，请在设置 → 词典与隐私中移除后重新导入。）
+            </p>
+          );
         }
         return (
           <MdictEntryView
-            dictId={entry.dictId}
-            html={entry.html}
+            dictId={cached.entry.dictId}
+            html={cached.entry.html}
             theme={theme}
             onNavigateEntry={onNavigateWord}
           />
