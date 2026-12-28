@@ -116,8 +116,11 @@ function checkThemeAndTokenParity() {
 
   const tokensCss = readText("src/styles/tokens.css");
   const allCssFiles = walkFiles("src", (p) => p.endsWith(".css"));
-  const cardTsx = readText("src/components/UnifiedCard/UnifiedCard.tsx");
-  const cssCorpus = [...allCssFiles.map((relPath) => readText(relPath)), cardTsx].join("\n");
+  const allTsxFiles = walkFiles("src", (p) => p.endsWith(".tsx"));
+  const cssCorpus = [
+    ...allCssFiles.map((relPath) => readText(relPath)),
+    ...allTsxFiles.map((relPath) => readText(relPath)),
+  ].join("\n");
   const usedVars = new Set([...cssCorpus.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]));
 
   const sharedVars = new Set(["--font-ui", "--font-sent", "--font-mono"]);
