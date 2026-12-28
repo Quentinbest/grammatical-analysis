@@ -8,6 +8,7 @@ pub mod logging;
 pub mod os;
 pub mod retrieval;
 pub mod storage;
+pub mod update_check;
 pub mod word_lookup;
 
 use std::sync::Arc;
@@ -497,6 +498,7 @@ pub fn run() {
             commands::get_onboarding_readiness,
             commands::speak_text,
             commands::stop_speaking,
+            commands::check_latest_release,
             commands::claim_pending_deep_links,
         ])
         .build(tauri::generate_context!())

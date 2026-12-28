@@ -2,6 +2,8 @@
 
 Run `pnpm check` and `cargo test --offline --manifest-path src-tauri/Cargo.toml` before committing.
 
+Before proposing new features or architecture work, read [docs/non-goals.md](docs/non-goals.md). Near-term non-goals are Windows/Linux ports, Xapian or StarDict/DSL/ZIM dictionary suites, custom cloud sync backends or user accounts, and Mac App Store rewrites that drop `macOSPrivateApi: true`.
+
 ## Rules and enforcement
 
 | Rule | Enforced by |
