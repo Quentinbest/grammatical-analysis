@@ -25,8 +25,11 @@ cask "grammatical-analysis" do
 
   caveats <<~EOS
     Until a Developer ID certificate is provisioned, install or upgrade with:
-      brew install --cask --no-quarantine grammatical-analysis
-      brew upgrade --cask --no-quarantine grammatical-analysis
+      brew install --cask grammatical-analysis
+      brew upgrade --cask grammatical-analysis
+
+    If macOS Gatekeeper blocks the ad-hoc signed app on first launch, run:
+      xattr -dr com.apple.quarantine "/Applications/Grammatical Analysis.app"
 
     Ad-hoc signed builds change code signature hashes on each release.
     After upgrading, re-enable Grammatical Analysis under:
