@@ -1,5 +1,5 @@
 cask "grammatical-analysis" do
-  version "0.11.0"
+  version "0.12.0"
   sha256 :no_check
 
   url "https://github.com/Quentinbest/grammatical-analysis/releases/download/v#{version}/Grammatical.Analysis_#{version}_universal.dmg"
