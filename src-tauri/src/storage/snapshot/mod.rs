@@ -1,9 +1,10 @@
 mod io;
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,9 +13,11 @@ use crate::llm::validate_provider_base_url;
 
 use super::backup;
 use super::{
-    unix_timestamp_secs, FsrsCardState, HistoryEntry, ReviewLogEntry, Storage, StorageError,
-    WordLookupContextEntry, WordLookupEntry,
+    unix_timestamp_millis, unix_timestamp_secs, FsrsCardState, HistoryEntry, ReviewLogEntry,
+    Storage, StorageError, WordLookupContextEntry, WordLookupEntry,
 };
+
+static SNAPSHOT_EXPORT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
@@ -24,6 +27,7 @@ pub const NON_PORTABLE_PREFERENCE_KEYS: &[&str] = &[
     "secrets_migrated_v1",
     "migration_003_v030_backfill_done",
     "accessibility_prompted_version",
+    PREF_SNAPSHOT_DIR,
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -141,10 +145,22 @@ pub fn validate_snapshot(snapshot: &PortableSnapshot) -> Result<(), StorageError
             ));
         }
     }
+    for key in snapshot.preferences.keys() {
+        if key.trim().is_empty() {
+            return Err(StorageError::Validation(
+                "snapshot preference key cannot be empty".into(),
+            ));
+        }
+    }
     for entry in &snapshot.history {
         if entry.id.trim().is_empty() || entry.source_text.trim().is_empty() {
             return Err(StorageError::Validation(
                 "snapshot history entry has empty id or sourceText".into(),
+            ));
+        }
+        if entry.latency_ms > i64::MAX as u64 {
+            return Err(StorageError::Validation(
+                "snapshot history latencyMs exceeds i64::MAX".into(),
             ));
         }
     }
@@ -155,6 +171,16 @@ pub fn validate_snapshot(snapshot: &PortableSnapshot) -> Result<(), StorageError
         {
             return Err(StorageError::Validation(
                 "snapshot wordLookup has empty id, word, or wordLower".into(),
+            ));
+        }
+        if word.word_lower != word.word_lower.trim().to_ascii_lowercase() {
+            return Err(StorageError::Validation(
+                "snapshot wordLookup wordLower must be trimmed lowercase".into(),
+            ));
+        }
+        if word.lookup_count > i64::MAX as u64 {
+            return Err(StorageError::Validation(
+                "snapshot wordLookup lookupCount exceeds i64::MAX".into(),
             ));
         }
     }
@@ -168,14 +194,27 @@ pub fn validate_snapshot(snapshot: &PortableSnapshot) -> Result<(), StorageError
                 "snapshot wordLookupContext has empty required fields".into(),
             ));
         }
+        if ctx.word_lower != ctx.word_lower.trim().to_ascii_lowercase() {
+            return Err(StorageError::Validation(
+                "snapshot wordLookupContext wordLower must be trimmed lowercase".into(),
+            ));
+        }
+        if ctx.seen_count > i64::MAX as u64 {
+            return Err(StorageError::Validation(
+                "snapshot wordLookupContext seenCount exceeds i64::MAX".into(),
+            ));
+        }
     }
     for card in &snapshot.fsrs_state {
         if card.card_id.trim().is_empty()
             || !card.stability.is_finite()
             || !card.difficulty.is_finite()
+            || card.reps > i64::MAX as u64
+            || card.lapses > i64::MAX as u64
         {
             return Err(StorageError::Validation(
-                "snapshot fsrsState has invalid cardId or non-finite numbers".into(),
+                "snapshot fsrsState has invalid cardId, non-finite numbers, or out-of-range counts"
+                    .into(),
             ));
         }
     }
@@ -271,20 +310,21 @@ impl Storage {
         let snapshot = self.build_portable_snapshot(app_version)?;
         let counts = snapshot_counts(&snapshot);
         fs::create_dir_all(dir)?;
-        let file_name = format!(
-            "grammatical-analysis-snapshot-{}.json",
-            snapshot.exported_at_unix_secs
-        );
+        let ts_ms = unix_timestamp_millis();
+        let seq = SNAPSHOT_EXPORT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let file_name = format!("grammatical-analysis-snapshot-{ts_ms}-{seq:04}.json");
         let dest_path = dir.join(file_name);
         let tmp_path = dir.join(format!(
-            ".grammatical-analysis-snapshot-{}.json.tmp",
-            snapshot.exported_at_unix_secs
+            ".grammatical-analysis-snapshot-{ts_ms}-{seq:04}.json.tmp"
         ));
 
         let payload = serde_json::to_vec_pretty(&snapshot)
             .map_err(|e| StorageError::Validation(format!("serialize snapshot failed: {e}")))?;
         {
-            let mut file = File::create(&tmp_path)?;
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
             file.write_all(&payload)?;
             file.sync_all()?;
         }
@@ -298,20 +338,40 @@ impl Storage {
         mode: SnapshotImportMode,
         rollback_dir: Option<&Path>,
     ) -> Result<SnapshotImportResult, StorageError> {
-        if !source_path.exists() {
+        let meta = fs::metadata(source_path).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                StorageError::Validation(format!(
+                    "snapshot file not found: {}",
+                    source_path.display()
+                ))
+            } else {
+                StorageError::Io(err)
+            }
+        })?;
+        if !meta.is_file() {
             return Err(StorageError::Validation(format!(
-                "snapshot file not found: {}",
+                "snapshot path must be a regular file: {}",
                 source_path.display()
             )));
         }
-        let meta = fs::metadata(source_path)?;
         if meta.len() > MAX_SNAPSHOT_BYTES {
             return Err(StorageError::Validation(format!(
                 "snapshot file exceeds maximum allowed size ({} bytes)",
                 MAX_SNAPSHOT_BYTES
             )));
         }
-        let raw = fs::read_to_string(source_path)?;
+        let file = File::open(source_path)?;
+        let mut raw_bytes = Vec::new();
+        file.take(MAX_SNAPSHOT_BYTES + 1)
+            .read_to_end(&mut raw_bytes)?;
+        if raw_bytes.len() as u64 > MAX_SNAPSHOT_BYTES {
+            return Err(StorageError::Validation(format!(
+                "snapshot file exceeds maximum allowed size ({} bytes)",
+                MAX_SNAPSHOT_BYTES
+            )));
+        }
+        let raw = String::from_utf8(raw_bytes)
+            .map_err(|e| StorageError::Validation(format!("snapshot file is not valid UTF-8: {e}")))?;
         let snapshot: PortableSnapshot = serde_json::from_str(&raw)
             .map_err(|e| StorageError::Validation(format!("invalid snapshot JSON: {e}")))?;
         validate_snapshot(&snapshot)?;

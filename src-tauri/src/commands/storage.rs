@@ -296,13 +296,12 @@ pub fn restore_database(
     if let Err(err) = state.mdict.load_from_storage(&state.storage) {
         tracing::warn!(error = %err, "failed to reload mdict registry after database restore");
     }
-    let blacklist = state
-        .storage
-        .get_preference(PREF_PRIVACY_BLACKLIST_APPS)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .unwrap_or_default();
+    let blacklist = state.storage.get_privacy_blacklist().unwrap_or_else(|_| {
+        crate::storage::DEFAULT_PRIVACY_BLACKLIST_APPS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    });
     assistant.set_privacy_blacklist(&blacklist);
     let _ = app.emit("settings://data-updated", serde_json::json!({ "source": "restore" }));
     let _ = app.emit("preferences://updated", serde_json::json!({ "source": "restore" }));
@@ -396,13 +395,12 @@ pub fn import_json_snapshot(
             rollback_dir.as_deref(),
         )
         .map_err(|e| e.to_string())?;
-    let blacklist = state
-        .storage
-        .get_preference(PREF_PRIVACY_BLACKLIST_APPS)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .unwrap_or_default();
+    let blacklist = state.storage.get_privacy_blacklist().unwrap_or_else(|_| {
+        crate::storage::DEFAULT_PRIVACY_BLACKLIST_APPS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    });
     assistant.set_privacy_blacklist(&blacklist);
     let _ = app.emit(
         "settings://data-updated",

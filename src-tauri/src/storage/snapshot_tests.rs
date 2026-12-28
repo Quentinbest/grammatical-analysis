@@ -177,3 +177,170 @@ fn validate_snapshot_rejects_future_schema_and_unsafe_provider_urls() {
     });
     assert!(validate_snapshot(&bad_version).is_err());
 }
+
+#[test]
+fn merge_handles_id_collisions_and_preserves_non_empty_local_metadata() {
+    let dir = temp_test_dir("merge-collisions");
+    let dst = Storage::open_in_memory().expect("open dst");
+    let local_word = dst
+        .record_word_lookup(&WordLookupInput {
+            word: "sanction".into(),
+            lemma: "sanction".into(),
+            context_note: "批准".into(),
+            source_sentence: Some("The board refused to sanction the overrun.".into()),
+            source_app: "Safari".into(),
+        })
+        .unwrap();
+
+    let snapshot = PortableSnapshot {
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
+        app_version: "0.11.0".into(),
+        exported_at_unix_secs: 1_700_000_000,
+        providers: vec![],
+        custom_actions: vec![],
+        preferences: Default::default(),
+        history: vec![],
+        word_lookups: vec![
+            crate::storage::WordLookupEntry {
+                id: local_word.id.clone(),
+                word: "ephemeral".into(),
+                word_lower: "ephemeral".into(),
+                lemma: "ephemeral".into(),
+                context_note: "短暂的".into(),
+                source_sentence: Some("Fame is ephemeral.".into()),
+                source_app: "Notes".into(),
+                lookup_count: 1,
+                first_looked_up_at: 1_700_000_000_000,
+                last_looked_up_at: 1_700_000_000_000,
+            },
+            crate::storage::WordLookupEntry {
+                id: "wl-newer-blank".into(),
+                word: "sanction".into(),
+                word_lower: "sanction".into(),
+                lemma: String::new(),
+                context_note: String::new(),
+                source_sentence: None,
+                source_app: String::new(),
+                lookup_count: 3,
+                first_looked_up_at: local_word.first_looked_up_at,
+                last_looked_up_at: local_word.last_looked_up_at + 10_000,
+            },
+        ],
+        word_lookup_contexts: vec![],
+        fsrs_state: vec![],
+        review_logs: vec![],
+    };
+    let snap_path = dir.join("collision.json");
+    fs::write(&snap_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+
+    let res = dst
+        .import_json_snapshot_from_path(&snap_path, SnapshotImportMode::Merge, None)
+        .expect("merge import succeeds despite colliding id");
+    assert_eq!(res.applied.word_lookups, 2);
+
+    let words = dst.list_word_lookups(10, 0).unwrap();
+    assert_eq!(words.len(), 2);
+    let sanction = words.iter().find(|w| w.word_lower == "sanction").unwrap();
+    assert_eq!(sanction.context_note, "批准");
+    assert_eq!(sanction.lemma, "sanction");
+    assert_eq!(
+        sanction.source_sentence.as_deref(),
+        Some("The board refused to sanction the overrun.")
+    );
+    assert_eq!(sanction.lookup_count, 3);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_excludes_snapshot_dir_and_concurrent_exports_produce_unique_files() {
+    let dir = temp_test_dir("unique-exports");
+    let src = Storage::open_in_memory().expect("open src");
+    src.set_preference("snapshot_dir", "/Users/alice/private-snapshots")
+        .unwrap();
+
+    let (p1, _) = src.export_json_snapshot_to_dir(&dir, "0.11.0").unwrap();
+    let (p2, _) = src.export_json_snapshot_to_dir(&dir, "0.11.0").unwrap();
+    assert_ne!(p1, p2);
+    let raw = fs::read_to_string(&p1).unwrap();
+    assert!(!raw.contains("snapshot_dir"));
+    assert!(!raw.contains("/Users/alice/private-snapshots"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn validate_snapshot_rejects_unnormalized_word_lower_u64_overflow_empty_pref_and_non_file() {
+    let dir = temp_test_dir("validate-edges");
+    let storage = Storage::open_in_memory().expect("open storage");
+    assert!(storage
+        .import_json_snapshot_from_path(&dir, SnapshotImportMode::Merge, None)
+        .is_err());
+
+    let mut snap = PortableSnapshot {
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
+        app_version: "0.11.0".into(),
+        exported_at_unix_secs: 1_700_000_000,
+        providers: vec![],
+        custom_actions: vec![],
+        preferences: Default::default(),
+        history: vec![],
+        word_lookups: vec![],
+        word_lookup_contexts: vec![],
+        fsrs_state: vec![],
+        review_logs: vec![],
+    };
+    snap.preferences.insert("   ".into(), "bad".into());
+    assert!(validate_snapshot(&snap).is_err());
+    snap.preferences.clear();
+
+    snap.word_lookups.push(crate::storage::WordLookupEntry {
+        id: "wl-1".into(),
+        word: "Sanction".into(),
+        word_lower: " Sanction ".into(),
+        lemma: String::new(),
+        context_note: String::new(),
+        source_sentence: None,
+        source_app: String::new(),
+        lookup_count: 1,
+        first_looked_up_at: 1,
+        last_looked_up_at: 1,
+    });
+    assert!(validate_snapshot(&snap).is_err());
+
+    snap.word_lookups[0].word_lower = "sanction".into();
+    snap.word_lookups[0].lookup_count = u64::MAX;
+    assert!(validate_snapshot(&snap).is_err());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn replace_preserves_distinct_review_logs_with_same_timestamp_and_rating() {
+    let dir = temp_test_dir("replace-logs");
+    let src = Storage::open_in_memory().expect("open src");
+    src.record_word_lookup(&WordLookupInput {
+        word: "sanction".into(),
+        lemma: "sanction".into(),
+        context_note: "批准".into(),
+        source_sentence: Some("Sentence.".into()),
+        source_app: "Notes".into(),
+    })
+    .unwrap();
+    src.upsert_word_review_rating("sanction", FsrsRating::Good, 1_700_000_000_000)
+        .unwrap();
+    src.upsert_word_review_rating("sanction", FsrsRating::Good, 1_700_000_000_000)
+        .unwrap();
+
+    let (exported_path, counts) = src.export_json_snapshot_to_dir(&dir, "0.11.0").unwrap();
+    assert_eq!(counts.review_logs, 2);
+
+    let dst = Storage::open_in_memory().expect("open dst");
+    let res = dst
+        .import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Replace, None)
+        .unwrap();
+    assert_eq!(res.applied.review_logs, 2);
+    assert_eq!(res.skipped.review_logs, 0);
+
+    let _ = fs::remove_dir_all(&dir);
+}

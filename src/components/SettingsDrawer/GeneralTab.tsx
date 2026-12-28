@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { UI_COPY } from "../../domain/copy.ts";
 import {
   type TtsAccent,
@@ -77,14 +78,43 @@ export function GeneralTab({
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
       return;
     }
-    void invoke<Record<string, string>>("get_app_preferences")
-      .then((prefs) => {
-        const saved = prefs.ocr_hotkey?.trim();
-        if (saved) {
-          setOcrHotkey(saved);
+    let active = true;
+    const refreshOcrHotkey = () => {
+      void invoke<Record<string, string>>("get_app_preferences")
+        .then((prefs) => {
+          const saved = prefs.ocr_hotkey?.trim();
+          if (active && saved) {
+            setOcrHotkey(saved);
+          }
+        })
+        .catch(() => {});
+    };
+    refreshOcrHotkey();
+    let unlistenPrefs: (() => void) | null = null;
+    let unlistenData: (() => void) | null = null;
+    void listen("preferences://updated", () => refreshOcrHotkey())
+      .then((fn) => {
+        if (active) {
+          unlistenPrefs = fn;
+        } else {
+          fn();
         }
       })
       .catch(() => {});
+    void listen("settings://data-updated", () => refreshOcrHotkey())
+      .then((fn) => {
+        if (active) {
+          unlistenData = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlistenPrefs?.();
+      unlistenData?.();
+    };
   }, []);
   const [maintenanceStatus, setMaintenanceStatus] = useState<string | null>(null);
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);

@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::Ordering;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::domain::types::{CustomAction, ProviderConfig, RenderMode};
 use crate::storage::{
     unix_timestamp_secs, FsrsCardState, HistoryEntry, ReviewLogEntry, StorageError,
-    WordLookupContextEntry, WordLookupEntry,
+    WordLookupContextEntry, WordLookupEntry, CARD_ID_COUNTER,
 };
 
 use super::{
@@ -325,7 +326,8 @@ pub(super) fn apply_snapshot_tx(
              DELETE FROM app_preferences WHERE key NOT IN (
                'secrets_migrated_v1',
                'migration_003_v030_backfill_done',
-               'accessibility_prompted_version'
+               'accessibility_prompted_version',
+               'snapshot_dir'
              );",
         )?;
     }
@@ -417,13 +419,27 @@ pub(super) fn apply_snapshot_tx(
             .optional()?;
         match existing {
             None => {
+                let id_taken = conn
+                    .query_row(
+                        "SELECT 1 FROM word_lookups WHERE id = ?1 LIMIT 1",
+                        params![word.id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .is_some();
+                let resolved_id = if id_taken {
+                    let seq = CARD_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+                    format!("wl-import-{now}-{seq:06}")
+                } else {
+                    word.id.clone()
+                };
                 conn.execute(
                     "INSERT INTO word_lookups
                        (id, word, word_lower, lemma, context_note, source_sentence, source_app,
                         lookup_count, first_looked_up_at, last_looked_up_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
-                        word.id,
+                        resolved_id,
                         word.word,
                         word.word_lower,
                         word.lemma,
@@ -444,8 +460,16 @@ pub(super) fn apply_snapshot_tx(
                 if word.last_looked_up_at > cur_last {
                     conn.execute(
                         "UPDATE word_lookups
-                         SET word = ?2, lemma = ?3, context_note = ?4, source_sentence = ?5,
-                             source_app = ?6, lookup_count = ?7, first_looked_up_at = ?8,
+                         SET word = CASE WHEN trim(?2) != '' THEN ?2 ELSE word END,
+                             lemma = CASE WHEN trim(?3) != '' THEN ?3 ELSE lemma END,
+                             context_note = CASE WHEN trim(?4) != '' THEN ?4 ELSE context_note END,
+                             source_sentence = CASE
+                               WHEN ?5 IS NOT NULL AND trim(?5) != '' THEN ?5
+                               ELSE source_sentence
+                             END,
+                             source_app = CASE WHEN trim(?6) != '' THEN ?6 ELSE source_app END,
+                             lookup_count = ?7,
+                             first_looked_up_at = ?8,
                              last_looked_up_at = ?9
                          WHERE word_lower = ?1",
                         params![
@@ -501,13 +525,27 @@ pub(super) fn apply_snapshot_tx(
             .optional()?;
         match existing {
             None => {
+                let id_taken = conn
+                    .query_row(
+                        "SELECT 1 FROM word_lookup_contexts WHERE id = ?1 LIMIT 1",
+                        params![ctx.id],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()?
+                    .is_some();
+                let resolved_id = if id_taken {
+                    let seq = CARD_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+                    format!("wlc-import-{now}-{seq:06}")
+                } else {
+                    ctx.id.clone()
+                };
                 conn.execute(
                     "INSERT INTO word_lookup_contexts
                        (id, word_lower, context_hash, source_sentence, context_note, source_app,
                         seen_count, first_seen_at, last_seen_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![
-                        ctx.id,
+                        resolved_id,
                         ctx.word_lower,
                         ctx.context_hash,
                         ctx.source_sentence,
@@ -527,8 +565,12 @@ pub(super) fn apply_snapshot_tx(
                 if ctx.last_seen_at > cur_last {
                     conn.execute(
                         "UPDATE word_lookup_contexts
-                         SET source_sentence = ?3, context_note = ?4, source_app = ?5,
-                             seen_count = ?6, first_seen_at = ?7, last_seen_at = ?8
+                         SET source_sentence = CASE WHEN trim(?3) != '' THEN ?3 ELSE source_sentence END,
+                             context_note = CASE WHEN trim(?4) != '' THEN ?4 ELSE context_note END,
+                             source_app = CASE WHEN trim(?5) != '' THEN ?5 ELSE source_app END,
+                             seen_count = ?6,
+                             first_seen_at = ?7,
+                             last_seen_at = ?8
                          WHERE word_lower = ?1 AND context_hash = ?2",
                         params![
                             ctx.word_lower,
@@ -598,18 +640,20 @@ pub(super) fn apply_snapshot_tx(
     }
 
     for log in &snapshot.review_logs {
-        let exists: Option<i64> = conn
-            .query_row(
-                "SELECT 1 FROM review_logs
-                 WHERE card_id = ?1 AND reviewed_at = ?2 AND rating = ?3
-                 LIMIT 1",
-                params![log.card_id, log.reviewed_at, i64::from(log.rating)],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if exists.is_some() {
-            skipped.review_logs += 1;
-            continue;
+        if matches!(mode, SnapshotImportMode::Merge) {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM review_logs
+                     WHERE card_id = ?1 AND reviewed_at = ?2 AND rating = ?3
+                     LIMIT 1",
+                    params![log.card_id, log.reviewed_at, i64::from(log.rating)],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if exists.is_some() {
+                skipped.review_logs += 1;
+                continue;
+            }
         }
         conn.execute(
             "INSERT INTO review_logs
