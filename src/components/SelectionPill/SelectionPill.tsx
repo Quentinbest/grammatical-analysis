@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { UI_COPY } from "../../domain/copy.ts";
+import { probeNativeGlassSupport } from "../../domain/windowAppearance.ts";
 import type { SelectionMode } from "../../domain/wordLookup.ts";
 import "../../styles/tokens.css";
 
@@ -105,6 +106,10 @@ function parsePointerPayload(payload: unknown): PillPointerPayload | null {
 export function SelectionPill() {
   const [recommendedMode, setRecommendedMode] = useState<SelectionMode | null>(null);
   const [hoveredMode, setHoveredMode] = useState<SelectionMode | null>(null);
+
+  useEffect(() => {
+    void probeNativeGlassSupport();
+  }, []);
 
   const resetInteractionState = useCallback(() => {
     setHoveredMode(null);

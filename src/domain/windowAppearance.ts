@@ -167,6 +167,12 @@ let lastRequestedMaterial: WindowMaterial | null = null;
 let boundReducedTransparencyMql: MediaQueryList | null = null;
 let boundReducedTransparencyListener: (() => void) | null = null;
 let cachedNativeGlassSupport: boolean | null = null;
+let pendingNativeGlassProbe: Promise<boolean> | null = null;
+
+export function resetNativeGlassSupportCacheForTests(): void {
+  cachedNativeGlassSupport = null;
+  pendingNativeGlassProbe = null;
+}
 
 export async function probeNativeGlassSupport(): Promise<boolean> {
   if (!isTauriRuntime()) {
@@ -175,20 +181,28 @@ export async function probeNativeGlassSupport(): Promise<boolean> {
   if (cachedNativeGlassSupport !== null) {
     return cachedNativeGlassSupport;
   }
-  try {
-    const supported = await invoke<boolean>("supports_native_glass");
-    cachedNativeGlassSupport = supported !== false;
-  } catch {
-    cachedNativeGlassSupport = true;
+  if (pendingNativeGlassProbe !== null) {
+    return pendingNativeGlassProbe;
   }
-  if (!cachedNativeGlassSupport) {
-    applyDocumentWindowMaterial("solid", { persist: false });
-    const appWindow = currentTauriWindow();
-    if (appWindow) {
-      void appWindow.clearEffects().catch(() => {});
+  pendingNativeGlassProbe = (async () => {
+    try {
+      const supported = await invoke<boolean>("supports_native_glass");
+      cachedNativeGlassSupport = supported !== false;
+    } catch {
+      cachedNativeGlassSupport = true;
+    } finally {
+      pendingNativeGlassProbe = null;
     }
-  }
-  return cachedNativeGlassSupport;
+    if (!cachedNativeGlassSupport) {
+      applyDocumentWindowMaterial("solid", { persist: false });
+      const appWindow = currentTauriWindow();
+      if (appWindow) {
+        void appWindow.clearEffects().catch(() => {});
+      }
+    }
+    return cachedNativeGlassSupport;
+  })();
+  return pendingNativeGlassProbe;
 }
 
 function matchMediaSafe(query: string): MediaQueryList | null {
@@ -285,4 +299,7 @@ export function syncNativeWindowMaterial(material: WindowMaterial): void {
   lastRequestedMaterial = material;
   ensureReducedTransparencyListener();
   applyNativeMaterialEffect(material);
+  if (cachedNativeGlassSupport === null && isTauriRuntime()) {
+    void probeNativeGlassSupport();
+  }
 }

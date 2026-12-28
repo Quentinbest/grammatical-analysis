@@ -259,7 +259,7 @@ pub fn stop_speaking() -> Result<(), String> {
 
 #[tauri::command]
 pub fn supports_native_glass(app: AppHandle) -> bool {
-    cfg!(feature = "macos-glass") && app.config().app.macos_private_api
+    app.config().app.macos_private_api
 }
 
 #[tauri::command]
