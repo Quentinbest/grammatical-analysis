@@ -18,6 +18,7 @@ import {
   readStoredMainWindowSizePreset,
   readStoredTheme,
   readStoredWindowMaterial,
+  resetNativeGlassSupportCacheForTests,
   subscribeReducedTransparency,
   syncNativeWindowMaterial,
   syncNativeWindowTheme,
@@ -59,6 +60,7 @@ describe("windowAppearance", () => {
     });
     delete document.documentElement.dataset.cardTheme;
     delete document.documentElement.dataset.windowMaterial;
+    resetNativeGlassSupportCacheForTests();
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   });
 
@@ -187,6 +189,31 @@ describe("windowAppearance", () => {
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(undefined);
     syncNativeWindowMaterial("solid");
+    expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+      label: "main",
+      value: null,
+    });
+  });
+
+  it("locks window material to solid and clears effects when supports_native_glass returns false", async () => {
+    const invokeMock = vi.fn((cmd: string, _args?: Record<string, unknown>) => {
+      if (cmd === "supports_native_glass") {
+        return Promise.resolve(false);
+      }
+      return Promise.resolve(undefined);
+    });
+    Reflect.set(window, "__TAURI_INTERNALS__", {
+      invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+      metadata: {
+        currentWindow: { label: "main" },
+      },
+    });
+
+    applyDocumentWindowMaterial("popover", { persist: false });
+    syncNativeWindowMaterial("popover");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(document.documentElement.dataset.windowMaterial).toBe("solid");
     expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
       label: "main",
       value: null,

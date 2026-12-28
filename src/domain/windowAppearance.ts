@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Effect, EffectState, type Window, getCurrentWindow } from "@tauri-apps/api/window";
 import { type CardTheme, DEFAULT_THEME, getThemeDefinition, isCardTheme } from "./themes.ts";
 
@@ -165,6 +166,44 @@ const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 let lastRequestedMaterial: WindowMaterial | null = null;
 let boundReducedTransparencyMql: MediaQueryList | null = null;
 let boundReducedTransparencyListener: (() => void) | null = null;
+let cachedNativeGlassSupport: boolean | null = null;
+let pendingNativeGlassProbe: Promise<boolean> | null = null;
+
+export function resetNativeGlassSupportCacheForTests(): void {
+  cachedNativeGlassSupport = null;
+  pendingNativeGlassProbe = null;
+}
+
+export async function probeNativeGlassSupport(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return true;
+  }
+  if (cachedNativeGlassSupport !== null) {
+    return cachedNativeGlassSupport;
+  }
+  if (pendingNativeGlassProbe !== null) {
+    return pendingNativeGlassProbe;
+  }
+  pendingNativeGlassProbe = (async () => {
+    try {
+      const supported = await invoke<boolean>("supports_native_glass");
+      cachedNativeGlassSupport = supported !== false;
+    } catch {
+      cachedNativeGlassSupport = true;
+    } finally {
+      pendingNativeGlassProbe = null;
+    }
+    if (!cachedNativeGlassSupport) {
+      applyDocumentWindowMaterial("solid", { persist: false });
+      const appWindow = currentTauriWindow();
+      if (appWindow) {
+        void appWindow.clearEffects().catch(() => {});
+      }
+    }
+    return cachedNativeGlassSupport;
+  })();
+  return pendingNativeGlassProbe;
+}
 
 function matchMediaSafe(query: string): MediaQueryList | null {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -213,6 +252,11 @@ function applyNativeMaterialEffect(material: WindowMaterial): void {
   if (!appWindow) {
     return;
   }
+  if (cachedNativeGlassSupport === false) {
+    applyDocumentWindowMaterial("solid", { persist: false });
+    void appWindow.clearEffects().catch(() => {});
+    return;
+  }
   if (material === "solid" || prefersReducedTransparency()) {
     void appWindow.clearEffects().catch(() => {});
     return;
@@ -255,4 +299,7 @@ export function syncNativeWindowMaterial(material: WindowMaterial): void {
   lastRequestedMaterial = material;
   ensureReducedTransparencyListener();
   applyNativeMaterialEffect(material);
+  if (cachedNativeGlassSupport === null && isTauriRuntime()) {
+    void probeNativeGlassSupport();
+  }
 }

@@ -498,6 +498,7 @@ pub fn run() {
             commands::get_onboarding_readiness,
             commands::speak_text,
             commands::stop_speaking,
+            commands::supports_native_glass,
             commands::check_latest_release,
             commands::claim_pending_deep_links,
         ])

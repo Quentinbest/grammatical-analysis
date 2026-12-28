@@ -1,0 +1,69 @@
+{
+  "app": {
+    "macOSPrivateApi": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Grammatical Analysis",
+        "width": 680,
+        "height": 540,
+        "minWidth": 420,
+        "minHeight": 340,
+        "theme": "Dark",
+        "titleBarStyle": "Overlay",
+        "transparent": false,
+        "backgroundColor": "#10192a"
+      },
+      {
+        "label": "selection-pill",
+        "title": "Grammatical Analysis Selection",
+        "url": "index.html?view=selection-pill",
+        "width": 164,
+        "height": 38,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "backgroundColor": "#0f1218",
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "focus": false,
+        "shadow": false
+      },
+      {
+        "label": "word-popover",
+        "title": "Grammatical Analysis Lookup",
+        "url": "index.html?view=word-popover",
+        "width": 400,
+        "height": 260,
+        "minWidth": 340,
+        "minHeight": 200,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "backgroundColor": "#14171e",
+        "theme": "Dark",
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": true,
+        "focus": false,
+        "shadow": true
+      },
+      {
+        "label": "settings",
+        "title": "Settings — Grammatical Analysis",
+        "url": "index.html?view=settings",
+        "width": 640,
+        "height": 680,
+        "minWidth": 500,
+        "minHeight": 460,
+        "visible": false,
+        "resizable": true,
+        "theme": "Dark",
+        "titleBarStyle": "Overlay",
+        "transparent": false,
+        "backgroundColor": "#10192a"
+      }
+    ]
+  }
+}
