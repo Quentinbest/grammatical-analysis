@@ -25,7 +25,7 @@ export function FidelityWarningBanner({ card, onRepair }: FidelityWarningBannerP
         padding: "8px 12px",
         marginBottom: "10px",
         borderRadius: "8px",
-        border: "1px solid var(--border-subtle)",
+        border: "1px solid var(--caveat-bd)",
         background: "color-mix(in srgb, var(--accent-warn, #d97706) 12%, transparent)",
         fontSize: "12px",
       }}

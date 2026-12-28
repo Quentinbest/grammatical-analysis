@@ -116,8 +116,11 @@ function checkThemeAndTokenParity() {
 
   const tokensCss = readText("src/styles/tokens.css");
   const allCssFiles = walkFiles("src", (p) => p.endsWith(".css"));
-  const cardTsx = readText("src/components/UnifiedCard/UnifiedCard.tsx");
-  const cssCorpus = [...allCssFiles.map((relPath) => readText(relPath)), cardTsx].join("\n");
+  const allTsxFiles = walkFiles("src", (p) => p.endsWith(".tsx"));
+  const cssCorpus = [
+    ...allCssFiles.map((relPath) => readText(relPath)),
+    ...allTsxFiles.map((relPath) => readText(relPath)),
+  ].join("\n");
   const usedVars = new Set([...cssCorpus.matchAll(/var\((--[a-z0-9-]+)\)/g)].map((m) => m[1]));
 
   const sharedVars = new Set(["--font-ui", "--font-sent", "--font-mono"]);
@@ -337,11 +340,15 @@ function checkCrossWindowAndCancellationInvariants() {
     }
   }
 
-  for (const relPath of ["src/hooks/useWordFollowup.ts", "src/hooks/useWordLookup.ts"]) {
+  for (const relPath of [
+    "src/hooks/useWordFollowup.ts",
+    "src/hooks/useWordLookup.ts",
+    "src/hooks/useAlternativeParse.ts",
+  ]) {
     const src = readText(relPath);
-    if (/counterRef\s*=\s*useRef\s*\(\s*0\s*\)/.test(src)) {
+    if (/(?:counter|req(?:uest)?(?:Counter|Seq))Ref\s*=\s*useRef\s*\(\s*0\s*\)/i.test(src)) {
       errors.push(
-        `RequestId remount collision: ${relPath} uses per-instance counterRef = useRef(0), which collides with Rust PreCancelled tombstones on key={state.requestId} remounts. Use a module-level monotonic counter instead.`,
+        `RequestId remount collision: ${relPath} uses per-instance useRef(0), which collides with Rust PreCancelled tombstones on key={state.requestId} remounts. Use a module-level monotonic counter instead.`,
       );
     }
   }
@@ -562,7 +569,7 @@ function checkUnifiedZhCnAriaLabels() {
       }
       if (/[A-Za-z]/.test(label) && !/[\u4e00-\u9fff]/.test(label)) {
         errors.push(
-          `English-only aria-label regression: ${relPath} uses aria-label="${label}". Use unified zh-CN labels from UI_COPY.a11y in src/domain/uiCopy.ts instead.`,
+          `English-only aria-label regression: ${relPath} uses aria-label="${label}". Use unified zh-CN labels from UI_COPY.a11y in src/domain/copy.ts instead.`,
         );
       }
     }
@@ -573,6 +580,7 @@ function checkPromptGuardAndUrlSecurityInvariants() {
   for (const relPath of [
     "src-tauri/src/commands/analysis.rs",
     "src-tauri/src/commands/review.rs",
+    "src-tauri/src/retrieval/prompt_builder.rs",
   ]) {
     const src = readText(relPath);
     if (!src.includes("wrap_untrusted_text") || !src.includes("append_anti_injection_directive")) {
@@ -580,6 +588,20 @@ function checkPromptGuardAndUrlSecurityInvariants() {
         `Prompt-injection guardrail missing: ${relPath} must wrap untrusted input via wrap_untrusted_text and append_anti_injection_directive from src-tauri/src/llm/prompt_guard.rs.`,
       );
     }
+  }
+
+  const altCmdSrc = readText("src-tauri/src/commands/analysis_alt.rs");
+  if (!altCmdSrc.includes("build_alternative_parse_prompt")) {
+    errors.push(
+      `Prompt-injection guardrail missing: src-tauri/src/commands/analysis_alt.rs must build Pass 2 prompts via build_alternative_parse_prompt in src-tauri/src/retrieval/prompt_builder.rs.`,
+    );
+  }
+  const putAltIdx = altCmdSrc.indexOf("put_analysis_alternative(");
+  const validateAltIdx = altCmdSrc.lastIndexOf("is_valid_alternative_parse_json(", putAltIdx);
+  if (putAltIdx !== -1 && (validateAltIdx === -1 || putAltIdx - validateAltIdx > 300)) {
+    errors.push(
+      `Unvalidated LLM cache write: src-tauri/src/commands/analysis_alt.rs must validate Pass 2 JSON with is_valid_alternative_parse_json(...) immediately before calling put_analysis_alternative(...).`,
+    );
   }
 
   const wordLookupSrc = readText("src-tauri/src/word_lookup.rs");

@@ -103,8 +103,8 @@ export function OnboardingBanner({ onOpenSettings }: OnboardingBannerProps) {
         padding: "10px 12px",
         marginBottom: "10px",
         borderRadius: "10px",
-        border: "1px solid var(--border-subtle)",
-        background: "var(--surface-elevated)",
+        border: "1px solid var(--card-bd)",
+        background: "var(--card-bg)",
         fontSize: "12px",
       }}
     >
