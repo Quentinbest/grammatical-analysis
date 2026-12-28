@@ -114,6 +114,33 @@ function checkThemeAndTokenParity() {
     }
   }
 
+  const opaqueConfPath = path.join(root, "src-tauri/tauri.opaque.conf.json");
+  if (fs.existsSync(opaqueConfPath)) {
+    const opaqueConf = JSON.parse(readText("src-tauri/tauri.opaque.conf.json"));
+    if (opaqueConf.app?.macOSPrivateApi !== false) {
+      errors.push("src-tauri/tauri.opaque.conf.json must set app.macOSPrivateApi to false.");
+    }
+    const opaqueWindows = opaqueConf.app?.windows ?? [];
+    for (const label of ["main", "selection-pill", "word-popover", "settings"]) {
+      const win = opaqueWindows.find((entry) => entry.label === label);
+      if (!win) {
+        errors.push(`src-tauri/tauri.opaque.conf.json is missing the "${label}" window definition.`);
+        continue;
+      }
+      if (win.transparent !== false) {
+        errors.push(`src-tauri/tauri.opaque.conf.json "${label}" window must set "transparent": false.`);
+      }
+      if (win.windowEffects !== undefined) {
+        errors.push(`src-tauri/tauri.opaque.conf.json "${label}" window must omit windowEffects.`);
+      }
+      if ((label === "main" || label === "settings") && win.backgroundColor !== defaultDef.solidBackground) {
+        errors.push(
+          `src-tauri/tauri.opaque.conf.json "${label}" backgroundColor="${win.backgroundColor ?? "<missing>"}" does not match DEFAULT_THEME solidBackground="${defaultDef.solidBackground}".`,
+        );
+      }
+    }
+  }
+
   const tokensCss = readText("src/styles/tokens.css");
   const allCssFiles = walkFiles("src", (p) => p.endsWith(".css"));
   const allTsxFiles = walkFiles("src", (p) => p.endsWith(".tsx"));

@@ -258,6 +258,11 @@ pub fn stop_speaking() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn supports_native_glass(app: AppHandle) -> bool {
+    cfg!(feature = "macos-glass") && app.config().app.macos_private_api
+}
+
+#[tauri::command]
 pub async fn check_latest_release() -> Result<crate::update_check::ReleaseCheckResult, String> {
     crate::update_check::fetch_latest_release(env!("CARGO_PKG_VERSION")).await
 }

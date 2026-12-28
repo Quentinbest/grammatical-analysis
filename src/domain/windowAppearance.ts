@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Effect, EffectState, type Window, getCurrentWindow } from "@tauri-apps/api/window";
 import { type CardTheme, DEFAULT_THEME, getThemeDefinition, isCardTheme } from "./themes.ts";
 
@@ -165,6 +166,30 @@ const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 let lastRequestedMaterial: WindowMaterial | null = null;
 let boundReducedTransparencyMql: MediaQueryList | null = null;
 let boundReducedTransparencyListener: (() => void) | null = null;
+let cachedNativeGlassSupport: boolean | null = null;
+
+export async function probeNativeGlassSupport(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return true;
+  }
+  if (cachedNativeGlassSupport !== null) {
+    return cachedNativeGlassSupport;
+  }
+  try {
+    const supported = await invoke<boolean>("supports_native_glass");
+    cachedNativeGlassSupport = supported !== false;
+  } catch {
+    cachedNativeGlassSupport = true;
+  }
+  if (!cachedNativeGlassSupport) {
+    applyDocumentWindowMaterial("solid", { persist: false });
+    const appWindow = currentTauriWindow();
+    if (appWindow) {
+      void appWindow.clearEffects().catch(() => {});
+    }
+  }
+  return cachedNativeGlassSupport;
+}
 
 function matchMediaSafe(query: string): MediaQueryList | null {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -211,6 +236,11 @@ export function subscribeReducedTransparency(onChange: (reduced: boolean) => voi
 function applyNativeMaterialEffect(material: WindowMaterial): void {
   const appWindow = currentTauriWindow();
   if (!appWindow) {
+    return;
+  }
+  if (cachedNativeGlassSupport === false) {
+    applyDocumentWindowMaterial("solid", { persist: false });
+    void appWindow.clearEffects().catch(() => {});
     return;
   }
   if (material === "solid" || prefersReducedTransparency()) {

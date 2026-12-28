@@ -14,6 +14,7 @@ import {
   type MainWindowSizePreset,
   type WindowMaterial,
   isWindowMaterial,
+  probeNativeGlassSupport,
 } from "../../domain/windowAppearance.ts";
 
 export interface GeneralTabProps {
@@ -81,10 +82,17 @@ export function GeneralTab({
   onSelectMainWindowSizePreset,
   lastFailingSentence,
 }: GeneralTabProps) {
-  const glassEnabled = windowMaterial !== "solid";
+  const [nativeGlassSupported, setNativeGlassSupported] = useState(true);
+  const glassEnabled = nativeGlassSupported && windowMaterial !== "solid";
   const [ttsAccent, setTtsAccent] = useState<TtsAccent>(readStoredTtsAccent);
   const [ocrHotkey, setOcrHotkey] = useState("Alt+S");
   const [includeFailingSentence, setIncludeFailingSentence] = useState(false);
+
+  useEffect(() => {
+    void probeNativeGlassSupport().then((supported) => {
+      setNativeGlassSupported(supported);
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
@@ -242,10 +250,12 @@ export function GeneralTab({
         <div className="drawer-assistant-info">
           <span className="drawer-assistant-title">{UI_COPY.frostedGlassTitle}</span>
           <span className="drawer-assistant-desc">
-            {glassEnabled
-              ? (GLASS_WINDOW_MATERIALS.find((entry) => entry.id === windowMaterial)?.description ??
-                "macOS 原生毛玻璃材质")
-              : "已关闭毛玻璃，使用纯色背景"}
+            {!nativeGlassSupported
+              ? "当前为不透明兼容构建（已关闭 macOS 私有透明 API）"
+              : glassEnabled
+                ? (GLASS_WINDOW_MATERIALS.find((entry) => entry.id === windowMaterial)?.description ??
+                  "macOS 原生毛玻璃材质")
+                : "已关闭毛玻璃，使用纯色背景"}
           </span>
         </div>
         <div className="drawer-appearance-controls">
@@ -272,6 +282,7 @@ export function GeneralTab({
             role="switch"
             aria-checked={glassEnabled}
             aria-label={UI_COPY.a11y.frostedGlassWindow}
+            disabled={!nativeGlassSupported}
             className={`app-btn${glassEnabled ? " primary" : ""}`}
             onClick={() => onChangeWindowMaterial?.(glassEnabled ? "solid" : lastGlassMaterial)}
           >

@@ -30,3 +30,9 @@ jobs:
         with:
           workspaces: src-tauri
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Verify opaque fallback build without macos-private-api
+        shell: bash
+        run: |
+          trap 'git checkout -- src-tauri/Cargo.toml' EXIT
+          node -e 'const fs=require("fs"); const p="src-tauri/Cargo.toml"; fs.writeFileSync(p, fs.readFileSync(p,"utf8").replace(", \"macos-private-api\"", ""));'
+          TAURI_CONFIG="$(cat src-tauri/tauri.opaque.conf.json)" cargo check --no-default-features --manifest-path src-tauri/Cargo.toml
