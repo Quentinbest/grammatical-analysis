@@ -308,7 +308,10 @@ describe("Tier 2 Frontend & IPC Adversary Repros", () => {
     });
     await flushMicrotasks();
 
-    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const diagnosticsLabel = Array.from(container.querySelectorAll("label")).find((l) =>
+      l.textContent?.includes("附带最近一次失败的句子"),
+    );
+    const checkbox = diagnosticsLabel?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? null;
     expect(checkbox).not.toBeNull();
     await act(async () => {
       checkbox?.click();

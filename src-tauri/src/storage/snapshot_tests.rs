@@ -1,0 +1,179 @@
+use std::fs;
+use std::path::PathBuf;
+
+use crate::domain::types::ProviderConfig;
+use crate::storage::fsrs::FsrsRating;
+use crate::storage::snapshot::{
+    validate_snapshot, PortableSnapshot, SnapshotImportMode, NON_PORTABLE_PREFERENCE_KEYS,
+    SNAPSHOT_SCHEMA_VERSION,
+};
+use crate::storage::{HistoryEntryInput, Storage, WordLookupInput};
+
+fn temp_test_dir(tag: &str) -> PathBuf {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("ga-snapshot-test-{tag}-{ts}"));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn export_excludes_non_portable_prefs_and_merge_import_is_idempotent() {
+    let dir = temp_test_dir("idempotent");
+    let src = Storage::open_in_memory().expect("open src");
+    src.set_preference("secrets_migrated_v1", "1").unwrap();
+    src.set_preference("accessibility_prompted_version", "0.11.0")
+        .unwrap();
+    src.set_preference("ankiconnect_deck", "MyDeck").unwrap();
+
+    src.save_history(&HistoryEntryInput {
+        source_text: "The light that slips through the trees turns the river gold.".into(),
+        provider_id: "prov-ollama".into(),
+        action_id: "act-grammar".into(),
+        raw_json: r#"{"meaning":"光把河水染成金色"}"#.into(),
+        latency_ms: 420,
+    })
+    .unwrap();
+
+    src.record_word_lookup(&WordLookupInput {
+        word: "sanction".into(),
+        lemma: "sanction".into(),
+        context_note: "批准".into(),
+        source_sentence: Some("The board refused to sanction the overrun.".into()),
+        source_app: "Safari".into(),
+    })
+    .unwrap();
+    src.record_word_lookup(&WordLookupInput {
+        word: "sanction".into(),
+        lemma: "sanction".into(),
+        context_note: "批准".into(),
+        source_sentence: Some("The board refused to sanction the overrun.".into()),
+        source_app: "Safari".into(),
+    })
+    .unwrap();
+    src.upsert_word_review_rating("sanction", FsrsRating::Good, 1_700_000_000_000)
+        .unwrap();
+
+    let (exported_path, counts) = src
+        .export_json_snapshot_to_dir(&dir, "0.11.0")
+        .expect("export snapshot");
+    assert_eq!(counts.word_lookups, 1);
+    assert_eq!(counts.history, 1);
+    assert_eq!(counts.fsrs_state, 1);
+    assert_eq!(counts.review_logs, 1);
+
+    let raw = fs::read_to_string(&exported_path).unwrap();
+    for key in NON_PORTABLE_PREFERENCE_KEYS {
+        assert!(!raw.contains(key), "snapshot must not contain {key}");
+    }
+
+    let dst = Storage::open_in_memory().expect("open dst");
+    dst.set_preference("ankiconnect_deck", "KeepLocalDeck")
+        .unwrap();
+
+    let first = dst
+        .import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Merge, Some(&dir))
+        .expect("first merge import");
+    assert!(first.rollback_backup_path.is_some());
+    assert_eq!(first.applied.word_lookups, 1);
+    assert_eq!(first.applied.history, 1);
+    assert_eq!(first.applied.fsrs_state, 1);
+    assert_eq!(first.applied.review_logs, 1);
+    assert_eq!(
+        dst.get_preference("ankiconnect_deck").unwrap().as_deref(),
+        Some("KeepLocalDeck")
+    );
+
+    let second = dst
+        .import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Merge, None)
+        .expect("second merge import");
+    assert_eq!(second.applied.word_lookups, 0);
+    assert_eq!(second.applied.word_lookup_contexts, 0);
+    assert_eq!(second.applied.history, 0);
+    assert_eq!(second.applied.fsrs_state, 0);
+    assert_eq!(second.applied.review_logs, 0);
+
+    let words = dst.list_word_lookups(10, 0).unwrap();
+    assert_eq!(words.len(), 1);
+    assert_eq!(words[0].lookup_count, 2);
+
+    let card = dst
+        .get_word_fsrs_state("sanction")
+        .unwrap()
+        .expect("fsrs state present");
+    assert_eq!(card.reps, 1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn replace_import_overwrites_data_and_preserves_seeded_defaults() {
+    let dir = temp_test_dir("replace");
+    let src = Storage::open_in_memory().expect("open src");
+    src.set_preference("ankiconnect_deck", "ImportedDeck")
+        .unwrap();
+    src.record_word_lookup(&WordLookupInput {
+        word: "ephemeral".into(),
+        lemma: "ephemeral".into(),
+        context_note: "短暂的".into(),
+        source_sentence: Some("Fame is ephemeral.".into()),
+        source_app: "Notes".into(),
+    })
+    .unwrap();
+    let (exported_path, _) = src
+        .export_json_snapshot_to_dir(&dir, "0.11.0")
+        .expect("export");
+
+    let dst = Storage::open_in_memory().expect("open dst");
+    dst.record_word_lookup(&WordLookupInput {
+        word: "obsolete".into(),
+        lemma: "obsolete".into(),
+        context_note: "过时的".into(),
+        source_sentence: Some("Old word.".into()),
+        source_app: "Notes".into(),
+    })
+    .unwrap();
+
+    dst.import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Replace, None)
+        .expect("replace import");
+    let words = dst.list_word_lookups(10, 0).unwrap();
+    assert_eq!(words.len(), 1);
+    assert_eq!(words[0].word_lower, "ephemeral");
+    assert_eq!(
+        dst.get_preference("ankiconnect_deck").unwrap().as_deref(),
+        Some("ImportedDeck")
+    );
+    assert!(!dst.list_providers().unwrap().is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn validate_snapshot_rejects_future_schema_and_unsafe_provider_urls() {
+    let mut bad_version = PortableSnapshot {
+        schema_version: SNAPSHOT_SCHEMA_VERSION + 1,
+        app_version: "0.11.0".into(),
+        exported_at_unix_secs: 1_700_000_000,
+        providers: vec![],
+        custom_actions: vec![],
+        preferences: Default::default(),
+        history: vec![],
+        word_lookups: vec![],
+        word_lookup_contexts: vec![],
+        fsrs_state: vec![],
+        review_logs: vec![],
+    };
+    assert!(validate_snapshot(&bad_version).is_err());
+
+    bad_version.schema_version = SNAPSHOT_SCHEMA_VERSION;
+    bad_version.providers.push(ProviderConfig::OpenaiCompatible {
+        id: "p-bad".into(),
+        name: "Bad".into(),
+        base_url: "file:///etc/passwd".into(),
+        api_key_ref: String::new(),
+        model: "m".into(),
+    });
+    assert!(validate_snapshot(&bad_version).is_err());
+}
