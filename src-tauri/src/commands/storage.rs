@@ -7,8 +7,10 @@ use crate::domain::types::{CustomAction, ProviderConfig};
 use crate::os::floating_window::{apply_main_window_default_size, MainWindowSizePreset};
 use crate::os::selection_monitor::SelectionAssistantState;
 use crate::storage::{
-    HistoryEntry, HistoryEntryInput, PREF_MAIN_WINDOW_SIZE_PRESET, PREF_PRIVACY_BLACKLIST_APPS,
-    PREF_SELECTED_PROVIDER_ID,
+    resolve_export_dir, resolve_icloud_snapshots_dir, HistoryEntry, HistoryEntryInput,
+    SnapshotExportResult, SnapshotImportMode, SnapshotImportResult, SnapshotTargetInfo,
+    PREF_MAIN_WINDOW_SIZE_PRESET, PREF_PRIVACY_BLACKLIST_APPS, PREF_SELECTED_PROVIDER_ID,
+    PREF_SNAPSHOT_DIR,
 };
 
 use super::state::AppState;
@@ -294,13 +296,12 @@ pub fn restore_database(
     if let Err(err) = state.mdict.load_from_storage(&state.storage) {
         tracing::warn!(error = %err, "failed to reload mdict registry after database restore");
     }
-    let blacklist = state
-        .storage
-        .get_preference(PREF_PRIVACY_BLACKLIST_APPS)
-        .ok()
-        .flatten()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .unwrap_or_default();
+    let blacklist = state.storage.get_privacy_blacklist().unwrap_or_else(|_| {
+        crate::storage::DEFAULT_PRIVACY_BLACKLIST_APPS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    });
     assistant.set_privacy_blacklist(&blacklist);
     let _ = app.emit("settings://data-updated", serde_json::json!({ "source": "restore" }));
     let _ = app.emit("preferences://updated", serde_json::json!({ "source": "restore" }));
@@ -314,6 +315,103 @@ pub fn export_diagnostics_bundle(
     state: State<'_, AppState>,
 ) -> Result<crate::diagnostics::DiagnosticsExportResult, String> {
     crate::diagnostics::export_diagnostics_bundle(&state, &request)
+}
+
+#[tauri::command]
+pub fn get_snapshot_target_info(state: State<'_, AppState>) -> Result<SnapshotTargetInfo, String> {
+    let icloud_dir = resolve_icloud_snapshots_dir();
+    let configured_dir = state
+        .storage
+        .get_preference(PREF_SNAPSHOT_DIR)
+        .map_err(|e| e.to_string())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Ok(SnapshotTargetInfo {
+        icloud_available: icloud_dir.is_some(),
+        icloud_snapshots_dir: icloud_dir.map(|p| p.to_string_lossy().into_owned()),
+        default_local_dir: crate::diagnostics::default_diagnostics_output_dir()
+            .to_string_lossy()
+            .into_owned(),
+        configured_dir,
+    })
+}
+
+#[tauri::command]
+pub fn export_json_snapshot(
+    dest_dir: Option<String>,
+    use_icloud: bool,
+    state: State<'_, AppState>,
+) -> Result<SnapshotExportResult, String> {
+    let explicit = dest_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    let configured = state
+        .storage
+        .get_preference(PREF_SNAPSHOT_DIR)
+        .map_err(|e| e.to_string())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    let default_local = crate::diagnostics::default_diagnostics_output_dir();
+    let (target_dir, used_icloud) = resolve_export_dir(
+        explicit.as_deref(),
+        use_icloud,
+        configured.as_deref(),
+        &default_local,
+    )
+    .map_err(|e| e.to_string())?;
+    let (saved_path, counts) = state
+        .storage
+        .export_json_snapshot_to_dir(&target_dir, env!("CARGO_PKG_VERSION"))
+        .map_err(|e| e.to_string())?;
+    tracing::info!(dest = %saved_path.display(), used_icloud, "portable JSON snapshot exported");
+    Ok(SnapshotExportResult {
+        path: saved_path.to_string_lossy().into_owned(),
+        used_icloud,
+        counts,
+    })
+}
+
+#[tauri::command]
+pub fn import_json_snapshot(
+    source_path: String,
+    mode: SnapshotImportMode,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    assistant: State<'_, Arc<SelectionAssistantState>>,
+) -> Result<SnapshotImportResult, String> {
+    let trimmed = source_path.trim();
+    if trimmed.is_empty() {
+        return Err("snapshot path cannot be empty".into());
+    }
+    let rollback_dir = app.path().app_data_dir().ok();
+    let result = state
+        .storage
+        .import_json_snapshot_from_path(
+            std::path::Path::new(trimmed),
+            mode,
+            rollback_dir.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+    let blacklist = state.storage.get_privacy_blacklist().unwrap_or_else(|_| {
+        crate::storage::DEFAULT_PRIVACY_BLACKLIST_APPS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    });
+    assistant.set_privacy_blacklist(&blacklist);
+    let _ = app.emit(
+        "settings://data-updated",
+        serde_json::json!({ "source": "json-snapshot-import" }),
+    );
+    let _ = app.emit(
+        "preferences://updated",
+        serde_json::json!({ "source": "json-snapshot-import" }),
+    );
+    tracing::info!(source = %trimmed, ?mode, "portable JSON snapshot imported");
+    Ok(result)
 }
 
 #[cfg(test)]

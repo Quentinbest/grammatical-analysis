@@ -139,6 +139,11 @@ export const UI_COPY = {
     ttsAccent: "离线发音口音",
     ocrGlobalShortcut: "截图 OCR 全局快捷键",
     backupFilePath: "备份文件路径",
+    snapshotFilePath: "JSON 快照文件路径",
+    snapshotImportMode: "JSON 快照导入模式",
+    useIcloudSnapshotDir: "保存到 iCloud Drive 快照文件夹",
+    exportJsonSnapshot: "导出 JSON 便携快照",
+    importJsonSnapshot: "导入 JSON 便携快照",
     checkLatestRelease: "检查最新版本",
     copyUpdateCommand: "复制更新命令",
 

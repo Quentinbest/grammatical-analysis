@@ -292,6 +292,17 @@ export function SettingsDrawer({
       ) {
         setMainWindowSizePreset(parsed.value);
         persistStoredMainWindowSizePreset(parsed.value);
+        return;
+      }
+      if (!parsed) {
+        void invoke<unknown>("get_main_window_size_preset")
+          .then((raw) => {
+            if (active && isMainWindowSizePreset(raw)) {
+              setMainWindowSizePreset(raw);
+              persistStoredMainWindowSizePreset(raw);
+            }
+          })
+          .catch(() => {});
       }
     })
       .then((fn) => {

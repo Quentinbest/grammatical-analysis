@@ -181,8 +181,9 @@ export function useAppDataSync({ onHistoryLoadError }: UseAppDataSyncOptions) {
         invoke<CustomAction[]>("list_actions"),
         invoke<HistoryEntry[]>("list_history", { limit: 100, offset: 0 }),
         invoke<WordLookupEntry[]>("list_word_lookups", { limit: 0, offset: 0 }),
+        invoke<string | null>("get_selected_provider_id").catch(() => null),
       ])
-        .then(([provs, keyRefs, acts, hist, lookups]) => {
+        .then(([provs, keyRefs, acts, hist, lookups, savedProviderId]) => {
           if (!active) {
             return;
           }
@@ -191,6 +192,19 @@ export function useAppDataSync({ onHistoryLoadError }: UseAppDataSyncOptions) {
           setActions(acts);
           setHistory(hist);
           setWordLookups(lookups);
+          const matchedSaved =
+            savedProviderId && isProviderId(savedProviderId)
+              ? provs.find((p) => p.id === savedProviderId)
+              : undefined;
+          setSelectedProviderIdState((prev) => {
+            if (matchedSaved) {
+              return matchedSaved.id;
+            }
+            if (prev && provs.some((p) => p.id === prev)) {
+              return prev;
+            }
+            return provs[0]?.id ?? null;
+          });
         })
         .catch(() => {});
     }).then((fn) => {

@@ -5,8 +5,12 @@ pub mod fsrs;
 pub mod history;
 pub mod providers;
 pub mod secrets;
+pub mod snapshot;
 pub mod vocab;
 pub mod vocab_contexts;
+
+#[cfg(test)]
+mod snapshot_tests;
 
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
@@ -29,6 +33,11 @@ pub use providers::{default_actions, default_providers};
 pub use secrets::{
     migrate_sqlite_api_keys_once, InMemorySecretStore, KeychainSecretStore, MigrationReport,
     SecretError, SecretStore, DEFAULT_KEYCHAIN_SERVICE, PREF_SECRETS_MIGRATED_V1,
+};
+pub use snapshot::{
+    resolve_export_dir, resolve_icloud_snapshots_dir, validate_snapshot, PortableSnapshot,
+    SnapshotCounts, SnapshotExportResult, SnapshotImportMode, SnapshotImportResult,
+    SnapshotTargetInfo, PREF_SNAPSHOT_DIR, SNAPSHOT_SCHEMA_VERSION,
 };
 pub use vocab::{
     compute_context_hash, DueReviewWord, PreviousWordLookup, ReviewLogEntry, WordLookupCacheEntry,
