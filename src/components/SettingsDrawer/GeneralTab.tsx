@@ -38,6 +38,16 @@ interface DiagnosticsExportResult {
   readonly sizeBytes: number;
 }
 
+interface ReleaseCheckResult {
+  readonly currentVersion: string;
+  readonly latestVersion: string;
+  readonly hasUpdate: boolean;
+  readonly releaseUrl: string;
+  readonly publishedAt: string | null;
+  readonly brewUpgradeCommand: string;
+  readonly quarantineFixCommand: string;
+}
+
 type OcrCaptureOutcome =
   | { readonly kind: "recognized"; readonly text: string; readonly latencyMs: number }
   | { readonly kind: "cancelled" }
@@ -92,6 +102,36 @@ export function GeneralTab({
   const [restorePath, setRestorePath] = useState("");
   const [maintenanceStatus, setMaintenanceStatus] = useState<string | null>(null);
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseCheckResult | null>(null);
+  const [releaseStatus, setReleaseStatus] = useState<string | null>(null);
+
+  const handleCheckLatestRelease = async () => {
+    setReleaseBusy(true);
+    setReleaseStatus(null);
+    try {
+      const result = await invoke<ReleaseCheckResult>("check_latest_release");
+      setReleaseInfo(result);
+      setReleaseStatus(
+        result.hasUpdate
+          ? `发现新版本 v${result.latestVersion}（当前 v${result.currentVersion}），升级未公证版本后请在系统设置中重新勾选辅助功能权限。`
+          : `当前已是最新版本（v${result.currentVersion}）。`,
+      );
+    } catch (err) {
+      setReleaseStatus(`检查更新失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setReleaseBusy(false);
+    }
+  };
+
+  const handleCopyCommand = async (command: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setReleaseStatus(`已复制${label}：${command}`);
+    } catch {
+      setReleaseStatus(`请手动复制：${command}`);
+    }
+  };
 
   const handleBackupDatabase = async () => {
     setMaintenanceBusy(true);
@@ -429,6 +469,62 @@ export function GeneralTab({
       {maintenanceStatus ? (
         <div className="drawer-assistant-desc" role="status">
           {maintenanceStatus}
+        </div>
+      ) : null}
+
+      <div className="drawer-assistant-row">
+        <div className="drawer-assistant-info">
+          <span className="drawer-assistant-title">版本与更新</span>
+          <span className="drawer-assistant-desc">
+            检测 GitHub Releases 最新版本并提供 Homebrew 或 DMG 更新指引（不静默覆盖安装）
+          </span>
+        </div>
+        <button
+          type="button"
+          className="app-btn"
+          aria-label={UI_COPY.a11y.checkLatestRelease}
+          disabled={releaseBusy}
+          onClick={() => void handleCheckLatestRelease()}
+        >
+          {releaseBusy ? "检查中…" : "检查更新"}
+        </button>
+      </div>
+
+      {releaseStatus ? (
+        <div className="drawer-assistant-desc" role="status">
+          {releaseStatus}
+        </div>
+      ) : null}
+
+      {releaseInfo?.hasUpdate ? (
+        <div className="drawer-assistant-row">
+          <div className="drawer-assistant-info">
+            <span className="drawer-assistant-desc">
+              下载地址：{releaseInfo.releaseUrl}
+            </span>
+          </div>
+          <div className="drawer-appearance-controls">
+            <button
+              type="button"
+              className="app-btn"
+              aria-label={UI_COPY.a11y.copyUpdateCommand}
+              onClick={() =>
+                void handleCopyCommand(releaseInfo.brewUpgradeCommand, "Homebrew 更新命令")
+              }
+            >
+              复制 brew 更新命令
+            </button>
+            <button
+              type="button"
+              className="app-btn"
+              aria-label={UI_COPY.a11y.copyUpdateCommand}
+              onClick={() =>
+                void handleCopyCommand(releaseInfo.quarantineFixCommand, "解除隔离命令")
+              }
+            >
+              复制解除隔离命令
+            </button>
+          </div>
         </div>
       ) : null}
     </div>

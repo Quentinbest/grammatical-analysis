@@ -899,7 +899,7 @@ describe("SettingsDrawer and App regressions", () => {
     expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(0);
 
     await clickSettingsTab(container, "通用");
-    expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(8);
+    expect(container.querySelectorAll(".drawer-assistant-row").length).toBe(9);
     expect(
       container.querySelector(`button[role="switch"][aria-label="${UI_COPY.a11y.backgroundSelectionAssistant}"]`),
     ).not.toBeNull();

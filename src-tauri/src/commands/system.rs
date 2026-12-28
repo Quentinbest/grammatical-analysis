@@ -257,6 +257,11 @@ pub fn stop_speaking() -> Result<(), String> {
     native_stop_speaking()
 }
 
+#[tauri::command]
+pub async fn check_latest_release() -> Result<crate::update_check::ReleaseCheckResult, String> {
+    crate::update_check::fetch_latest_release(env!("CARGO_PKG_VERSION")).await
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::TcpListener;

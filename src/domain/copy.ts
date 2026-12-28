@@ -139,6 +139,8 @@ export const UI_COPY = {
     ttsAccent: "离线发音口音",
     ocrGlobalShortcut: "截图 OCR 全局快捷键",
     backupFilePath: "备份文件路径",
+    checkLatestRelease: "检查最新版本",
+    copyUpdateCommand: "复制更新命令",
 
     // Settings -> ProvidersTab
     configuredProviders: "已配置的模型服务",
