@@ -9,6 +9,7 @@ import {
   MAIN_WINDOW_SIZE_PRESET_STORAGE_KEY,
   THEME_STORAGE_KEY,
   WINDOW_MATERIAL_STORAGE_KEY,
+  WORD_POPOVER_CORNER_RADIUS,
   applyDocumentTheme,
   applyDocumentWindowMaterial,
   isMainWindowSizePreset,
@@ -342,6 +343,42 @@ describe("windowAppearance", () => {
       expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
         label: "main",
         value: null,
+      });
+
+      invokeMock.mockClear();
+      reducedTransparency = false;
+      syncNativeWindowMaterial("hudWindow", { radius: WORD_POPOVER_CORNER_RADIUS });
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+        label: "main",
+        value: {
+          effects: ["hudWindow"],
+          state: "active",
+          radius: WORD_POPOVER_CORNER_RADIUS,
+        },
+      });
+
+      invokeMock.mockClear();
+      reducedTransparency = true;
+      for (const cb of listeners) {
+        cb();
+      }
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+        label: "main",
+        value: null,
+      });
+
+      invokeMock.mockClear();
+      reducedTransparency = false;
+      for (const cb of listeners) {
+        cb();
+      }
+      expect(invokeMock).toHaveBeenCalledWith("plugin:window|set_effects", {
+        label: "main",
+        value: {
+          effects: ["hudWindow"],
+          state: "active",
+          radius: WORD_POPOVER_CORNER_RADIUS,
+        },
       });
 
       unsubscribe();

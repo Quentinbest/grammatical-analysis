@@ -72,6 +72,7 @@ export type GlassWindowMaterial = (typeof GLASS_WINDOW_MATERIALS)[number]["id"];
 export type WindowMaterial = GlassWindowMaterial | "solid";
 
 export const DEFAULT_WINDOW_MATERIAL: WindowMaterial = "popover";
+export const WORD_POPOVER_CORNER_RADIUS = 16;
 
 const GLASS_EFFECT_BY_MATERIAL: Readonly<Record<GlassWindowMaterial, Effect>> = {
   popover: Effect.Popover,
@@ -164,6 +165,7 @@ const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 let lastRequestedMaterial: WindowMaterial | null = null;
+let lastRequestedRadius: number | undefined;
 let boundReducedTransparencyMql: MediaQueryList | null = null;
 let boundReducedTransparencyListener: (() => void) | null = null;
 let cachedNativeGlassSupport: boolean | null = null;
@@ -247,7 +249,7 @@ export function subscribeReducedTransparency(onChange: (reduced: boolean) => voi
   return () => {};
 }
 
-function applyNativeMaterialEffect(material: WindowMaterial): void {
+function applyNativeMaterialEffect(material: WindowMaterial, radius?: number): void {
   const appWindow = currentTauriWindow();
   if (!appWindow) {
     return;
@@ -261,11 +263,13 @@ function applyNativeMaterialEffect(material: WindowMaterial): void {
     void appWindow.clearEffects().catch(() => {});
     return;
   }
+  const effects = [GLASS_EFFECT_BY_MATERIAL[material]];
   void appWindow
-    .setEffects({
-      effects: [GLASS_EFFECT_BY_MATERIAL[material]],
-      state: EffectState.Active,
-    })
+    .setEffects(
+      radius !== undefined
+        ? { effects, state: EffectState.Active, radius }
+        : { effects, state: EffectState.Active },
+    )
     .catch(() => {});
 }
 
@@ -283,7 +287,7 @@ function ensureReducedTransparencyListener(): void {
   }
   const listener = () => {
     if (lastRequestedMaterial !== null) {
-      applyNativeMaterialEffect(lastRequestedMaterial);
+      applyNativeMaterialEffect(lastRequestedMaterial, lastRequestedRadius);
     }
   };
   if (typeof mql.addEventListener === "function") {
@@ -295,10 +299,14 @@ function ensureReducedTransparencyListener(): void {
   boundReducedTransparencyListener = listener;
 }
 
-export function syncNativeWindowMaterial(material: WindowMaterial): void {
+export function syncNativeWindowMaterial(
+  material: WindowMaterial,
+  options?: { readonly radius?: number },
+): void {
   lastRequestedMaterial = material;
+  lastRequestedRadius = options?.radius;
   ensureReducedTransparencyListener();
-  applyNativeMaterialEffect(material);
+  applyNativeMaterialEffect(material, options?.radius);
   if (cachedNativeGlassSupport === null && isTauriRuntime()) {
     void probeNativeGlassSupport();
   }

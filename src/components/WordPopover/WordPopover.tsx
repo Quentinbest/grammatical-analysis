@@ -7,6 +7,7 @@ import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import { speakOffline } from "../../domain/tts.ts";
 import { isProviderId, type ProviderId } from "../../domain/types.ts";
 import {
+  WORD_POPOVER_CORNER_RADIUS,
   applyDocumentWindowMaterial,
   isTauriRuntime,
   prefersReducedTransparency,
@@ -104,7 +105,7 @@ export function WordPopover() {
       const effectiveMaterial =
         stored === "solid" || prefersReducedTransparency() ? "solid" : "hudWindow";
       applyDocumentWindowMaterial(effectiveMaterial, { persist: false });
-      syncNativeWindowMaterial(effectiveMaterial);
+      syncNativeWindowMaterial(effectiveMaterial, { radius: WORD_POPOVER_CORNER_RADIUS });
     };
     syncMaterial();
     return subscribeReducedTransparency(() => {
