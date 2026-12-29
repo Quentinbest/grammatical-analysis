@@ -59,9 +59,25 @@ pnpm tauri dev
 
 在配置 Apple Developer ID 证书前，GitHub Releases 发布的 Universal DMG 使用 ad-hoc 签名。
 
-- **通过 Homebrew Cask 安装或升级**　将 [packaging/homebrew/Casks/grammatical-analysis.rb](packaging/homebrew/Casks/grammatical-analysis.rb) 同步到个人 tap 后，运行 `brew install --cask grammatical-analysis`（升级运行 `brew upgrade --cask grammatical-analysis`）；如首次打开触发 Gatekeeper 拦截，运行一次下方 `xattr` 命令解除隔离。
-- **手动安装 DMG**　将应用拖入 `/Applications` 后，若首次打开提示“无法验证开发者”或“已损坏”，运行一次 `xattr -dr com.apple.quarantine "/Applications/Grammatical Analysis.app"` 即可打开。
-- **升级后的辅助功能权限**　ad-hoc 签名在每个版本都会变化，升级后请在「系统设置 → 隐私与安全性 → 辅助功能」重新勾选 Grammatical Analysis。应用内「设置 → 通用 → 版本与更新」会检查 GitHub Releases 最新版本并给出上述命令。
+**通过 Homebrew 安装**
+
+```sh
+brew tap quentinbest/tap
+brew install --cask quentinbest/tap/grammatical-analysis
+```
+
+如果 Homebrew 提示软件源不受信任，请先查看 [Cask 安装脚本](https://github.com/Quentinbest/homebrew-tap/blob/main/Casks/grammatical-analysis.rb)。确认可信后，运行 `brew trust --cask quentinbest/tap/grammatical-analysis` 并重试安装。
+
+**通过 Homebrew 升级**
+
+```sh
+brew update
+brew upgrade --cask quentinbest/tap/grammatical-analysis
+```
+
+**手动安装**　从 [GitHub Releases](https://github.com/Quentinbest/grammatical-analysis/releases/latest) 下载通用 DMG，打开后将应用拖入「应用程序」文件夹。
+
+**升级后的辅助功能权限**　ad-hoc 签名在每个版本都会变化。升级后请在「系统设置 → 隐私与安全性 → 辅助功能」重新勾选 Grammatical Analysis。应用内「设置 → 通用 → 版本与更新」可以检查最新版本。
 
 ### 在其他应用里划词
 
