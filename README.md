@@ -77,6 +77,8 @@ brew upgrade --cask quentinbest/tap/grammatical-analysis
 
 **手动安装**　从 [GitHub Releases](https://github.com/Quentinbest/grammatical-analysis/releases/latest) 下载通用 DMG，打开后将应用拖入「应用程序」文件夹。
 
+**首次打开**　如果 macOS 提示无法验证开发者，请先确认应用来自官方发布页且你信任该版本，再按照 [Apple 的安全打开指南](https://support.apple.com/zh-cn/102445) 前往「系统设置 → 隐私与安全性」，点按「仍要打开」。如果系统报告应用已损坏或含有恶意软件，请停止安装。
+
 **升级后的辅助功能权限**　ad-hoc 签名在每个版本都会变化。升级后请在「系统设置 → 隐私与安全性 → 辅助功能」重新勾选 Grammatical Analysis。应用内「设置 → 通用 → 版本与更新」可以检查最新版本。
 
 ### 在其他应用里划词
