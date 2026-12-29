@@ -4,9 +4,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UI_COPY } from "../../../domain/copy.ts";
 
-const { invokeMock, listeners } = vi.hoisted(() => ({
+const { invokeMock, listeners, setEffectsMock, clearEffectsMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   listeners: new Map<string, Set<(event: { payload: unknown }) => void>>(),
+  setEffectsMock: vi.fn().mockResolvedValue(undefined),
+  clearEffectsMock: vi.fn().mockResolvedValue(undefined),
 }));
 
 function emitEvent(eventName: string, payload: unknown): void {
@@ -52,8 +54,8 @@ vi.mock("@tauri-apps/api/window", () => ({
   },
   getCurrentWindow: () => ({
     startDragging: vi.fn().mockResolvedValue(undefined),
-    setEffects: vi.fn().mockResolvedValue(undefined),
-    clearEffects: vi.fn().mockResolvedValue(undefined),
+    setEffects: setEffectsMock,
+    clearEffects: clearEffectsMock,
   }),
 }));
 
@@ -72,6 +74,8 @@ describe("WordPopover regressions", () => {
   beforeEach(() => {
     listeners.clear();
     invokeMock.mockReset();
+    setEffectsMock.mockClear();
+    clearEffectsMock.mockClear();
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "get_dictionary_status") {
@@ -946,6 +950,28 @@ describe("WordPopover regressions", () => {
     await flushMicrotasks();
     expect(invokeMock).toHaveBeenCalledWith("sync_words_to_ankiconnect", {
       scope: { kind: "words", words: ["grim"] },
+    });
+
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("preserves the 16px macOS corner radius when syncing hudWindow material on mount", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(createElement(WordPopover));
+    });
+    await flushMicrotasks();
+
+    expect(setEffectsMock).toHaveBeenCalledWith({
+      effects: ["hudWindow"],
+      state: "active",
+      radius: 16,
     });
 
     act(() => {
