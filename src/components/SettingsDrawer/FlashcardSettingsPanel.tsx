@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { UI_COPY } from "../../domain/copy.ts";
 import {
@@ -40,38 +41,67 @@ export function FlashcardSettingsPanel({ onError }: FlashcardSettingsPanelProps)
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
-    void invoke<unknown>("get_flashcard_settings")
-      .then((loaded) => {
-        if (active && isValidFlashcardSettings(loaded)) {
-          setSettings(loaded);
+    let unlisten: (() => void) | null = null;
+    const loadSettings = () => {
+      void invoke<unknown>("get_flashcard_settings")
+        .then((loaded) => {
+          if (active && isValidFlashcardSettings(loaded)) {
+            setSettings(loaded);
+          }
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    void listen("flashcards://updated", () => {
+      if (active) loadSettings();
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
         }
       })
       .catch(() => {});
     return () => {
       active = false;
+      unlisten?.();
     };
   }, []);
 
-  const persistSettings = async (next: FlashcardSettings) => {
-    setSettings(next);
+  const persistSettings = async (patch: Partial<FlashcardSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
     if (!isTauriRuntime()) return;
     try {
+      let base = settings;
+      try {
+        const latest = await invoke<unknown>("get_flashcard_settings");
+        if (isValidFlashcardSettings(latest)) {
+          base = latest;
+        }
+      } catch {
+        // Fall back to local state if refresh fails
+      }
+      const next: FlashcardSettings = { ...base, ...patch };
       const saved = await invoke<unknown>("set_flashcard_settings", {
         settings: next,
       });
-      if (isValidFlashcardSettings(saved)) setSettings(saved);
+      if (isValidFlashcardSettings(saved)) {
+        setSettings(saved);
+      } else {
+        setSettings(next);
+      }
     } catch (err) {
       onError?.(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleRatingModeChange = (ratingMode: FlashcardRatingMode) => {
-    void persistSettings({ ...settings, ratingMode });
+    void persistSettings({ ratingMode });
   };
 
   const handleLearningStepsToggle = () => {
     void persistSettings({
-      ...settings,
       learningStepsEnabled: !settings.learningStepsEnabled,
     });
   };
@@ -82,7 +112,7 @@ export function FlashcardSettingsPanel({ onError }: FlashcardSettingsPanelProps)
     if (!/^\d+$/.test(trimmed)) return;
     const parsed = Number.parseInt(trimmed, 10);
     if (parsed >= 1 && parsed <= 200 && parsed !== settings.dailyNewLimit) {
-      void persistSettings({ ...settings, dailyNewLimit: parsed });
+      void persistSettings({ dailyNewLimit: parsed });
     }
   };
 
@@ -100,7 +130,7 @@ export function FlashcardSettingsPanel({ onError }: FlashcardSettingsPanelProps)
     const clamped = Math.min(200, Math.max(1, parsed));
     setDailyLimitDraft(String(clamped));
     if (clamped !== settings.dailyNewLimit) {
-      void persistSettings({ ...settings, dailyNewLimit: clamped });
+      void persistSettings({ dailyNewLimit: clamped });
     }
   };
 
@@ -108,7 +138,7 @@ export function FlashcardSettingsPanel({ onError }: FlashcardSettingsPanelProps)
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) return;
     const clamped = Math.min(0.95, Math.max(0.8, Number(parsed.toFixed(2))));
-    void persistSettings({ ...settings, desiredRetention: clamped });
+    void persistSettings({ desiredRetention: clamped });
   };
 
   return (

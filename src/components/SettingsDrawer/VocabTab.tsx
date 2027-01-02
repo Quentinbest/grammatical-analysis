@@ -391,18 +391,36 @@ export function VocabTab({
       sourceApp: entry.sourceApp,
     }));
     try {
-      const res: BulkCreateFlashcardsResult = isTauriRuntime()
-        ? await invoke<BulkCreateFlashcardsResult>("bulk_create_flashcards", {
-            items,
+      let res: BulkCreateFlashcardsResult;
+      if (isTauriRuntime()) {
+        const CHUNK_SIZE = 200;
+        const totals = {
+          createdCount: 0,
+          skippedCount: 0,
+          generatedExamplesCount: 0,
+          failedCount: 0,
+        };
+        for (let offset = 0; offset < items.length; offset += CHUNK_SIZE) {
+          const chunk = items.slice(offset, offset + CHUNK_SIZE);
+          const part = await invoke<BulkCreateFlashcardsResult>("bulk_create_flashcards", {
+            items: chunk,
             generateMissingExamples: true,
-          })
-        : {
-            createdCount: items.length,
-            skippedCount: 0,
-            generatedExamplesCount: items.filter((item) => !(item.sourceSentence ?? "").trim())
-              .length,
-            failedCount: 0,
-          };
+          });
+          totals.createdCount += part.createdCount;
+          totals.skippedCount += part.skippedCount;
+          totals.generatedExamplesCount += part.generatedExamplesCount;
+          totals.failedCount += part.failedCount;
+        }
+        res = totals;
+      } else {
+        res = {
+          createdCount: items.length,
+          skippedCount: 0,
+          generatedExamplesCount: items.filter((item) => !(item.sourceSentence ?? "").trim())
+            .length,
+          failedCount: 0,
+        };
+      }
       setExportStatus(formatBulkImportSummary(res));
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : String(err));
