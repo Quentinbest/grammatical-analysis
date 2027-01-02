@@ -82,6 +82,24 @@
           "effects": ["popover"],
           "state": "active"
         }
+      },
+      {
+        "label": "flashcard-review",
+        "title": "Flashcard Review — Grammatical Analysis",
+        "url": "index.html?view=flashcard-review",
+        "width": 560,
+        "height": 480,
+        "minWidth": 460,
+        "minHeight": 380,
+        "visible": false,
+        "resizable": true,
+        "theme": "Dark",
+        "titleBarStyle": "Overlay",
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["popover"],
+          "state": "active"
+        }
       }
     ],
     "security": {
