@@ -1,13 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { UI_COPY } from "../../domain/copy.ts";
+import type {
+  BulkCreateFlashcardsResult,
+  QuickCreateFlashcardInput,
+  QuickCreateFlashcardResult,
+} from "../../domain/flashcard.ts";
 import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import type { ProviderConfig, ProviderId } from "../../domain/types.ts";
 import { isTauriRuntime } from "../../domain/windowAppearance.ts";
 import type {
   DueReviewWord,
-  FsrsCardState,
-  FsrsRatingValue,
   WordLookupContextEntry,
   WordLookupEntry,
   WordLookupWithContexts,
@@ -18,14 +21,14 @@ import {
 } from "../../hooks/useVocabStoryReview.ts";
 import type { AnkiSyncScope } from "../../hooks/useAnkiQuickSync.ts";
 import { AnkiSyncButton } from "../AnkiSyncButton.tsx";
+import { FlashcardBulkImportSheet } from "../FlashcardCreateSheet/index.ts";
 import { WordEncounterTimeline } from "../WordEncounterTimeline/WordEncounterTimeline.tsx";
 import {
   type AnkiConnectConfig,
   AnkiSettingsPanel,
-  FSRS_RATINGS,
   exportEntriesToFileAndClipboard,
-  formatNextDueLabel,
 } from "./AnkiSettingsPanel.tsx";
+import { FlashcardSettingsPanel } from "./FlashcardSettingsPanel.tsx";
 import {
   VocabStoryPanel,
   buildStoryWordInputs,
@@ -48,11 +51,6 @@ export interface VocabTabProps {
   readonly onDeleteWordLookup?: (id: string) => Promise<void>;
   readonly onClose: () => void;
   readonly storyTransport?: VocabStoryTransport;
-}
-
-interface ReviewFeedback {
-  readonly rating: FsrsRatingValue;
-  readonly fsrs: FsrsCardState | null;
 }
 
 interface PendingVocabDelete {
@@ -83,8 +81,11 @@ export function VocabTab({
   const [backendBlindspots, setBackendBlindspots] = useState<readonly WordLookupEntry[] | null>(null);
   const [backendWeekly, setBackendWeekly] = useState<readonly WordLookupEntry[] | null>(null);
   const [dueReviewWords, setDueReviewWords] = useState<readonly DueReviewWord[]>([]);
-  const [ratingByWord, setRatingByWord] = useState<Readonly<Record<string, ReviewFeedback>>>({});
-  const [ratingPendingWord, setRatingPendingWord] = useState<string | null>(null);
+  const [quickAddStatus, setQuickAddStatus] = useState<
+    Readonly<Record<string, "saving" | "saved" | "generated">>
+  >({});
+  const [bulkAdding, setBulkAdding] = useState(false);
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingVocabDelete | null>(null);
   const pendingDeleteRef = useRef<PendingVocabDelete | null>(null);
@@ -150,21 +151,10 @@ export function VocabTab({
     };
   }, [wordLookups]);
 
-  const dueWordSet = useMemo(() => {
-    const next = new Set(dueReviewWords.map((r) => r.wordLower));
-    const now = Date.now();
-    for (const [wordLower, fb] of Object.entries(ratingByWord)) {
-      if (fb.fsrs) {
-        if (fb.fsrs.dueAt <= now) next.add(wordLower);
-        else next.delete(wordLower);
-      } else if (fb.rating === 3 || fb.rating === 4) {
-        next.delete(wordLower);
-      } else {
-        next.add(wordLower);
-      }
-    }
-    return next;
-  }, [dueReviewWords, ratingByWord]);
+  const dueWordSet = useMemo(
+    () => new Set(dueReviewWords.map((r) => r.wordLower)),
+    [dueReviewWords],
+  );
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -309,18 +299,101 @@ export function VocabTab({
     void loadContextsForWord(match.wordLower);
   };
 
-  const handleSubmitRating = async (entry: WordLookupEntry, rating: FsrsRatingValue) => {
+  const handleOpenFlashcardReview = () => {
     setReviewError(null);
-    setRatingPendingWord(entry.wordLower);
+    if (!isTauriRuntime()) return;
+    void invoke("open_flashcard_review_window").catch((err) => {
+      setReviewError(err instanceof Error ? err.message : String(err));
+    });
+  };
+
+  const handleQuickAddRowFlashcard = async (entry: WordLookupEntry) => {
+    if (quickAddStatus[entry.id] === "saving") return;
+    setReviewError(null);
+    setExportError(null);
+    setQuickAddStatus((prev) => ({ ...prev, [entry.id]: "saving" }));
+    const input: QuickCreateFlashcardInput = {
+      word: entry.word,
+      lemma: entry.lemma,
+      sourceSentence: entry.sourceSentence ?? "",
+      senseMeaning: entry.contextNote,
+      sourceApp: entry.sourceApp,
+    };
     try {
-      const updated = isTauriRuntime()
-        ? await invoke<FsrsCardState>("submit_word_review_rating", { word: entry.wordLower, rating })
-        : null;
-      setRatingByWord((prev) => ({ ...prev, [entry.wordLower]: { rating, fsrs: updated } }));
+      const res: QuickCreateFlashcardResult = isTauriRuntime()
+        ? await invoke<QuickCreateFlashcardResult>("quick_create_flashcard", { input })
+        : {
+            card: {
+              id: `local-fc-${Date.now()}`,
+              word: entry.word,
+              wordLower: entry.wordLower,
+              lemma: entry.lemma,
+              pos: "",
+              phonetic: "",
+              sourceSentence: entry.sourceSentence || `Example with ${entry.word}.`,
+              contextHash: "local",
+              senseMeaning: entry.contextNote || entry.word,
+              dictGloss: "",
+              sourceApp: entry.sourceApp,
+              status: "active",
+              learningStep: null,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            },
+            generatedExample: !(entry.sourceSentence ?? "").trim(),
+          };
+      setQuickAddStatus((prev) => ({
+        ...prev,
+        [entry.id]: res.generatedExample ? "generated" : "saved",
+      }));
+      setExportStatus(
+        res.generatedExample
+          ? `已加入「${entry.word}」到闪卡（已自动生成示例句）`
+          : `已加入「${entry.word}」到闪卡`,
+      );
+    } catch (err) {
+      setQuickAddStatus((prev) => {
+        const next = { ...prev };
+        delete next[entry.id];
+        return next;
+      });
+      setReviewError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const formatBulkImportSummary = (res: BulkCreateFlashcardsResult): string =>
+    `已导入 ${res.createdCount} 张闪卡（自动生成 ${res.generatedExamplesCount} 条例句，跳过 ${res.skippedCount} 张重复）`;
+
+  const handleBulkAddFilteredToFlashcards = async () => {
+    if (filtered.length === 0 || bulkAdding) return;
+    setReviewError(null);
+    setExportError(null);
+    setBulkAdding(true);
+    const items: QuickCreateFlashcardInput[] = filtered.map((entry) => ({
+      word: entry.word,
+      lemma: entry.lemma,
+      sourceSentence: entry.sourceSentence ?? "",
+      senseMeaning: entry.contextNote,
+      sourceApp: entry.sourceApp,
+    }));
+    try {
+      const res: BulkCreateFlashcardsResult = isTauriRuntime()
+        ? await invoke<BulkCreateFlashcardsResult>("bulk_create_flashcards", {
+            items,
+            generateMissingExamples: true,
+          })
+        : {
+            createdCount: items.length,
+            skippedCount: 0,
+            generatedExamplesCount: items.filter((item) => !(item.sourceSentence ?? "").trim())
+              .length,
+            failedCount: 0,
+          };
+      setExportStatus(formatBulkImportSummary(res));
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : String(err));
     } finally {
-      setRatingPendingWord(null);
+      setBulkAdding(false);
     }
   };
 
@@ -381,12 +454,37 @@ export function VocabTab({
           aria-label={UI_COPY.a11y.filterWordLookups}
         />
         <div className="vocab-export-actions">
+          <button
+            type="button"
+            className="app-btn primary"
+            onClick={handleOpenFlashcardReview}
+          >
+            打开闪卡复习
+          </button>
+          <button
+            type="button"
+            className="app-btn"
+            disabled={filtered.length === 0 || bulkAdding}
+            aria-label={UI_COPY.a11y.bulkAddVocabToFlashcard}
+            onClick={() => void handleBulkAddFilteredToFlashcards()}
+          >
+            {bulkAdding ? "批量加入中..." : "批量加入闪卡"}
+          </button>
+          <button
+            type="button"
+            className="app-btn"
+            aria-expanded={bulkImportOpen}
+            aria-label={UI_COPY.a11y.toggleBulkFlashcardImport}
+            onClick={() => setBulkImportOpen((prev) => !prev)}
+          >
+            批量导入文本
+          </button>
           {storyReview.state.kind === "streaming" ? (
             <button type="button" className="app-btn" onClick={() => void storyReview.cancel()}>
               取消生成
             </button>
           ) : (
-            <button type="button" className="app-btn primary" disabled={filtered.length === 0} onClick={handleGenerateStory}>
+            <button type="button" className="app-btn" disabled={filtered.length === 0} onClick={handleGenerateStory}>
               生成语境复习短文
             </button>
           )}
@@ -398,6 +496,15 @@ export function VocabTab({
           </button>
         </div>
       </div>
+
+      {bulkImportOpen ? (
+        <FlashcardBulkImportSheet
+          onImported={(res) => setExportStatus(formatBulkImportSummary(res))}
+          onClose={() => setBulkImportOpen(false)}
+        />
+      ) : null}
+
+      <FlashcardSettingsPanel onError={setReviewError} />
 
       <AnkiSettingsPanel
         hasWords={filtered.length > 0}
@@ -432,9 +539,8 @@ export function VocabTab({
             const isExpanded = expandedWord === entry.wordLower;
             const isFocused = focusedWordLower === entry.wordLower;
             const contexts = contextsByWord[entry.wordLower];
-            const feedback = ratingByWord[entry.wordLower];
             const isDue = dueWordSet.has(entry.wordLower);
-            const isRatingBusy = ratingPendingWord === entry.wordLower;
+            const rowAddState = quickAddStatus[entry.id];
 
             return (
               <div
@@ -456,12 +562,7 @@ export function VocabTab({
                         {entry.lemma && entry.lemma.toLowerCase() !== entry.wordLower ? ` → ${entry.lemma}` : ""}
                       </span>
                       <span className="vocab-badges">
-                        {isDue && !feedback ? <span className="vocab-due-badge">待复习</span> : null}
-                        {feedback ? (
-                          <span className="vocab-review-badge">
-                            {formatNextDueLabel(feedback.fsrs, feedback.rating)}
-                          </span>
-                        ) : null}
+                        {isDue ? <span className="vocab-due-badge">待复习</span> : null}
                         <span className="vocab-count-pill">×{entry.lookupCount}</span>
                       </span>
                     </span>
@@ -470,6 +571,20 @@ export function VocabTab({
                       {entry.sourceApp ? `${entry.sourceApp} · ` : ""}
                       {formatTimestamp(entry.lastLookedUpAt)}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`vocab-flashcard-btn${rowAddState === "saved" || rowAddState === "generated" ? " is-active" : ""}`}
+                    disabled={rowAddState === "saving"}
+                    aria-label={UI_COPY.a11y.addWordToFlashcard(entry.word)}
+                    title="一键保存为 FSRS-6 义项闪卡"
+                    onClick={() => void handleQuickAddRowFlashcard(entry)}
+                  >
+                    {rowAddState === "saving"
+                      ? "加入中..."
+                      : rowAddState === "saved" || rowAddState === "generated"
+                        ? "已加入 ✓"
+                        : "加入闪卡"}
                   </button>
                   <AnkiSyncButton
                     word={entry.word}
@@ -494,19 +609,6 @@ export function VocabTab({
                       ×
                     </button>
                   ) : null}
-                </div>
-
-                <div className="vocab-review-actions">
-                  {FSRS_RATINGS.map((btn) => (
-                    <button
-                      key={btn.rating} type="button"
-                      className={`vocab-rate-btn ${btn.className}${feedback?.rating === btn.rating ? " is-selected" : ""}`}
-                      disabled={isRatingBusy} aria-label={`${btn.label} ${entry.word}`}
-                      onClick={() => void handleSubmitRating(entry, btn.rating)}
-                    >
-                      {btn.label}
-                    </button>
-                  ))}
                 </div>
 
                 {isExpanded ? (

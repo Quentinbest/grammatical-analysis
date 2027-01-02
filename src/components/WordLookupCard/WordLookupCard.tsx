@@ -1,6 +1,12 @@
-import { type FormEvent, Fragment, type ReactNode, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { type FormEvent, Fragment, type ReactNode, useEffect, useState } from "react";
 import { UI_COPY } from "../../domain/copy.ts";
+import type {
+  QuickCreateFlashcardInput,
+  QuickCreateFlashcardResult,
+} from "../../domain/flashcard.ts";
 import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
+import { isTauriRuntime } from "../../domain/windowAppearance.ts";
 import {
   type DictStatus,
   WORD_FOLLOWUP_PRESETS,
@@ -67,11 +73,18 @@ export function WordLookupCard({
   const [localTabId, setLocalTabId] = useState("ecdict");
   const [glossRevealed, setGlossRevealed] = useState(false);
   const [followupDraft, setFollowupDraft] = useState("");
+  const [flashcardState, setFlashcardState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [flashcardGeneratedExample, setFlashcardGeneratedExample] = useState(false);
   const followup = useWordFollowup({
     scopeKey: state.requestId,
     requestIdPrefix: "word-fu-main-",
     transport: followupTransport,
   });
+
+  useEffect(() => {
+    setFlashcardState("idle");
+    setFlashcardGeneratedExample(false);
+  }, [state.requestId]);
 
   const resolvedTabId = activeDictTabId ?? localTabId;
   const handleTabSelect = (tabId: string) => {
@@ -140,6 +153,51 @@ export function WordLookupCard({
     triggerFollowup(cleaned);
   };
 
+  const handleQuickAddFlashcard = async () => {
+    if (flashcardState === "saving") return;
+    const structured = state.llm.kind === "ready" ? state.llm.card : null;
+    const input: QuickCreateFlashcardInput = {
+      word: state.word,
+      lemma: structured?.lemma || offlineEntry?.matchedLemma || state.word.toLowerCase(),
+      pos: structured?.pos || offlineEntry?.pos || "",
+      phonetic: offlineEntry?.phonetic || "",
+      sourceSentence: state.contextSentence ?? "",
+      senseMeaning: structured?.contextMeaning || offlineEntry?.translation.split(/\r?\n/)[0] || "",
+      dictGloss: offlineEntry?.translation || "",
+      sourceApp: state.sourceApp ?? "",
+    };
+    setFlashcardState("saving");
+    setFlashcardGeneratedExample(false);
+    try {
+      const res: QuickCreateFlashcardResult = isTauriRuntime()
+        ? await invoke<QuickCreateFlashcardResult>("quick_create_flashcard", { input })
+        : {
+            card: {
+              id: `local-fc-${Date.now()}`,
+              word: input.word,
+              wordLower: input.word.toLowerCase(),
+              lemma: input.lemma ?? "",
+              pos: input.pos ?? "",
+              phonetic: input.phonetic ?? "",
+              sourceSentence: input.sourceSentence || `Example with ${input.word}.`,
+              contextHash: "local",
+              senseMeaning: input.senseMeaning || input.word,
+              dictGloss: input.dictGloss ?? "",
+              sourceApp: input.sourceApp ?? "",
+              status: "active",
+              learningStep: null,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            },
+            generatedExample: !(input.sourceSentence ?? "").trim(),
+          };
+      setFlashcardGeneratedExample(Boolean(res.generatedExample));
+      setFlashcardState("saved");
+    } catch {
+      setFlashcardState("error");
+    }
+  };
+
   const allTabs: WordDictTabItem[] = [
     { id: "ecdict", label: "ECDICT 简明" },
     ...extraDictTabs,
@@ -183,6 +241,24 @@ export function WordLookupCard({
             {state.lookupCount !== null && state.lookupCount > 0 ? (
               <span className="word-count-chip">已查 {state.lookupCount} 次</span>
             ) : null}
+            <button
+              type="button"
+              className={`word-fc-btn${flashcardState === "saved" ? " is-saved" : ""}`}
+              disabled={flashcardState === "saving" || state.llm.kind === "streaming"}
+              aria-label={UI_COPY.a11y.addCurrentWordToFlashcard}
+              title="一键加入义项闪卡"
+              onClick={() => void handleQuickAddFlashcard()}
+            >
+              {flashcardState === "saving"
+                ? "加入中..."
+                : flashcardState === "saved"
+                  ? flashcardGeneratedExample
+                    ? "已加入（已生成例句）"
+                    : "已加入 ✓"
+                  : flashcardState === "error"
+                    ? "重试闪卡"
+                    : "+ 闪卡"}
+            </button>
             <AnkiSyncButton
               word={state.word}
               scopeKey={state.requestId}

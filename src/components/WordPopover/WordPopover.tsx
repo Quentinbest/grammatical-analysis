@@ -3,6 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { UI_COPY } from "../../domain/copy.ts";
+import type {
+  QuickCreateFlashcardInput,
+  QuickCreateFlashcardResult,
+} from "../../domain/flashcard.ts";
 import { handleRovingKeyDown } from "../../domain/rovingFocus.ts";
 import { speakOffline } from "../../domain/tts.ts";
 import { isProviderId, type ProviderId } from "../../domain/types.ts";
@@ -97,6 +101,8 @@ export function WordPopover() {
   const providerBootstrapPromiseRef = useRef<Promise<void> | null>(null);
   const claimedDeepLinksRef = useRef(false);
   const [isPinned, setIsPinned] = useState(false);
+  const [flashcardAddState, setFlashcardAddState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [flashcardGeneratedExample, setFlashcardGeneratedExample] = useState(false);
   const inputActiveRef = useRef(false);
 
   useEffect(() => {
@@ -234,6 +240,8 @@ export function WordPopover() {
     void listen("word-popover://dismissed", () => {
       if (active) {
         setIsPinned(false);
+        setFlashcardAddState("idle");
+        setFlashcardGeneratedExample(false);
         inputActiveRef.current = false;
         lastReportedHeightRef.current = null;
         wordLookup.reset();
@@ -299,6 +307,8 @@ export function WordPopover() {
   }, []);
 
   useEffect(() => {
+    setFlashcardAddState("idle");
+    setFlashcardGeneratedExample(false);
     if (scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 0;
     }
@@ -406,6 +416,60 @@ export function WordPopover() {
       ? wordLookup.state.lookupCount
       : null;
 
+  const activeFlashcardSeed: QuickCreateFlashcardInput | null = (() => {
+    if (wordLookup.state.kind !== "active") return null;
+    const offlineEntry =
+      wordLookup.state.offline?.kind === "hit" ? wordLookup.state.offline.entry : null;
+    const structured =
+      wordLookup.state.llm.kind === "ready" ? wordLookup.state.llm.card : null;
+    return {
+      word: wordLookup.state.word,
+      lemma: structured?.lemma || offlineEntry?.matchedLemma || wordLookup.state.word.toLowerCase(),
+      pos: structured?.pos || offlineEntry?.pos || "",
+      phonetic: offlineEntry?.phonetic || "",
+      sourceSentence: wordLookup.state.contextSentence ?? "",
+      senseMeaning: structured?.contextMeaning || offlineEntry?.translation.split(/\r?\n/)[0] || "",
+      dictGloss: offlineEntry?.translation || "",
+      sourceApp: wordLookup.state.sourceApp ?? "",
+    };
+  })();
+
+  const handleQuickAddFlashcard = async () => {
+    if (!activeFlashcardSeed || flashcardAddState === "saving") return;
+    setFlashcardAddState("saving");
+    setFlashcardGeneratedExample(false);
+    try {
+      const res: QuickCreateFlashcardResult | null = isTauriRuntime()
+        ? await invoke<QuickCreateFlashcardResult>("quick_create_flashcard", {
+            input: activeFlashcardSeed,
+          })
+        : {
+            card: {
+              id: `local-fc-${Date.now()}`,
+              word: activeFlashcardSeed.word,
+              wordLower: activeFlashcardSeed.word.toLowerCase(),
+              lemma: activeFlashcardSeed.lemma ?? "",
+              pos: activeFlashcardSeed.pos ?? "",
+              phonetic: activeFlashcardSeed.phonetic ?? "",
+              sourceSentence: activeFlashcardSeed.sourceSentence || `Example with ${activeFlashcardSeed.word}.`,
+              contextHash: "local",
+              senseMeaning: activeFlashcardSeed.senseMeaning || activeFlashcardSeed.word,
+              dictGloss: activeFlashcardSeed.dictGloss ?? "",
+              sourceApp: activeFlashcardSeed.sourceApp ?? "",
+              status: "active",
+              learningStep: null,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            },
+            generatedExample: !(activeFlashcardSeed.sourceSentence ?? "").trim(),
+          };
+      setFlashcardGeneratedExample(Boolean(res?.generatedExample));
+      setFlashcardAddState("saved");
+    } catch {
+      setFlashcardAddState("error");
+    }
+  };
+
   return (
     <div
       ref={shellRef}
@@ -417,9 +481,32 @@ export function WordPopover() {
       <div className="wp-dragbar" onMouseDown={handleDragBarMouseDown}>
         <span className="wp-dragbar-meta">
           {isPinned ? <span className="wp-pin-status">已固定</span> : null}
+          {flashcardAddState === "saved" ? (
+            <span className="wp-fc-saved-pill">
+              {flashcardGeneratedExample ? "已加入闪卡（已生成例句）" : "已加入闪卡"}
+            </span>
+          ) : null}
         </span>
         <span className="wp-drag-pill" aria-hidden="true" />
         <div className="wp-dragbar-actions">
+          {activeFlashcardSeed ? (
+            <button
+              type="button"
+              className={`wp-fc-btn${flashcardAddState === "saved" ? " is-saved" : ""}`}
+              disabled={flashcardAddState === "saving"}
+              aria-label={UI_COPY.a11y.addCurrentWordToFlashcard}
+              title="一键加入义项闪卡"
+              onClick={() => void handleQuickAddFlashcard()}
+            >
+              {flashcardAddState === "saving"
+                ? "加入中..."
+                : flashcardAddState === "saved"
+                  ? "已加入 ✓"
+                  : flashcardAddState === "error"
+                    ? "重试闪卡"
+                    : "+ 闪卡"}
+            </button>
+          ) : null}
           <button
             type="button"
             className={`wp-pin-btn${isPinned ? " is-pinned" : ""}`}

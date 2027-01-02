@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppFooterBar } from "./components/AppFooterBar.tsx";
@@ -7,6 +8,7 @@ import { GrammarStage } from "./components/GrammarStage.tsx";
 import { type HistoryEntry, SettingsDrawer } from "./components/SettingsDrawer/index.ts";
 import { WordLookupCard } from "./components/WordLookupCard/index.ts";
 import { UI_COPY } from "./domain/copy.ts";
+import { type FlashcardQueueSummary, getTotalDueCount } from "./domain/flashcard.ts";
 import type { CardTheme } from "./domain/types.ts";
 import {
   WINDOW_MATERIAL_STORAGE_KEY,
@@ -46,6 +48,7 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [captureError, setCaptureError] = useState<SelectionErrorEvent | null>(null);
   const [lastFailingSentence, setLastFailingSentence] = useState<string | null>(null);
+  const [flashcardDueCount, setFlashcardDueCount] = useState(0);
   const topbarInputRef = useRef<HTMLInputElement>(null);
 
   const { isDragOver, globalImportProgress } = useMdxDragDrop();
@@ -190,6 +193,46 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
+    const refreshDueCount = () => {
+      void invoke<FlashcardQueueSummary>("get_flashcard_queue_summary")
+        .then((summary) => {
+          if (active && summary) {
+            setFlashcardDueCount(getTotalDueCount(summary));
+          }
+        })
+        .catch(() => {});
+    };
+
+    refreshDueCount();
+    void listen("flashcards://updated", () => {
+      if (active) refreshDueCount();
+    }).then((fn) => {
+      if (active) {
+        unlisten = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const handleOpenFlashcardReview = () => {
+    if (isTauriRuntime()) {
+      void invoke("open_flashcard_review_window").catch(() => {});
+    } else if (typeof window !== "undefined") {
+      window.open(`${window.location.pathname}?view=flashcard-review`, "_blank");
+    }
+  };
+
   const handleOpenSettings = () => {
     let hasTauriWindow = false;
     if (isTauriRuntime()) {
@@ -234,6 +277,8 @@ export function App() {
         onSubmit={handleSubmit}
         onCancelWord={() => void wordLookup.cancel()}
         onCancelGrammar={() => void cancel()}
+        flashcardDueCount={flashcardDueCount}
+        onOpenFlashcardReview={handleOpenFlashcardReview}
       />
 
       <main className="app-stage">

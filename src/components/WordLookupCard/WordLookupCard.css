@@ -157,6 +157,34 @@
   color: var(--text-main);
 }
 
+.word-fc-btn {
+  border: 1px solid var(--btn-bd);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  border-radius: 7px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.word-fc-btn:hover:not(:disabled) {
+  color: var(--text-main);
+}
+
+.word-fc-btn.is-saved {
+  border-color: var(--btn-active-bd);
+  background: var(--btn-active-bg);
+  color: var(--btn-active-fg);
+}
+
+.word-fc-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .word-llm-panel {
   display: flex;
   flex-direction: column;

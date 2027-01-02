@@ -61,6 +61,101 @@
   color: var(--btn-active-fg);
 }
 
+.topbar-flashcard-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--btn-bd);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.topbar-flashcard-btn:hover {
+  color: var(--text-main);
+  border-color: var(--text-sub);
+}
+
+.topbar-flashcard-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--btn-active-bg);
+  color: var(--btn-active-fg);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.fc-settings-panel {
+  gap: 8px;
+}
+
+.fc-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fc-settings-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-main);
+}
+
+.fc-settings-seg {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.fc-settings-number {
+  width: 72px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--btn-bd);
+  background: var(--frame-bg);
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.vocab-flashcard-btn {
+  border: 1px solid var(--btn-bd);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  align-self: center;
+}
+
+.vocab-flashcard-btn:hover {
+  color: var(--text-main);
+  border-color: var(--text-sub);
+}
+
+.vocab-flashcard-btn.is-active {
+  background: var(--btn-active-bg);
+  border-color: var(--btn-active-bd);
+  color: var(--btn-active-fg);
+}
+
 .dict-status-chip {
   font-size: 11.5px;
   padding: 4px 8px;

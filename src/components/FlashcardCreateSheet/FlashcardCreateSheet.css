@@ -1,0 +1,179 @@
+.fc-create-sheet {
+  border: 1px solid var(--card-bd);
+  background: var(--card-bg);
+  color: var(--text-main);
+  border-radius: 11px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--font-ui);
+}
+
+.fc-create-sheet.is-compact {
+  margin-bottom: 10px;
+  padding: 10px 11px;
+  background: var(--note-bg);
+  border-color: var(--note-bd);
+}
+
+.fc-create-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fc-create-title-row {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-create-word {
+  font-size: 13.5px;
+  color: var(--text-main);
+}
+
+.fc-create-pos {
+  font-size: 11px;
+  color: var(--text-sub);
+  background: var(--frame-bg);
+  border: 1px solid var(--frame-bd);
+  padding: 0 5px;
+  border-radius: 5px;
+}
+
+.fc-create-subtitle {
+  font-size: 11.5px;
+  color: var(--text-sub);
+}
+
+.fc-create-close-btn {
+  border: 1px solid var(--btn-bd);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1;
+  font-size: 14px;
+  padding: 0;
+}
+
+.fc-create-close-btn:hover {
+  color: var(--text-main);
+}
+
+.fc-create-notice {
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--caveat-bg);
+  border: 1px solid var(--caveat-bd);
+  color: var(--caveat-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fc-create-notice-senses {
+  opacity: 0.92;
+}
+
+.fc-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fc-create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fc-create-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.fc-create-input,
+.fc-create-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--btn-bd);
+  background: var(--frame-bg);
+  color: var(--text-main);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.fc-create-error {
+  font-size: 11.5px;
+  color: var(--warn-fg);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-bd);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+.fc-create-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fc-create-save-btn {
+  border: 1px solid var(--btn-active-bd);
+  background: var(--btn-active-bg);
+  color: var(--btn-active-fg);
+  border-radius: 7px;
+  padding: 5px 11px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fc-create-save-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fc-create-cancel-btn {
+  border: 1px solid var(--btn-bd);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fc-create-cancel-btn:hover {
+  color: var(--text-main);
+}
+
+.fc-bulk-textarea {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.fc-bulk-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+  cursor: pointer;
+}
