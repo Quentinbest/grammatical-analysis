@@ -604,6 +604,12 @@ pub(super) fn apply_snapshot_tx(
         }
     }
 
+    // Apply flashcards before fsrs_state so Merge compares against pre-merge local fsrs_state.
+    let (fc_applied, fc_skipped) =
+        apply_flashcards_tx(conn, &snapshot.flashcards, &snapshot.fsrs_state)?;
+    applied.flashcards = fc_applied;
+    skipped.flashcards = fc_skipped;
+
     for card in &snapshot.fsrs_state {
         let existing: Option<(i64, u64)> = conn
             .query_row(
@@ -680,10 +686,6 @@ pub(super) fn apply_snapshot_tx(
         )?;
         applied.review_logs += 1;
     }
-
-    let (fc_applied, fc_skipped) = apply_flashcards_tx(conn, &snapshot.flashcards)?;
-    applied.flashcards = fc_applied;
-    skipped.flashcards = fc_skipped;
 
     Ok((applied, skipped))
 }

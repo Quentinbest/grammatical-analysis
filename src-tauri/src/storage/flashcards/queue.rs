@@ -2,7 +2,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::storage::fsrs::{
     preview_flashcard_intervals, schedule_flashcard_review, sense_card_id, FsrsCardState,
-    FsrsRating, MS_PER_DAY, SENSE_CARD_PREFIX,
+    FsrsRating, MS_PER_MINUTE, SENSE_CARD_PREFIX,
 };
 use crate::storage::{unix_timestamp_millis, ReviewLogEntry, Storage, StorageError};
 
@@ -13,6 +13,7 @@ use super::{
 };
 
 const RECENT_LOGS_PER_CARD: i64 = 5;
+const LEARN_AHEAD_WINDOW_MS: i64 = 20 * MS_PER_MINUTE;
 
 fn row_to_optional_fsrs_state(
     row: &rusqlite::Row<'_>,
@@ -32,8 +33,13 @@ fn row_to_optional_fsrs_state(
     }))
 }
 
-fn day_start_utc_ms(now_ms: i64) -> i64 {
-    now_ms.div_euclid(MS_PER_DAY) * MS_PER_DAY
+fn local_day_start_ms(conn: &Connection, now_ms: i64) -> Result<i64, StorageError> {
+    conn.query_row(
+        "SELECT CAST(strftime('%s', datetime(?1 / 1000, 'unixepoch', 'localtime', 'start of day'), 'utc') AS INTEGER) * 1000",
+        params![now_ms],
+        |row| row.get(0),
+    )
+    .map_err(StorageError::from)
 }
 
 fn count_new_reviewed_since(conn: &Connection, day_start_ms: i64) -> Result<u64, StorageError> {
@@ -115,8 +121,9 @@ impl Storage {
     ) -> Result<FlashcardQueueSummary, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let settings = read_flashcard_settings_from_conn(&conn)?;
-        let day_start_ms = day_start_utc_ms(now_ms);
+        let day_start_ms = local_day_start_ms(&conn, now_ms)?;
         let new_reviewed_today = count_new_reviewed_since(&conn, day_start_ms)?;
+        let learn_ahead_cutoff = now_ms.saturating_add(LEARN_AHEAD_WINDOW_MS);
 
         let learning_count: i64 = conn.query_row(
             "SELECT COUNT(*)
@@ -125,7 +132,7 @@ impl Storage {
              WHERE c.status = 'active'
                AND c.learning_step IS NOT NULL
                AND (f.due_at IS NULL OR f.due_at <= ?1)",
-            params![now_ms],
+            params![learn_ahead_cutoff],
             |row| row.get(0),
         )?;
 
@@ -184,8 +191,9 @@ impl Storage {
     ) -> Result<Vec<FlashcardReviewItem>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let settings = read_flashcard_settings_from_conn(&conn)?;
-        let day_start_ms = day_start_utc_ms(now_ms);
+        let day_start_ms = local_day_start_ms(&conn, now_ms)?;
         let new_reviewed_today = count_new_reviewed_since(&conn, day_start_ms)?;
+        let learn_ahead_cutoff = now_ms.saturating_add(LEARN_AHEAD_WINDOW_MS);
         let remaining_new_quota =
             u64::from(settings.daily_new_limit).saturating_sub(new_reviewed_today);
         let max_items = if limit == 0 {
@@ -261,6 +269,31 @@ impl Storage {
             let rows = stmt.query_map(params![new_limit], row_to_flashcard_entry)?;
             for row in rows {
                 candidates.push((row?, None));
+            }
+        }
+
+        if candidates.len() < max_items {
+            let mut stmt = conn.prepare(
+                "SELECT c.id, c.word, c.word_lower, c.lemma, c.pos, c.phonetic,
+                        c.source_sentence, c.context_hash, c.sense_meaning, c.dict_gloss,
+                        c.source_app, c.status, c.learning_step, c.created_at, c.updated_at,
+                        f.card_id, f.stability, f.difficulty, f.due_at, f.reps, f.lapses, f.updated_at
+                 FROM flashcards c
+                 INNER JOIN fsrs_state f ON f.card_id = 'sense:' || c.id
+                 WHERE c.status = 'active'
+                   AND c.learning_step IS NOT NULL
+                   AND f.due_at > ?1
+                   AND f.due_at <= ?2
+                 ORDER BY f.due_at ASC, c.created_at ASC",
+            )?;
+            let rows = stmt.query_map(params![now_ms, learn_ahead_cutoff], |row| {
+                Ok((row_to_flashcard_entry(row)?, row_to_optional_fsrs_state(row, 15)?))
+            })?;
+            for row in rows {
+                if candidates.len() >= max_items {
+                    break;
+                }
+                candidates.push(row?);
             }
         }
 
@@ -417,6 +450,28 @@ impl Storage {
 
         let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let tx = conn.transaction()?;
+
+        let card_exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM flashcards WHERE id = ?1",
+                params![flashcard_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if card_exists.is_none() {
+            return Err(StorageError::Validation("flashcard no longer exists".into()));
+        }
+
+        let latest_log_id: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM review_logs WHERE card_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![fsrs_card_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if latest_log_id != Some(receipt.log_id) {
+            return Err(StorageError::Validation("review receipt is stale".into()));
+        }
 
         tx.execute(
             "DELETE FROM review_logs WHERE id = ?1 AND card_id = ?2",

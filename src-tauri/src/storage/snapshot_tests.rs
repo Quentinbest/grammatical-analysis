@@ -416,3 +416,98 @@ fn snapshot_v2_round_trips_flashcards_and_accepts_v1_payloads() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn snapshot_v2_merge_preserves_local_learning_step_on_content_only_edit() {
+    let dir = temp_test_dir("flashcards-learning-step-merge");
+    let dst = Storage::open_in_memory().expect("open dst");
+    let card = dst
+        .create_flashcard(&crate::storage::CreateFlashcardInput {
+            word: "sanction".into(),
+            lemma: "sanction".into(),
+            pos: "v.".into(),
+            phonetic: "/ˈsæŋkʃən/".into(),
+            source_sentence: "The board refused to sanction the overrun.".into(),
+            sense_meaning: "批准".into(),
+            dict_gloss: "approve".into(),
+            source_app: "Safari".into(),
+        })
+        .expect("create flashcard");
+    let review = dst
+        .submit_flashcard_review(&card.id, FsrsRating::Good, 2_000)
+        .expect("review enters learning step 1");
+    assert_eq!(review.next_learning_step, Some(1));
+
+    // Incoming content edit is newer (updated_at = 5_000) with learning_step = None,
+    // while its fsrs_state is older (updated_at = 1_500, reps = 0) -> must keep local learning_step = Some(1).
+    let mut edited_card = card.clone();
+    edited_card.sense_meaning = "正式批准".into();
+    edited_card.learning_step = None;
+    edited_card.updated_at = 5_000;
+
+    let mut older_fsrs = review.next_state.clone();
+    older_fsrs.updated_at = 1_500;
+    older_fsrs.reps = 0;
+
+    let content_only_snap = PortableSnapshot {
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
+        app_version: "0.12.1".into(),
+        exported_at_unix_secs: 1_700_000_000,
+        providers: vec![],
+        custom_actions: vec![],
+        preferences: Default::default(),
+        history: vec![],
+        word_lookups: vec![],
+        word_lookup_contexts: vec![],
+        fsrs_state: vec![older_fsrs],
+        review_logs: vec![],
+        flashcards: vec![edited_card.clone()],
+    };
+    let snap_path = dir.join("content-edit.json");
+    fs::write(&snap_path, serde_json::to_vec(&content_only_snap).unwrap()).unwrap();
+    dst.import_json_snapshot_from_path(&snap_path, SnapshotImportMode::Merge, None)
+        .expect("merge content edit");
+
+    let after_content = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(after_content[0].sense_meaning, "正式批准");
+    assert_eq!(after_content[0].updated_at, 5_000);
+    assert_eq!(
+        after_content[0].learning_step,
+        Some(1),
+        "older incoming fsrs_state must not overwrite local learning_step"
+    );
+
+    // Same fsrs_state timestamp/reps with another content edit also preserves local learning_step.
+    edited_card.sense_meaning = "正式核准".into();
+    edited_card.updated_at = 6_000;
+    let equal_fsrs_snap = PortableSnapshot {
+        fsrs_state: vec![review.next_state.clone()],
+        flashcards: vec![edited_card.clone()],
+        ..content_only_snap.clone()
+    };
+    fs::write(&snap_path, serde_json::to_vec(&equal_fsrs_snap).unwrap()).unwrap();
+    dst.import_json_snapshot_from_path(&snap_path, SnapshotImportMode::Merge, None)
+        .expect("merge equal fsrs edit");
+    let after_equal = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(after_equal[0].sense_meaning, "正式核准");
+    assert_eq!(after_equal[0].learning_step, Some(1));
+
+    // Newer incoming fsrs_state (updated_at = 7_000, reps = 2) MUST update learning_step.
+    edited_card.learning_step = None;
+    edited_card.updated_at = 7_000;
+    let mut newer_fsrs = review.next_state;
+    newer_fsrs.updated_at = 7_000;
+    newer_fsrs.reps = 2;
+    let newer_review_snap = PortableSnapshot {
+        fsrs_state: vec![newer_fsrs],
+        flashcards: vec![edited_card],
+        ..content_only_snap
+    };
+    fs::write(&snap_path, serde_json::to_vec(&newer_review_snap).unwrap()).unwrap();
+    dst.import_json_snapshot_from_path(&snap_path, SnapshotImportMode::Merge, None)
+        .expect("merge newer review");
+    let after_review = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(after_review[0].learning_step, None);
+
+    let _ = fs::remove_dir_all(&dir);
+}

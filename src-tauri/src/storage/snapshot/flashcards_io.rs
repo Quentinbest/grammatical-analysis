@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::storage::flashcards::{row_to_flashcard_entry, FlashcardEntry};
+use crate::storage::fsrs::{sense_card_id, FsrsCardState};
 use crate::storage::StorageError;
 
 pub(super) fn read_flashcards_from_conn(conn: &Connection) -> Result<Vec<FlashcardEntry>, StorageError> {
@@ -21,19 +24,30 @@ pub(super) fn read_flashcards_from_conn(conn: &Connection) -> Result<Vec<Flashca
 pub(super) fn apply_flashcards_tx(
     conn: &Connection,
     flashcards: &[FlashcardEntry],
+    incoming_fsrs: &[FsrsCardState],
 ) -> Result<(usize, usize), StorageError> {
+    let mut incoming_fsrs_map: HashMap<&str, (i64, u64)> = HashMap::new();
+    for state in incoming_fsrs {
+        let entry = incoming_fsrs_map
+            .entry(state.card_id.as_str())
+            .or_insert((state.updated_at, state.reps));
+        if (state.updated_at, state.reps) > *entry {
+            *entry = (state.updated_at, state.reps);
+        }
+    }
+
     let mut applied = 0usize;
     let mut skipped = 0usize;
 
     for card in flashcards {
-        let existing_updated: Option<i64> = conn
+        let existing: Option<(i64, Option<i64>)> = conn
             .query_row(
-                "SELECT updated_at FROM flashcards WHERE id = ?1",
+                "SELECT updated_at, learning_step FROM flashcards WHERE id = ?1",
                 params![card.id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        match existing_updated {
+        match existing {
             None => {
                 conn.execute(
                     "INSERT INTO flashcards (
@@ -60,8 +74,27 @@ pub(super) fn apply_flashcards_tx(
                 )?;
                 applied += 1;
             }
-            Some(cur_updated) => {
+            Some((cur_updated, cur_learning_step)) => {
                 if card.updated_at > cur_updated {
+                    let fsrs_id = sense_card_id(&card.id);
+                    let local_fsrs: Option<(i64, u64)> = conn
+                        .query_row(
+                            "SELECT updated_at, reps FROM fsrs_state WHERE card_id = ?1",
+                            params![fsrs_id],
+                            |row| Ok((row.get(0)?, row.get::<_, i64>(1)?.max(0) as u64)),
+                        )
+                        .optional()?;
+                    let should_overwrite_learning_step =
+                        match (local_fsrs, incoming_fsrs_map.get(fsrs_id.as_str())) {
+                            (None, _) => true,
+                            (Some(local), Some(&incoming)) => incoming > local,
+                            (Some(_), None) => false,
+                        };
+                    let next_learning_step = if should_overwrite_learning_step {
+                        card.learning_step.map(i64::from)
+                    } else {
+                        cur_learning_step
+                    };
                     conn.execute(
                         "UPDATE flashcards
                          SET word = ?2, word_lower = ?3, lemma = ?4, pos = ?5, phonetic = ?6,
@@ -82,7 +115,7 @@ pub(super) fn apply_flashcards_tx(
                             card.dict_gloss,
                             card.source_app,
                             card.status.as_str(),
-                            card.learning_step.map(i64::from),
+                            next_learning_step,
                             card.updated_at,
                         ],
                     )?;

@@ -479,6 +479,54 @@ impl Storage {
         Ok(found.is_some())
     }
 
+    pub fn find_flashcard_by_word_and_context(
+        &self,
+        word_lower: &str,
+        context_hash: &str,
+    ) -> Result<Option<FlashcardEntry>, StorageError> {
+        let normalized_word = word_lower.trim().to_ascii_lowercase();
+        let normalized_hash = context_hash.trim();
+        if normalized_word.is_empty() || normalized_hash.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.query_row(
+            "SELECT id, word, word_lower, lemma, pos, phonetic, source_sentence, context_hash,
+                    sense_meaning, dict_gloss, source_app, status, learning_step, created_at, updated_at
+             FROM flashcards
+             WHERE word_lower = ?1 AND context_hash = ?2
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1",
+            params![normalized_word, normalized_hash],
+            row_to_flashcard_entry,
+        )
+        .optional()
+        .map_err(StorageError::from)
+    }
+
+    pub fn find_latest_flashcard_for_word(
+        &self,
+        word_lower: &str,
+    ) -> Result<Option<FlashcardEntry>, StorageError> {
+        let normalized_word = word_lower.trim().to_ascii_lowercase();
+        if normalized_word.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.query_row(
+            "SELECT id, word, word_lower, lemma, pos, phonetic, source_sentence, context_hash,
+                    sense_meaning, dict_gloss, source_app, status, learning_step, created_at, updated_at
+             FROM flashcards
+             WHERE word_lower = ?1
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1",
+            params![normalized_word],
+            row_to_flashcard_entry,
+        )
+        .optional()
+        .map_err(StorageError::from)
+    }
+
     pub fn list_all_flashcards(
         &self,
         status: Option<FlashcardStatus>,
