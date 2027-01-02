@@ -17,6 +17,8 @@ export interface AppTopbarProps {
   readonly onSubmit: (event: FormEvent) => void;
   readonly onCancelWord: () => void;
   readonly onCancelGrammar: () => void;
+  readonly flashcardDueCount?: number;
+  readonly onOpenFlashcardReview?: () => void;
 }
 
 export function AppTopbar({
@@ -33,6 +35,8 @@ export function AppTopbar({
   onSubmit,
   onCancelWord,
   onCancelGrammar,
+  flashcardDueCount = 0,
+  onOpenFlashcardReview,
 }: AppTopbarProps) {
   return (
     <header className="app-topbar" data-tauri-drag-region>
@@ -64,6 +68,20 @@ export function AppTopbar({
             词语释义
           </button>
         </div>
+        {onOpenFlashcardReview ? (
+          <button
+            type="button"
+            className="topbar-flashcard-btn"
+            aria-label={UI_COPY.a11y.openFlashcardReview}
+            title="打开义项闪卡复习窗口"
+            onClick={onOpenFlashcardReview}
+          >
+            <span>闪卡复习</span>
+            {flashcardDueCount > 0 ? (
+              <span className="topbar-flashcard-badge">{flashcardDueCount}</span>
+            ) : null}
+          </button>
+        ) : null}
       </div>
       <form className="topbar-input-row" onSubmit={onSubmit}>
         <input

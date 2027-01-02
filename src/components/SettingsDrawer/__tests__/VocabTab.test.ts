@@ -90,11 +90,53 @@ describe("VocabTab Variant A", () => {
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
-  it("switches across all, blindspot, and weekly filters and submits 4-button FSRS ratings", async () => {
-    const ratingCalls: Array<{ word: string; rating: number }> = [];
+  it("switches across all, blindspot, and weekly filters, removes legacy inline ratings, and creates sense flashcards", async () => {
+    const createdCards: Array<Record<string, unknown>> = [];
+    const openedReviewWindow = vi.fn();
+    const savedFlashcardSettings: Array<Record<string, unknown>> = [];
 
     invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
       if (cmd === "get_fsrs_desired_retention") return 0.9;
+      if (cmd === "get_flashcard_settings") {
+        return {
+          ratingMode: "4-key",
+          learningStepsEnabled: true,
+          dailyNewLimit: 20,
+          desiredRetention: 0.9,
+        };
+      }
+      if (cmd === "set_flashcard_settings") {
+        savedFlashcardSettings.push((args?.settings as Record<string, unknown>) ?? {});
+        return args?.settings;
+      }
+      if (cmd === "open_flashcard_review_window") {
+        openedReviewWindow();
+        return null;
+      }
+      if (cmd === "quick_create_flashcard") {
+        const input = (args?.input as Record<string, unknown>) ?? {};
+        createdCards.push(input);
+        return {
+          card: {
+            id: "fc-new-1",
+            word: String(input.word ?? ""),
+            wordLower: String(input.word ?? "").toLowerCase(),
+            lemma: String(input.lemma ?? ""),
+            pos: "",
+            phonetic: "",
+            sourceSentence: String(input.sourceSentence ?? ""),
+            contextHash: "h2",
+            senseMeaning: String(input.senseMeaning ?? ""),
+            dictGloss: "",
+            sourceApp: String(input.sourceApp ?? ""),
+            status: "active",
+            learningStep: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          generatedExample: false,
+        };
+      }
       if (cmd === "get_ankiconnect_config") {
         return { url: "http://127.0.0.1:8765", deck: "Default", model: "Basic" };
       }
@@ -106,20 +148,6 @@ describe("VocabTab Variant A", () => {
         return sampleEntries
           .filter((e) => e.lastLookedUpAt >= now - 7 * 86_400_000)
           .map((e) => ({ ...e, contexts: [] }));
-      }
-      if (cmd === "submit_word_review_rating") {
-        const word = String(args?.word ?? "");
-        const rating = Number(args?.rating ?? 0);
-        ratingCalls.push({ word, rating });
-        return {
-          cardId: `word:${word}`,
-          stability: rating >= 3 ? 3.7 : 0.48,
-          difficulty: rating >= 3 ? 5.16 : 7.6,
-          dueAt: now + (rating === 4 ? 8 * 86_400_000 : rating === 3 ? 4 * 86_400_000 : rating === 2 ? 2 * 86_400_000 : 3_600_000),
-          reps: 1,
-          lapses: rating === 1 ? 1 : 0,
-          updatedAt: now,
-        };
       }
       return [];
     });
@@ -137,6 +165,30 @@ describe("VocabTab Variant A", () => {
     await flushMicrotasks();
 
     expect(container.querySelectorAll(".vocab-item-block")).toHaveLength(3);
+    // Legacy inline FSRS_RATINGS buttons must be removed
+    expect(container.querySelectorAll(".vocab-review-actions")).toHaveLength(0);
+    expect(container.querySelectorAll(".vocab-rate-btn")).toHaveLength(0);
+
+    // Open flashcard review window button
+    const openReviewBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "打开闪卡复习",
+    );
+    await act(async () => {
+      openReviewBtn?.click();
+    });
+    expect(openedReviewWindow).toHaveBeenCalledTimes(1);
+
+    // Toggle 2-key rating mode in FlashcardSettingsPanel
+    const twoKeyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(
+      (b) => b.textContent?.trim() === "2 键 Mochi",
+    );
+    await act(async () => {
+      twoKeyBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(savedFlashcardSettings).toContainEqual(
+      expect.objectContaining({ ratingMode: "2-key" }),
+    );
 
     const blindspotTab = container.querySelector<HTMLButtonElement>(
       '[data-vocab-filter="blindspot"]',
@@ -156,48 +208,24 @@ describe("VocabTab Variant A", () => {
     expect(container.querySelectorAll(".vocab-item-block")).toHaveLength(2);
     expect(container.querySelector('[data-vocab-word="boil the ocean"]')).toBeNull();
 
-    const goodBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="良好 ubiquitous"]',
+    // One-click add flashcard for ubiquitous without opening a modal form
+    const addFlashcardBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.addWordToFlashcard("ubiquitous")}"]`,
     );
+    expect(addFlashcardBtn).not.toBeNull();
     await act(async () => {
-      goodBtn?.click();
+      addFlashcardBtn?.click();
     });
     await flushMicrotasks();
 
-    const easyBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="简单 ubiquitous"]',
-    );
-    await act(async () => {
-      easyBtn?.click();
+    expect(createdCards).toHaveLength(1);
+    expect(createdCards[0]).toMatchObject({
+      word: "ubiquitous",
+      senseMeaning: "无处不在的",
+      sourceSentence: "Smartphones are ubiquitous in modern offices.",
     });
-    await flushMicrotasks();
-
-    const hardBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="困难 candor"]',
-    );
-    await act(async () => {
-      hardBtn?.click();
-    });
-    await flushMicrotasks();
-
-    const againBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="忘记 candor"]',
-    );
-    await act(async () => {
-      againBtn?.click();
-    });
-    await flushMicrotasks();
-
-    expect(ratingCalls).toEqual([
-      { word: "ubiquitous", rating: 3 },
-      { word: "ubiquitous", rating: 4 },
-      { word: "candor", rating: 2 },
-      { word: "candor", rating: 1 },
-    ]);
-    expect(easyBtn?.classList.contains("is-selected")).toBe(true);
-    expect(againBtn?.classList.contains("is-selected")).toBe(true);
-    expect(container.textContent).toContain("简单 · 8天后复习");
-    expect(container.textContent).toContain("忘记 · 稍后复习");
+    expect(addFlashcardBtn?.textContent?.trim()).toBe("已加入 ✓");
+    expect(container.textContent).toContain("已加入「ubiquitous」到闪卡");
   });
 
   it("updates desired retention and runs AnkiConnect connection test and sync", async () => {
@@ -810,5 +838,342 @@ describe("VocabTab Variant A", () => {
     });
     await flushMicrotasks();
     expect(syncCalls[0]?.scope).toEqual({ kind: "due" });
+  });
+
+  it("supports one-click add with auto-generated example, bulk vocab add, and bulk text import", async () => {
+    const quickCalls: Array<Record<string, unknown>> = [];
+    const bulkCalls: Array<Record<string, unknown>> = [];
+
+    const entriesWithContextless: WordLookupEntry[] = [
+      ...sampleEntries,
+      {
+        id: "wl-no-ctx",
+        word: "ephemeral",
+        wordLower: "ephemeral",
+        lemma: "ephemeral",
+        contextNote: "短暂的",
+        sourceSentence: null,
+        sourceApp: "Notes",
+        lookupCount: 2,
+        firstLookedUpAt: now - 1_000,
+        lastLookedUpAt: now - 1_000,
+      },
+    ];
+
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_fsrs_desired_retention") return 0.9;
+      if (cmd === "get_flashcard_settings") {
+        return {
+          ratingMode: "4-key",
+          learningStepsEnabled: true,
+          dailyNewLimit: 20,
+          desiredRetention: 0.9,
+        };
+      }
+      if (cmd === "get_ankiconnect_config") {
+        return { url: "http://127.0.0.1:8765", deck: "Default", model: "Basic" };
+      }
+      if (cmd === "list_due_review_words") return [];
+      if (cmd === "quick_create_flashcard") {
+        const input = (args?.input as Record<string, unknown>) ?? {};
+        quickCalls.push(input);
+        const missingSentence = !String(input.sourceSentence ?? "").trim();
+        return {
+          card: {
+            id: "fc-gen-1",
+            word: String(input.word ?? ""),
+            wordLower: String(input.word ?? "").toLowerCase(),
+            lemma: String(input.lemma ?? ""),
+            pos: "",
+            phonetic: "",
+            sourceSentence: missingSentence
+              ? "Her ephemeral fame faded before autumn arrived."
+              : String(input.sourceSentence ?? ""),
+            contextHash: "h-gen",
+            senseMeaning: String(input.senseMeaning ?? ""),
+            dictGloss: "",
+            sourceApp: String(input.sourceApp ?? ""),
+            status: "active",
+            learningStep: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          generatedExample: missingSentence,
+        };
+      }
+      if (cmd === "bulk_create_flashcards") {
+        bulkCalls.push(args ?? {});
+        const items = (args?.items as Array<Record<string, unknown>>) ?? [];
+        const generated = args?.generateMissingExamples
+          ? items.filter((i) => !String(i.sourceSentence ?? "").trim()).length
+          : 0;
+        return {
+          createdCount: Math.max(0, items.length - 1),
+          skippedCount: items.length > 0 ? 1 : 0,
+          generatedExamplesCount: generated,
+          failedCount: 0,
+        };
+      }
+      return [];
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: entriesWithContextless,
+          formatTimestamp: () => "刚刚",
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    // 1. One-click add on contextless word triggers generated example notice
+    const ephemeralBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.addWordToFlashcard("ephemeral")}"]`,
+    );
+    expect(ephemeralBtn).not.toBeNull();
+    await act(async () => {
+      ephemeralBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(quickCalls).toHaveLength(1);
+    expect(quickCalls[0]).toMatchObject({
+      word: "ephemeral",
+      sourceSentence: "",
+      senseMeaning: "短暂的",
+    });
+    expect(ephemeralBtn?.textContent?.trim()).toBe("已加入 ✓");
+    expect(container.textContent).toContain("已加入「ephemeral」到闪卡（已自动生成示例句）");
+
+    // 2. Bulk add filtered vocab list
+    const bulkAddBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.bulkAddVocabToFlashcard}"]`,
+    );
+    expect(bulkAddBtn).not.toBeNull();
+    await act(async () => {
+      bulkAddBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(bulkCalls).toHaveLength(1);
+    expect(bulkCalls[0]?.generateMissingExamples).toBe(true);
+    expect((bulkCalls[0]?.items as unknown[]) ?? []).toHaveLength(4);
+    expect(container.textContent).toContain("已导入 3 张闪卡（自动生成 1 条例句，跳过 1 张重复）");
+
+    // 3. Bulk text import via FlashcardBulkImportSheet
+    const openBulkTextBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.toggleBulkFlashcardImport}"]`,
+    );
+    await act(async () => {
+      openBulkTextBtn?.click();
+    });
+    await flushMicrotasks();
+
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      `textarea[aria-label="${UI_COPY.a11y.flashcardBulkImportTextarea}"]`,
+    );
+    expect(textarea).not.toBeNull();
+
+    await act(async () => {
+      if (textarea) {
+        const setter = Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )?.set;
+        setter?.call(
+          textarea,
+          "sanction\t批准\tThe board will sanction the plan.\nmitigate\t缓解\ncandor",
+        );
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await flushMicrotasks();
+    expect(container.textContent).toContain("已识别 3 条");
+
+    const submitBulkBtn = container.querySelector<HTMLButtonElement>(".fc-create-save-btn");
+    expect(submitBulkBtn?.disabled).toBe(false);
+    await act(async () => {
+      submitBulkBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(bulkCalls).toHaveLength(2);
+    expect(bulkCalls[1]?.items).toEqual([
+      {
+        word: "sanction",
+        senseMeaning: "批准",
+        sourceSentence: "The board will sanction the plan.",
+      },
+      {
+        word: "mitigate",
+        senseMeaning: "缓解",
+      },
+      {
+        word: "candor",
+      },
+    ]);
+    expect(container.textContent).toContain("已导入 2 张闪卡（自动生成 2 条例句，跳过 1 张重复）");
+  });
+
+  it("disables row add button after saving, reports alreadyExisted, caps bulk import at 200, and lets daily limit clear", async () => {
+    let quickCreateCalls = 0;
+    const savedSettings: Array<Record<string, unknown>> = [];
+
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_fsrs_desired_retention") return 0.9;
+      if (cmd === "get_flashcard_settings") {
+        return {
+          ratingMode: "4-key",
+          learningStepsEnabled: true,
+          dailyNewLimit: 20,
+          desiredRetention: 0.9,
+        };
+      }
+      if (cmd === "set_flashcard_settings") {
+        savedSettings.push((args?.settings as Record<string, unknown>) ?? {});
+        return args?.settings;
+      }
+      if (cmd === "get_ankiconnect_config") {
+        return { url: "http://127.0.0.1:8765", deck: "Default", model: "Basic" };
+      }
+      if (cmd === "list_due_review_words") return [];
+      if (cmd === "quick_create_flashcard") {
+        quickCreateCalls += 1;
+        const input = (args?.input as Record<string, unknown>) ?? {};
+        const word = String(input.word ?? "");
+        const alreadyExisted = word === "candor";
+        return {
+          card: {
+            id: `fc-${word}`,
+            word,
+            wordLower: word.toLowerCase(),
+            lemma: String(input.lemma ?? ""),
+            pos: "",
+            phonetic: "",
+            sourceSentence: String(input.sourceSentence ?? ""),
+            contextHash: `h-${word}`,
+            senseMeaning: String(input.senseMeaning ?? ""),
+            dictGloss: "",
+            sourceApp: String(input.sourceApp ?? ""),
+            status: "active",
+            learningStep: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          generatedExample: false,
+          alreadyExisted,
+        };
+      }
+      return [];
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(VocabTab, {
+          wordLookups: sampleEntries,
+          formatTimestamp: () => "刚刚",
+          onClose: () => {},
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    // 1. Row button disables after saving and blocks duplicate submit
+    const ubiBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.addWordToFlashcard("ubiquitous")}"]`,
+    );
+    await act(async () => {
+      ubiBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(ubiBtn?.textContent?.trim()).toBe("已加入 ✓");
+    expect(ubiBtn?.disabled).toBe(true);
+    await act(async () => {
+      ubiBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(quickCreateCalls).toBe(1);
+
+    // 2. alreadyExisted displays "已在闪卡中" and disables button
+    const candorBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.addWordToFlashcard("candor")}"]`,
+    );
+    await act(async () => {
+      candorBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(candorBtn?.textContent?.trim()).toBe("已在闪卡中");
+    expect(candorBtn?.disabled).toBe(true);
+    expect(container.textContent).toContain("「candor」已在闪卡中");
+
+    // 3. FlashcardBulkImportSheet disables submit and warns when > 200 items pasted
+    const openBulkTextBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.toggleBulkFlashcardImport}"]`,
+    );
+    await act(async () => {
+      openBulkTextBtn?.click();
+    });
+    await flushMicrotasks();
+
+    const textarea = container.querySelector<HTMLTextAreaElement>(
+      `textarea[aria-label="${UI_COPY.a11y.flashcardBulkImportTextarea}"]`,
+    );
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    const overLimitLines = Array.from({ length: 201 }, (_, i) => `word${i + 1}`).join("\n");
+    await act(async () => {
+      if (textarea) {
+        setter?.call(textarea, overLimitLines);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await flushMicrotasks();
+
+    const submitBulkBtn = container.querySelector<HTMLButtonElement>(".fc-create-save-btn");
+    expect(submitBulkBtn?.disabled).toBe(true);
+    expect(container.textContent).toContain("单次最多导入 200 条（当前已识别 201 条），请分批导入");
+
+    const exactLimitLines = Array.from({ length: 200 }, (_, i) => `word${i + 1}`).join("\n");
+    await act(async () => {
+      if (textarea) {
+        setter?.call(textarea, exactLimitLines);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await flushMicrotasks();
+    expect(submitBulkBtn?.disabled).toBe(false);
+    expect(container.textContent).not.toContain("单次最多导入 200 条");
+
+    // 4. FlashcardSettingsPanel allows clearing #fc-daily-new-limit to "" and typing a new value
+    const limitInput = container.querySelector<HTMLInputElement>("#fc-daily-new-limit");
+    expect(limitInput?.value).toBe("20");
+    const inputSetter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      if (limitInput) {
+        inputSetter?.call(limitInput, "");
+        limitInput.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await flushMicrotasks();
+    expect(limitInput?.value).toBe("");
+
+    await act(async () => {
+      if (limitInput) {
+        inputSetter?.call(limitInput, "35");
+        limitInput.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await flushMicrotasks();
+    expect(limitInput?.value).toBe("35");
+    expect(savedSettings).toContainEqual(expect.objectContaining({ dailyNewLimit: 35 }));
   });
 });

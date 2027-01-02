@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { FlashcardReviewWindow } from "./components/FlashcardReviewWindow/index.ts";
 import { SelectionPill } from "./components/SelectionPill/index.ts";
 import { SettingsWindow } from "./components/SettingsWindow/index.ts";
 import { WordPopover } from "./components/WordPopover/index.ts";
@@ -31,7 +32,9 @@ if (rootEl) {
         <WordPopover />
       ) : windowView === "settings" ? (
         <SettingsWindow />
-      ) : windowView === "flashcard-review" ? null : (
+      ) : windowView === "flashcard-review" ? (
+        <FlashcardReviewWindow />
+      ) : (
         <App />
       )}
     </StrictMode>,

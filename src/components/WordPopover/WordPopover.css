@@ -98,6 +98,47 @@ html[data-window-material="solid"] .wp-shell {
   line-height: 1.3;
 }
 
+.wp-fc-saved-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(94, 200, 255, 0.18);
+  border: 1px solid rgba(94, 200, 255, 0.42);
+  color: #93d5ff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.wp-fc-btn {
+  appearance: none;
+  border: 1px solid rgba(94, 200, 255, 0.32);
+  background: rgba(94, 200, 255, 0.12);
+  color: rgba(226, 245, 255, 0.92);
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wp-fc-btn:hover,
+.wp-fc-btn.is-open,
+.wp-fc-btn.is-saved {
+  background: rgba(94, 200, 255, 0.24);
+  border-color: rgba(94, 200, 255, 0.54);
+}
+
+.wp-fc-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .wp-dragbar-actions {
   display: inline-flex;
   align-items: center;
