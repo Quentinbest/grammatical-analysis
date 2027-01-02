@@ -75,6 +75,7 @@ export function WordLookupCard({
   const [followupDraft, setFollowupDraft] = useState("");
   const [flashcardState, setFlashcardState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [flashcardGeneratedExample, setFlashcardGeneratedExample] = useState(false);
+  const [flashcardAlreadyExisted, setFlashcardAlreadyExisted] = useState(false);
   const followup = useWordFollowup({
     scopeKey: state.requestId,
     requestIdPrefix: "word-fu-main-",
@@ -84,6 +85,7 @@ export function WordLookupCard({
   useEffect(() => {
     setFlashcardState("idle");
     setFlashcardGeneratedExample(false);
+    setFlashcardAlreadyExisted(false);
   }, [state.requestId]);
 
   const resolvedTabId = activeDictTabId ?? localTabId;
@@ -154,7 +156,7 @@ export function WordLookupCard({
   };
 
   const handleQuickAddFlashcard = async () => {
-    if (flashcardState === "saving") return;
+    if (flashcardState === "saving" || flashcardState === "saved") return;
     const structured = state.llm.kind === "ready" ? state.llm.card : null;
     const input: QuickCreateFlashcardInput = {
       word: state.word,
@@ -168,6 +170,7 @@ export function WordLookupCard({
     };
     setFlashcardState("saving");
     setFlashcardGeneratedExample(false);
+    setFlashcardAlreadyExisted(false);
     try {
       const res: QuickCreateFlashcardResult = isTauriRuntime()
         ? await invoke<QuickCreateFlashcardResult>("quick_create_flashcard", { input })
@@ -191,6 +194,7 @@ export function WordLookupCard({
             },
             generatedExample: !(input.sourceSentence ?? "").trim(),
           };
+      setFlashcardAlreadyExisted(Boolean(res.alreadyExisted));
       setFlashcardGeneratedExample(Boolean(res.generatedExample));
       setFlashcardState("saved");
     } catch {
@@ -244,7 +248,11 @@ export function WordLookupCard({
             <button
               type="button"
               className={`word-fc-btn${flashcardState === "saved" ? " is-saved" : ""}`}
-              disabled={flashcardState === "saving" || state.llm.kind === "streaming"}
+              disabled={
+                flashcardState === "saving" ||
+                flashcardState === "saved" ||
+                state.llm.kind === "streaming"
+              }
               aria-label={UI_COPY.a11y.addCurrentWordToFlashcard}
               title="一键加入义项闪卡"
               onClick={() => void handleQuickAddFlashcard()}
@@ -252,9 +260,11 @@ export function WordLookupCard({
               {flashcardState === "saving"
                 ? "加入中..."
                 : flashcardState === "saved"
-                  ? flashcardGeneratedExample
-                    ? "已加入（已生成例句）"
-                    : "已加入 ✓"
+                  ? flashcardAlreadyExisted
+                    ? "已在闪卡中"
+                    : flashcardGeneratedExample
+                      ? "已加入（已生成例句）"
+                      : "已加入 ✓"
                   : flashcardState === "error"
                     ? "重试闪卡"
                     : "+ 闪卡"}

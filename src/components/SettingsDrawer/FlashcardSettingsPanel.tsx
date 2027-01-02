@@ -29,6 +29,13 @@ function isValidFlashcardSettings(value: unknown): value is FlashcardSettings {
 
 export function FlashcardSettingsPanel({ onError }: FlashcardSettingsPanelProps) {
   const [settings, setSettings] = useState<FlashcardSettings>(DEFAULT_FLASHCARD_SETTINGS);
+  const [dailyLimitDraft, setDailyLimitDraft] = useState<string>(
+    String(DEFAULT_FLASHCARD_SETTINGS.dailyNewLimit),
+  );
+
+  useEffect(() => {
+    setDailyLimitDraft(String(settings.dailyNewLimit));
+  }, [settings.dailyNewLimit]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -70,10 +77,31 @@ export function FlashcardSettingsPanel({ onError }: FlashcardSettingsPanelProps)
   };
 
   const handleDailyNewLimitChange = (raw: string) => {
-    const parsed = Number.parseInt(raw, 10);
-    if (!Number.isFinite(parsed)) return;
+    setDailyLimitDraft(raw);
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return;
+    const parsed = Number.parseInt(trimmed, 10);
+    if (parsed >= 1 && parsed <= 200 && parsed !== settings.dailyNewLimit) {
+      void persistSettings({ ...settings, dailyNewLimit: parsed });
+    }
+  };
+
+  const commitDailyNewLimitDraft = () => {
+    const trimmed = dailyLimitDraft.trim();
+    if (!trimmed) {
+      setDailyLimitDraft(String(settings.dailyNewLimit));
+      return;
+    }
+    const parsed = Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed)) {
+      setDailyLimitDraft(String(settings.dailyNewLimit));
+      return;
+    }
     const clamped = Math.min(200, Math.max(1, parsed));
-    void persistSettings({ ...settings, dailyNewLimit: clamped });
+    setDailyLimitDraft(String(clamped));
+    if (clamped !== settings.dailyNewLimit) {
+      void persistSettings({ ...settings, dailyNewLimit: clamped });
+    }
   };
 
   const handleRetentionChange = (raw: string) => {
@@ -137,9 +165,16 @@ export function FlashcardSettingsPanel({ onError }: FlashcardSettingsPanelProps)
           className="fc-settings-number"
           min={1}
           max={200}
-          value={settings.dailyNewLimit}
+          value={dailyLimitDraft}
           aria-label={UI_COPY.a11y.flashcardDailyNewLimitInput}
           onChange={(e) => handleDailyNewLimitChange(e.target.value)}
+          onBlur={commitDailyNewLimitDraft}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              commitDailyNewLimitDraft();
+              e.currentTarget.blur();
+            }
+          }}
         />
       </div>
 

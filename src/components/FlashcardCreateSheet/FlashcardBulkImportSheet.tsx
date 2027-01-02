@@ -8,6 +8,8 @@ import {
 import { isTauriRuntime } from "../../domain/windowAppearance.ts";
 import "./FlashcardCreateSheet.css";
 
+export const MAX_BULK_IMPORT_ITEMS = 200;
+
 export interface FlashcardBulkImportSheetProps {
   readonly onImported?: (result: BulkCreateFlashcardsResult) => void;
   readonly onClose: () => void;
@@ -23,10 +25,11 @@ export function FlashcardBulkImportSheet({
   const [error, setError] = useState<string | null>(null);
 
   const parsedItems = useMemo(() => parseBulkFlashcardText(rawText), [rawText]);
+  const exceedsImportLimit = parsedItems.length > MAX_BULK_IMPORT_ITEMS;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (parsedItems.length === 0 || importing) {
+    if (parsedItems.length === 0 || exceedsImportLimit || importing) {
       return;
     }
 
@@ -104,6 +107,12 @@ export function FlashcardBulkImportSheet({
           <span>缺失原句时自动生成示例句</span>
         </label>
 
+        {exceedsImportLimit ? (
+          <div className="fc-create-error" role="alert">
+            单次最多导入 {MAX_BULK_IMPORT_ITEMS} 条（当前已识别 {parsedItems.length} 条），请分批导入
+          </div>
+        ) : null}
+
         {error ? (
           <div className="fc-create-error" role="alert">
             {error}
@@ -114,7 +123,7 @@ export function FlashcardBulkImportSheet({
           <button
             type="submit"
             className="fc-create-save-btn"
-            disabled={importing || parsedItems.length === 0}
+            disabled={importing || parsedItems.length === 0 || exceedsImportLimit}
           >
             {importing ? "正在批量导入…" : "开始批量导入"}
           </button>

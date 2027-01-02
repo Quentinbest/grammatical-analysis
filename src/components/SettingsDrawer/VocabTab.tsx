@@ -82,7 +82,7 @@ export function VocabTab({
   const [backendWeekly, setBackendWeekly] = useState<readonly WordLookupEntry[] | null>(null);
   const [dueReviewWords, setDueReviewWords] = useState<readonly DueReviewWord[]>([]);
   const [quickAddStatus, setQuickAddStatus] = useState<
-    Readonly<Record<string, "saving" | "saved" | "generated">>
+    Readonly<Record<string, "saving" | "saved" | "generated" | "existed">>
   >({});
   const [bulkAdding, setBulkAdding] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
@@ -308,10 +308,18 @@ export function VocabTab({
   };
 
   const handleQuickAddRowFlashcard = async (entry: WordLookupEntry) => {
-    if (quickAddStatus[entry.id] === "saving") return;
+    const existingStatus = quickAddStatus[entry.wordLower];
+    if (
+      existingStatus === "saving" ||
+      existingStatus === "saved" ||
+      existingStatus === "generated" ||
+      existingStatus === "existed"
+    ) {
+      return;
+    }
     setReviewError(null);
     setExportError(null);
-    setQuickAddStatus((prev) => ({ ...prev, [entry.id]: "saving" }));
+    setQuickAddStatus((prev) => ({ ...prev, [entry.wordLower]: "saving" }));
     const input: QuickCreateFlashcardInput = {
       word: entry.word,
       lemma: entry.lemma,
@@ -344,17 +352,23 @@ export function VocabTab({
           };
       setQuickAddStatus((prev) => ({
         ...prev,
-        [entry.id]: res.generatedExample ? "generated" : "saved",
+        [entry.wordLower]: res.alreadyExisted
+          ? "existed"
+          : res.generatedExample
+            ? "generated"
+            : "saved",
       }));
       setExportStatus(
-        res.generatedExample
-          ? `已加入「${entry.word}」到闪卡（已自动生成示例句）`
-          : `已加入「${entry.word}」到闪卡`,
+        res.alreadyExisted
+          ? `「${entry.word}」已在闪卡中`
+          : res.generatedExample
+            ? `已加入「${entry.word}」到闪卡（已自动生成示例句）`
+            : `已加入「${entry.word}」到闪卡`,
       );
     } catch (err) {
       setQuickAddStatus((prev) => {
         const next = { ...prev };
-        delete next[entry.id];
+        delete next[entry.wordLower];
         return next;
       });
       setReviewError(err instanceof Error ? err.message : String(err));
@@ -540,7 +554,10 @@ export function VocabTab({
             const isFocused = focusedWordLower === entry.wordLower;
             const contexts = contextsByWord[entry.wordLower];
             const isDue = dueWordSet.has(entry.wordLower);
-            const rowAddState = quickAddStatus[entry.id];
+            const rowAddState = quickAddStatus[entry.wordLower];
+            const isRowBusy = rowAddState === "saving";
+            const isRowSaved =
+              rowAddState === "saved" || rowAddState === "generated" || rowAddState === "existed";
 
             return (
               <div
@@ -574,17 +591,19 @@ export function VocabTab({
                   </button>
                   <button
                     type="button"
-                    className={`vocab-flashcard-btn${rowAddState === "saved" || rowAddState === "generated" ? " is-active" : ""}`}
-                    disabled={rowAddState === "saving"}
+                    className={`vocab-flashcard-btn${isRowSaved ? " is-active" : ""}`}
+                    disabled={isRowBusy || isRowSaved}
                     aria-label={UI_COPY.a11y.addWordToFlashcard(entry.word)}
-                    title="一键保存为 FSRS-6 义项闪卡"
+                    title={rowAddState === "existed" ? "该词汇已在闪卡中" : "一键保存为 FSRS-6 义项闪卡"}
                     onClick={() => void handleQuickAddRowFlashcard(entry)}
                   >
-                    {rowAddState === "saving"
+                    {isRowBusy
                       ? "加入中..."
-                      : rowAddState === "saved" || rowAddState === "generated"
-                        ? "已加入 ✓"
-                        : "加入闪卡"}
+                      : rowAddState === "existed"
+                        ? "已在闪卡中"
+                        : isRowSaved
+                          ? "已加入 ✓"
+                          : "加入闪卡"}
                   </button>
                   <AnkiSyncButton
                     word={entry.word}

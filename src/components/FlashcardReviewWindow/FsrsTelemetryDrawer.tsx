@@ -3,6 +3,7 @@ import {
   type FlashcardReviewItem,
   computeCurrentRetrievability,
   computeForgettingCurvePoints,
+  formatIntervalMs,
 } from "../../domain/flashcard.ts";
 
 export interface FsrsTelemetryDrawerProps {
@@ -109,9 +110,7 @@ export function FsrsTelemetryDrawer({
       {lastLog ? (
         <div className="fc-last-log">
           上次评分：{RATING_LABELS[lastLog.rating] ?? lastLog.rating} · 间隔{" "}
-          {lastLog.scheduledDays < 1
-            ? `${Math.max(1, Math.round(lastLog.scheduledDays * 24))} 小时`
-            : `${Math.round(lastLog.scheduledDays)} 天`}
+          {formatIntervalMs(Math.round(lastLog.scheduledDays * 86_400_000))}
           {" · "}S → {lastLog.newStability.toFixed(1)} 天
         </div>
       ) : (

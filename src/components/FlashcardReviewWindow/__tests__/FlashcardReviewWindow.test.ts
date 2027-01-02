@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UI_COPY } from "../../../domain/copy.ts";
 import { buildDemoFlashcardQueue } from "../../../domain/flashcard.ts";
 
 const invokeMock = vi.fn();
@@ -16,6 +17,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { FlashcardReviewWindow } from "../FlashcardReviewWindow.tsx";
+import { FsrsTelemetryDrawer } from "../FsrsTelemetryDrawer.tsx";
 
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
@@ -251,5 +253,307 @@ describe("FlashcardReviewWindow", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "[" }));
     });
     expect(container.textContent).toContain("execute");
+  });
+
+  it("ignores rapid double keypress so submit_flashcard_review is called only once", async () => {
+    const demo = buildDemoFlashcardQueue(1_700_000_000_000);
+    let submitCalls = 0;
+    let resolveSubmit: ((val: unknown) => void) | null = null;
+
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "get_flashcard_settings") return Promise.resolve(demo.settings);
+      if (cmd === "get_flashcard_queue_summary") return Promise.resolve(demo.summary);
+      if (cmd === "list_due_flashcard_queue") return Promise.resolve([...demo.queue]);
+      if (cmd === "submit_flashcard_review") {
+        submitCalls += 1;
+        return new Promise((resolve) => {
+          resolveSubmit = resolve;
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => {
+      root.render(createElement(FlashcardReviewWindow));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
+    });
+    expect(container.querySelectorAll(".fc-rate-btn")).toHaveLength(4);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "3" }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "3" }));
+    });
+    expect(submitCalls).toBe(1);
+
+    await act(async () => {
+      resolveSubmit?.({
+        nextState: {
+          cardId: "sense:demo-fc-1",
+          stability: 14,
+          difficulty: 4.9,
+          dueAt: 1_700_000_000_000 + 14 * 86_400_000,
+          reps: 4,
+          lapses: 0,
+          updatedAt: 1_700_000_000_000,
+        },
+        nextLearningStep: null,
+        requeueInSession: false,
+        receipt: { cardId: "demo-fc-1", logId: 601, prevFsrs: null, prevLearningStep: null },
+      });
+    });
+    await flushMicrotasks();
+    expect(submitCalls).toBe(1);
+  });
+
+  it("preserves revealed card #2 when external flashcards://updated event fires", async () => {
+    const demo = buildDemoFlashcardQueue(1_700_000_000_000);
+    let updatedHandler: (() => void) | null = null;
+    listenMock.mockImplementationOnce(async (eventName: unknown, cb: unknown) => {
+      if (eventName === "flashcards://updated" && typeof cb === "function") {
+        updatedHandler = cb as () => void;
+      }
+      return () => {};
+    });
+
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_flashcard_settings") return demo.settings;
+      if (cmd === "get_flashcard_queue_summary") return demo.summary;
+      if (cmd === "list_due_flashcard_queue") return [...demo.queue];
+      return null;
+    });
+
+    await act(async () => {
+      root.render(createElement(FlashcardReviewWindow));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
+    });
+    expect(container.textContent).toContain("tempered");
+    expect(container.querySelectorAll(".fc-rate-btn")).toHaveLength(4);
+
+    await act(async () => {
+      updatedHandler?.();
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain("tempered");
+    expect(container.querySelectorAll(".fc-rate-btn")).toHaveLength(4);
+  });
+
+  it("prunes undoStack on external delete so pressing Z does not call undo_flashcard_review", async () => {
+    const demo = buildDemoFlashcardQueue(1_700_000_000_000);
+    let currentQueue = [...demo.queue];
+    let existingCards = demo.queue.map((q) => q.card);
+    let undoCalls = 0;
+    let updatedHandler: (() => void) | null = null;
+
+    listenMock.mockImplementationOnce(async (eventName: unknown, cb: unknown) => {
+      if (eventName === "flashcards://updated" && typeof cb === "function") {
+        updatedHandler = cb as () => void;
+      }
+      return () => {};
+    });
+
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_flashcard_settings") return demo.settings;
+      if (cmd === "get_flashcard_queue_summary") return demo.summary;
+      if (cmd === "list_due_flashcard_queue") return [...currentQueue];
+      if (cmd === "list_all_flashcards") return [...existingCards];
+      if (cmd === "submit_flashcard_review") {
+        const id = String(args?.id ?? "");
+        const removed = currentQueue.find((q) => q.card.id === id);
+        currentQueue = currentQueue.filter((q) => q.card.id !== id);
+        updatedHandler?.();
+        return {
+          nextState: {
+            cardId: `sense:${id}`,
+            stability: 14,
+            difficulty: 4.9,
+            dueAt: 1_700_000_000_000 + 14 * 86_400_000,
+            reps: 4,
+            lapses: 0,
+            updatedAt: 1_700_000_000_000,
+          },
+          nextLearningStep: null,
+          requeueInSession: false,
+          receipt: {
+            cardId: id,
+            logId: 701,
+            prevFsrs: removed?.fsrs ?? null,
+            prevLearningStep: removed?.card.learningStep ?? null,
+          },
+        };
+      }
+      if (cmd === "undo_flashcard_review") {
+        undoCalls += 1;
+        return null;
+      }
+      return null;
+    });
+
+    await act(async () => {
+      root.render(createElement(FlashcardReviewWindow));
+    });
+    await flushMicrotasks();
+
+    // Flip and rate card 1
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "3" }));
+    });
+    await flushMicrotasks();
+
+    const undoBtn = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>(".fc-tool-btn")).find((b) =>
+        b.textContent?.includes("撤销"),
+      );
+    expect(undoBtn()?.disabled).toBe(false);
+
+    // Externally delete card 1 and trigger flashcards://updated
+    existingCards = [demo.queue[1]!.card];
+    await act(async () => {
+      updatedHandler?.();
+    });
+    await flushMicrotasks();
+
+    expect(undoBtn()?.disabled).toBe(true);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z" }));
+    });
+    await flushMicrotasks();
+    expect(undoCalls).toBe(0);
+  });
+
+  it("drops stale receipt from undoStack when undo_flashcard_review rejects with deleted error", async () => {
+    const demo = buildDemoFlashcardQueue(1_700_000_000_000);
+    let currentQueue = [...demo.queue];
+
+    invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_flashcard_settings") return demo.settings;
+      if (cmd === "get_flashcard_queue_summary") return demo.summary;
+      if (cmd === "list_due_flashcard_queue") return [...currentQueue];
+      if (cmd === "submit_flashcard_review") {
+        const id = String(args?.id ?? "");
+        const removed = currentQueue.find((q) => q.card.id === id);
+        currentQueue = currentQueue.filter((q) => q.card.id !== id);
+        return {
+          nextState: {
+            cardId: `sense:${id}`,
+            stability: 14,
+            difficulty: 4.9,
+            dueAt: 1_700_000_000_000 + 14 * 86_400_000,
+            reps: 4,
+            lapses: 0,
+            updatedAt: 1_700_000_000_000,
+          },
+          nextLearningStep: null,
+          requeueInSession: false,
+          receipt: {
+            cardId: id,
+            logId: 702,
+            prevFsrs: removed?.fsrs ?? null,
+            prevLearningStep: removed?.card.learningStep ?? null,
+          },
+        };
+      }
+      if (cmd === "undo_flashcard_review") {
+        throw new Error("flashcard no longer exists");
+      }
+      return null;
+    });
+
+    await act(async () => {
+      root.render(createElement(FlashcardReviewWindow));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: " " }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "3" }));
+    });
+    await flushMicrotasks();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z" }));
+    });
+    await flushMicrotasks();
+
+    const undoBtn = Array.from(container.querySelectorAll<HTMLButtonElement>(".fc-tool-btn")).find(
+      (b) => b.textContent?.includes("撤销"),
+    );
+    expect(undoBtn?.disabled).toBe(true);
+    expect(container.textContent).toContain("flashcard no longer exists");
+  });
+
+  it("does not flip card when pressing Enter on focused speak sentence button", async () => {
+    const demo = buildDemoFlashcardQueue(1_700_000_000_000);
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_flashcard_settings") return demo.settings;
+      if (cmd === "get_flashcard_queue_summary") return demo.summary;
+      if (cmd === "list_due_flashcard_queue") return [...demo.queue];
+      return null;
+    });
+
+    await act(async () => {
+      root.render(createElement(FlashcardReviewWindow));
+    });
+    await flushMicrotasks();
+
+    const speakBtn = container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${UI_COPY.a11y.speakFlashcardSentence}"]`,
+    );
+    expect(speakBtn).not.toBeNull();
+    speakBtn?.focus();
+
+    const enterEvent = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      speakBtn?.dispatchEvent(enterEvent);
+    });
+
+    expect(enterEvent.defaultPrevented).toBe(false);
+    expect(container.querySelectorAll(".fc-rate-btn")).toHaveLength(0);
+  });
+
+  it("renders sub-hour scheduled interval in minutes inside FsrsTelemetryDrawer", async () => {
+    const demo = buildDemoFlashcardQueue(1_700_000_000_000);
+    const baseItem = demo.queue[0]!;
+    const itemWithMinuteLog = {
+      ...baseItem,
+      recentLogs: [
+        {
+          ...baseItem.recentLogs[0]!,
+          scheduledDays: 1 / 1440,
+        },
+      ],
+    };
+
+    await act(async () => {
+      root.render(
+        createElement(FsrsTelemetryDrawer, {
+          item: itemWithMinuteLog,
+          desiredRetention: 0.9,
+        }),
+      );
+    });
+
+    expect(container.textContent).toContain("1 分钟");
+    expect(container.textContent).not.toContain("1 小时");
   });
 });

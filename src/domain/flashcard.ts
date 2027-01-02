@@ -60,6 +60,7 @@ export interface QuickCreateFlashcardInput {
 export interface QuickCreateFlashcardResult {
   readonly card: FlashcardEntry;
   readonly generatedExample: boolean;
+  readonly alreadyExisted?: boolean;
 }
 
 export interface BulkCreateFlashcardsResult {
@@ -403,6 +404,48 @@ export function parseBulkFlashcardText(raw: string): QuickCreateFlashcardInput[]
     });
   }
   return results;
+}
+
+export function applyDemoFlashcardRate(
+  queue: readonly FlashcardReviewItem[],
+  summary: FlashcardQueueSummary,
+  item: FlashcardReviewItem,
+  rating: FsrsRatingValue,
+  learningStepsEnabled: boolean,
+  nowMs: number = Date.now(),
+): {
+  readonly nextQueue: readonly FlashcardReviewItem[];
+  readonly nextSummary: FlashcardQueueSummary;
+} {
+  const nextQueue = queue.filter((q) => q.card.id !== item.card.id);
+  const requeue = learningStepsEnabled && (rating === 1 || (item.fsrs === null && rating <= 3));
+  if (requeue) {
+    const dueInMs =
+      item.intervals.find((iv) => iv.rating === rating)?.dueInMs ??
+      (rating === 3 ? 600_000 : 60_000);
+    nextQueue.push({
+      ...item,
+      card: { ...item.card, learningStep: rating === 3 ? 1 : 0, updatedAt: nowMs },
+      fsrs: {
+        cardId: item.fsrs?.cardId ?? `sense:${item.card.id}`,
+        stability: item.fsrs?.stability ?? 1.0,
+        difficulty: item.fsrs?.difficulty ?? 5.0,
+        dueAt: nowMs + dueInMs,
+        reps: (item.fsrs?.reps ?? 0) + 1,
+        lapses: (item.fsrs?.lapses ?? 0) + (rating === 1 && item.fsrs !== null ? 1 : 0),
+        updatedAt: nowMs,
+      },
+    });
+  }
+  const nextSummary: FlashcardQueueSummary = {
+    ...summary,
+    learningCount: nextQueue.filter((q) => q.card.learningStep !== null).length,
+    dueCount: nextQueue.filter((q) => q.card.learningStep === null && q.fsrs !== null).length,
+    newAvailableToday: nextQueue.filter((q) => q.card.learningStep === null && q.fsrs === null)
+      .length,
+    newReviewedToday: summary.newReviewedToday + (item.fsrs === null ? 1 : 0),
+  };
+  return { nextQueue, nextSummary };
 }
 
 export function buildDemoFlashcardQueue(nowMs: number = Date.now()): {

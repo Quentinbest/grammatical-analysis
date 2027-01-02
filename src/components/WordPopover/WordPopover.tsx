@@ -103,6 +103,7 @@ export function WordPopover() {
   const [isPinned, setIsPinned] = useState(false);
   const [flashcardAddState, setFlashcardAddState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [flashcardGeneratedExample, setFlashcardGeneratedExample] = useState(false);
+  const [flashcardAlreadyExisted, setFlashcardAlreadyExisted] = useState(false);
   const inputActiveRef = useRef(false);
 
   useEffect(() => {
@@ -242,6 +243,7 @@ export function WordPopover() {
         setIsPinned(false);
         setFlashcardAddState("idle");
         setFlashcardGeneratedExample(false);
+        setFlashcardAlreadyExisted(false);
         inputActiveRef.current = false;
         lastReportedHeightRef.current = null;
         wordLookup.reset();
@@ -309,6 +311,7 @@ export function WordPopover() {
   useEffect(() => {
     setFlashcardAddState("idle");
     setFlashcardGeneratedExample(false);
+    setFlashcardAlreadyExisted(false);
     if (scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 0;
     }
@@ -435,9 +438,10 @@ export function WordPopover() {
   })();
 
   const handleQuickAddFlashcard = async () => {
-    if (!activeFlashcardSeed || flashcardAddState === "saving") return;
+    if (!activeFlashcardSeed || flashcardAddState === "saving" || flashcardAddState === "saved") return;
     setFlashcardAddState("saving");
     setFlashcardGeneratedExample(false);
+    setFlashcardAlreadyExisted(false);
     try {
       const res: QuickCreateFlashcardResult | null = isTauriRuntime()
         ? await invoke<QuickCreateFlashcardResult>("quick_create_flashcard", {
@@ -463,6 +467,7 @@ export function WordPopover() {
             },
             generatedExample: !(activeFlashcardSeed.sourceSentence ?? "").trim(),
           };
+      setFlashcardAlreadyExisted(Boolean(res?.alreadyExisted));
       setFlashcardGeneratedExample(Boolean(res?.generatedExample));
       setFlashcardAddState("saved");
     } catch {
@@ -483,7 +488,11 @@ export function WordPopover() {
           {isPinned ? <span className="wp-pin-status">已固定</span> : null}
           {flashcardAddState === "saved" ? (
             <span className="wp-fc-saved-pill">
-              {flashcardGeneratedExample ? "已加入闪卡（已生成例句）" : "已加入闪卡"}
+              {flashcardAlreadyExisted
+                ? "已在闪卡中"
+                : flashcardGeneratedExample
+                  ? "已加入闪卡（已生成例句）"
+                  : "已加入闪卡"}
             </span>
           ) : null}
         </span>
@@ -493,7 +502,7 @@ export function WordPopover() {
             <button
               type="button"
               className={`wp-fc-btn${flashcardAddState === "saved" ? " is-saved" : ""}`}
-              disabled={flashcardAddState === "saving"}
+              disabled={flashcardAddState === "saving" || flashcardAddState === "saved"}
               aria-label={UI_COPY.a11y.addCurrentWordToFlashcard}
               title="一键加入义项闪卡"
               onClick={() => void handleQuickAddFlashcard()}
@@ -501,7 +510,9 @@ export function WordPopover() {
               {flashcardAddState === "saving"
                 ? "加入中..."
                 : flashcardAddState === "saved"
-                  ? "已加入 ✓"
+                  ? flashcardAlreadyExisted
+                    ? "已在闪卡中"
+                    : "已加入 ✓"
                   : flashcardAddState === "error"
                     ? "重试闪卡"
                     : "+ 闪卡"}

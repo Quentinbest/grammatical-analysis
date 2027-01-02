@@ -13,6 +13,7 @@ import {
   type ReviewStage,
   type SessionReviewStats,
   type SubmitFlashcardReviewResult,
+  applyDemoFlashcardRate,
   buildDemoFlashcardQueue,
   createInitialReviewStage,
   recordSessionRating,
@@ -65,6 +66,13 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
+function isInteractiveControl(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    Boolean(target.closest('button, a, [role="button"], [role="menuitem"], summary'))
+  );
+}
+
 export function FlashcardReviewWindow() {
   const [theme, setTheme] = useState<CardTheme>(readStoredTheme);
   const [windowMaterial, setWindowMaterial] = useState<WindowMaterial>(readStoredWindowMaterial);
@@ -82,6 +90,9 @@ export function FlashcardReviewWindow() {
   statsRef.current = stats;
   const stageRef = useRef(stage);
   stageRef.current = stage;
+  const undoStackRef = useRef(undoStack);
+  undoStackRef.current = undoStack;
+  const busyRef = useRef(false);
   const selfMutationCountRef = useRef(0);
 
   useEffect(() => {
@@ -106,39 +117,61 @@ export function FlashcardReviewWindow() {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const loadQueueAndSettings = useCallback(async (opts?: { preserveCompleted?: boolean }) => {
-    setErrorMessage(null);
-    if (!isTauriRuntime()) {
-      const demo = buildDemoFlashcardQueue();
-      setSettings(demo.settings);
-      setSummary(demo.summary);
-      setQueue(demo.queue);
-      setStage(createInitialReviewStage(demo.queue, demo.summary));
-      return;
-    }
-    try {
-      const [nextSettings, nextSummary, nextQueue] = await Promise.all([
-        invoke<FlashcardSettings>("get_flashcard_settings"),
-        invoke<FlashcardQueueSummary>("get_flashcard_queue_summary"),
-        invoke<FlashcardReviewItem[]>("list_due_flashcard_queue", { limit: 100 }),
-      ]);
-      setSettings(nextSettings);
-      setSummary(nextSummary);
-      setQueue(nextQueue);
-      if (nextQueue.length === 0) {
-        if (opts?.preserveCompleted && statsRef.current.reviewedCount > 0) {
-          setStage({ kind: "completed", stats: statsRef.current, summary: nextSummary });
-        } else {
-          setStage({ kind: "empty", summary: nextSummary });
-        }
-      } else {
-        setStage({ kind: "front", item: nextQueue[0]! });
+  const loadQueueAndSettings = useCallback(
+    async (opts?: { preserveCompleted?: boolean; pruneUndoStack?: boolean }) => {
+      setErrorMessage(null);
+      if (!isTauriRuntime()) {
+        const demo = buildDemoFlashcardQueue();
+        setSettings(demo.settings);
+        setSummary(demo.summary);
+        setQueue(demo.queue);
+        setStage(createInitialReviewStage(demo.queue, demo.summary));
+        return;
       }
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
-      setStage({ kind: "empty", summary: EMPTY_SUMMARY });
-    }
-  }, []);
+      try {
+        const prunePromise =
+          opts?.pruneUndoStack && undoStackRef.current.length > 0
+            ? invoke<FlashcardEntry[]>("list_all_flashcards", { limit: 0 }).catch(() => null)
+            : Promise.resolve(null);
+        const [nextSettings, nextSummary, nextQueue, allCards] = await Promise.all([
+          invoke<FlashcardSettings>("get_flashcard_settings"),
+          invoke<FlashcardQueueSummary>("get_flashcard_queue_summary"),
+          invoke<FlashcardReviewItem[]>("list_due_flashcard_queue", { limit: 100 }),
+          prunePromise,
+        ]);
+        if (Array.isArray(allCards)) {
+          const existingIds = new Set(allCards.map((c) => c.id));
+          setUndoStack((prev) => prev.filter((entry) => existingIds.has(entry.item.card.id)));
+        }
+        setSettings(nextSettings);
+        setSummary(nextSummary);
+        setQueue(nextQueue);
+        if (nextQueue.length === 0) {
+          if (opts?.preserveCompleted && statsRef.current.reviewedCount > 0) {
+            setStage({ kind: "completed", stats: statsRef.current, summary: nextSummary });
+          } else {
+            setStage({ kind: "empty", summary: nextSummary });
+          }
+        } else {
+          setStage((prev) => {
+            if (prev.kind === "front" || prev.kind === "revealed") {
+              const matched = nextQueue.find((q) => q.card.id === prev.item.card.id);
+              if (matched) {
+                return prev.kind === "revealed"
+                  ? { kind: "revealed", item: matched, editingMeaning: prev.editingMeaning }
+                  : { kind: "front", item: matched };
+              }
+            }
+            return { kind: "front", item: nextQueue[0]! };
+          });
+        }
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+        setStage({ kind: "empty", summary: EMPTY_SUMMARY });
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     void loadQueueAndSettings();
@@ -158,7 +191,7 @@ export function FlashcardReviewWindow() {
       if (stageRef.current.kind === "revealed" && stageRef.current.editingMeaning) {
         return;
       }
-      void loadQueueAndSettings({ preserveCompleted: true });
+      void loadQueueAndSettings({ preserveCompleted: true, pruneUndoStack: true });
     }).then((fn) => {
       if (active) {
         unlisten = fn;
@@ -198,9 +231,10 @@ export function FlashcardReviewWindow() {
 
   const handleRate = useCallback(
     async (rating: FsrsRatingValue) => {
-      if (busy) return;
+      if (busyRef.current) return;
       const activeStage = stageRef.current;
       if (activeStage.kind !== "revealed") return;
+      busyRef.current = true;
       const item = activeStage.item;
       const itemIndex = Math.max(
         0,
@@ -223,21 +257,20 @@ export function FlashcardReviewWindow() {
             { receipt: fakeReceipt, rating, item, index: itemIndex },
           ]);
           setStats(nextStats);
-          const remaining = queue.filter((q) => q.card.id !== item.card.id);
+          const { nextQueue: remaining, nextSummary } = applyDemoFlashcardRate(
+            queue,
+            summary,
+            item,
+            rating,
+            settings.learningStepsEnabled,
+          );
           setQueue(remaining);
-          const nextSummary: FlashcardQueueSummary = {
-            ...summary,
-            dueCount: Math.max(0, summary.dueCount - (item.fsrs ? 1 : 0)),
-            newAvailableToday: Math.max(0, summary.newAvailableToday - (item.fsrs ? 0 : 1)),
-            newReviewedToday: summary.newReviewedToday + (item.fsrs ? 0 : 1),
-          };
           setSummary(nextSummary);
-          if (remaining.length === 0) {
-            setStage({ kind: "completed", stats: nextStats, summary: nextSummary });
-          } else {
-            const nextIdx = Math.min(itemIndex, remaining.length - 1);
-            setStage({ kind: "front", item: remaining[nextIdx]! });
-          }
+          setStage(
+            remaining.length === 0
+              ? { kind: "completed", stats: nextStats, summary: nextSummary }
+              : { kind: "front", item: remaining[Math.min(itemIndex, remaining.length - 1)]! },
+          );
           return;
         }
 
@@ -268,15 +301,17 @@ export function FlashcardReviewWindow() {
         selfMutationCountRef.current = Math.max(0, selfMutationCountRef.current - 1);
         setErrorMessage(err instanceof Error ? err.message : String(err));
       } finally {
+        busyRef.current = false;
         setBusy(false);
       }
     },
-    [busy, queue, summary],
+    [queue, settings.learningStepsEnabled, summary],
   );
 
   const handleUndo = useCallback(async () => {
-    if (busy || undoStack.length === 0) return;
-    const last = undoStack[undoStack.length - 1]!;
+    if (busyRef.current || undoStackRef.current.length === 0) return;
+    const last = undoStackRef.current[undoStackRef.current.length - 1]!;
+    busyRef.current = true;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -321,11 +356,18 @@ export function FlashcardReviewWindow() {
       }
     } catch (err) {
       selfMutationCountRef.current = Math.max(0, selfMutationCountRef.current - 1);
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes("no longer exists")) {
+        setUndoStack((prev) => prev.filter((entry) => entry.item.card.id !== last.item.card.id));
+      } else if (message.includes("receipt is stale")) {
+        setUndoStack((prev) => prev.filter((entry) => entry.receipt !== last.receipt));
+      }
+      setErrorMessage(message);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
-  }, [busy, queue, undoStack]);
+  }, [queue]);
 
   const handleSaveMeaning = useCallback(async (cardId: string, nextMeaning: string) => {
     setErrorMessage(null);
@@ -365,7 +407,8 @@ export function FlashcardReviewWindow() {
   }, []);
 
   const handleSuspendCard = useCallback(async () => {
-    if (busy || !currentItem) return;
+    if (busyRef.current || !currentItem) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -393,9 +436,10 @@ export function FlashcardReviewWindow() {
       selfMutationCountRef.current = Math.max(0, selfMutationCountRef.current - 1);
       setErrorMessage(err instanceof Error ? err.message : String(err));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
-  }, [busy, currentItem, loadQueueAndSettings, queue, summary]);
+  }, [currentItem, loadQueueAndSettings, queue, summary]);
 
   const handleToggleRatingMode = useCallback(async () => {
     const nextSettings: FlashcardSettings = {
@@ -479,6 +523,9 @@ export function FlashcardReviewWindow() {
       }
 
       if (activeStage.kind === "front" && (event.key === " " || event.key === "Enter")) {
+        if (isInteractiveControl(event.target)) {
+          return;
+        }
         event.preventDefault();
         handleReveal();
         return;
