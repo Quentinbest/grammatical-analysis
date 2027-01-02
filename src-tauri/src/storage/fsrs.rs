@@ -1,7 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 pub const WORD_CARD_PREFIX: &str = "word:";
+pub const SENSE_CARD_PREFIX: &str = "sense:";
+pub const MS_PER_MINUTE: i64 = 60_000;
 pub const MS_PER_DAY: i64 = 86_400_000;
+
+const LEARNING_STEP_0_MS: i64 = MS_PER_MINUTE;
+const LEARNING_HARD_STEP_0_MS: i64 = 5 * MS_PER_MINUTE;
+const LEARNING_STEP_1_MS: i64 = 10 * MS_PER_MINUTE;
 
 pub const DEFAULT_DESIRED_RETENTION: f64 = 0.90;
 pub const MIN_DESIRED_RETENTION: f64 = 0.80;
@@ -63,8 +69,36 @@ pub struct ScheduleOutcome {
     pub desired_retention: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlashcardScheduleOutcome {
+    pub next_state: FsrsCardState,
+    pub next_learning_step: Option<u8>,
+    pub elapsed_days: f64,
+    pub scheduled_days: f64,
+    pub requeue_in_session: bool,
+    pub desired_retention: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntervalPreview {
+    pub rating: u8,
+    pub due_in_ms: i64,
+    pub requeue_in_session: bool,
+}
+
 pub fn word_card_id(word_lower: &str) -> String {
     format!("{WORD_CARD_PREFIX}{}", word_lower.trim().to_ascii_lowercase())
+}
+
+pub fn sense_card_id(flashcard_id: &str) -> String {
+    let trimmed = flashcard_id.trim();
+    if trimmed.starts_with(SENSE_CARD_PREFIX) {
+        trimmed.to_string()
+    } else {
+        format!("{SENSE_CARD_PREFIX}{trimmed}")
+    }
 }
 
 pub fn clamp_desired_retention(value: f64) -> f64 {
@@ -268,6 +302,109 @@ pub fn schedule_review(
         .next_state
 }
 
+pub fn schedule_flashcard_review(
+    card_id: &str,
+    previous: Option<&FsrsCardState>,
+    current_learning_step: Option<u8>,
+    rating: FsrsRating,
+    now_ms: i64,
+    desired_retention: f64,
+    use_learning_steps: bool,
+) -> FlashcardScheduleOutcome {
+    let base = schedule_review_with_retention(card_id, previous, rating, now_ms, desired_retention);
+    if !use_learning_steps {
+        return FlashcardScheduleOutcome {
+            next_state: base.next_state,
+            next_learning_step: None,
+            elapsed_days: base.elapsed_days,
+            scheduled_days: base.scheduled_days,
+            requeue_in_session: false,
+            desired_retention: base.desired_retention,
+        };
+    }
+
+    let is_new = match previous {
+        None => true,
+        Some(prev) => prev.reps == 0 || prev.stability <= 0.0,
+    };
+
+    let step_override: Option<(u8, i64)> = match (is_new, current_learning_step, rating) {
+        (true, _, FsrsRating::Again) | (false, Some(0), FsrsRating::Again) => {
+            Some((0, LEARNING_STEP_0_MS))
+        }
+        (true, _, FsrsRating::Hard) | (false, Some(0), FsrsRating::Hard) => {
+            Some((0, LEARNING_HARD_STEP_0_MS))
+        }
+        (true, _, FsrsRating::Good) | (false, Some(0), FsrsRating::Good) => {
+            Some((1, LEARNING_STEP_1_MS))
+        }
+        (true, _, FsrsRating::Easy) | (false, Some(0), FsrsRating::Easy) => None,
+        (false, Some(1), FsrsRating::Again) => Some((0, LEARNING_STEP_0_MS)),
+        (false, Some(1), FsrsRating::Hard) => Some((1, LEARNING_STEP_1_MS)),
+        (false, Some(1), FsrsRating::Good) | (false, Some(1), FsrsRating::Easy) => None,
+        (false, None, FsrsRating::Again) => Some((0, LEARNING_STEP_0_MS)),
+        (false, None, FsrsRating::Hard | FsrsRating::Good | FsrsRating::Easy) => None,
+        (false, Some(_), FsrsRating::Again) => Some((0, LEARNING_STEP_0_MS)),
+        (false, Some(_), FsrsRating::Hard) => Some((1, LEARNING_STEP_1_MS)),
+        (false, Some(_), FsrsRating::Good | FsrsRating::Easy) => None,
+    };
+
+    match step_override {
+        Some((next_step, due_in_ms)) => {
+            let mut next_state = base.next_state;
+            next_state.due_at = now_ms.saturating_add(due_in_ms);
+            FlashcardScheduleOutcome {
+                next_state,
+                next_learning_step: Some(next_step),
+                elapsed_days: base.elapsed_days,
+                scheduled_days: (due_in_ms as f64) / (MS_PER_DAY as f64),
+                requeue_in_session: true,
+                desired_retention: base.desired_retention,
+            }
+        }
+        None => FlashcardScheduleOutcome {
+            next_state: base.next_state,
+            next_learning_step: None,
+            elapsed_days: base.elapsed_days,
+            scheduled_days: base.scheduled_days,
+            requeue_in_session: false,
+            desired_retention: base.desired_retention,
+        },
+    }
+}
+
+pub fn preview_flashcard_intervals(
+    card_id: &str,
+    previous: Option<&FsrsCardState>,
+    current_learning_step: Option<u8>,
+    now_ms: i64,
+    desired_retention: f64,
+    use_learning_steps: bool,
+) -> [IntervalPreview; 4] {
+    let ratings = [
+        FsrsRating::Again,
+        FsrsRating::Hard,
+        FsrsRating::Good,
+        FsrsRating::Easy,
+    ];
+    ratings.map(|rating| {
+        let out = schedule_flashcard_review(
+            card_id,
+            previous,
+            current_learning_step,
+            rating,
+            now_ms,
+            desired_retention,
+            use_learning_steps,
+        );
+        IntervalPreview {
+            rating: rating.as_u8(),
+            due_in_ms: out.next_state.due_at.saturating_sub(now_ms).max(0),
+            requeue_in_session: out.requeue_in_session,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,5 +589,92 @@ mod tests {
         assert!(out.next_state.stability.is_finite());
         assert!(out.next_state.difficulty.is_finite());
         assert!(out.elapsed_days >= 0.0);
+    }
+
+    #[test]
+    fn sense_card_id_prefixes_without_duplication() {
+        assert_eq!(sense_card_id("fc_123_000001"), "sense:fc_123_000001");
+        assert_eq!(sense_card_id("  sense:fc_123  "), "sense:fc_123");
+    }
+
+    #[test]
+    fn learning_steps_progress_1m_10m_and_graduate_on_good_or_easy() {
+        let t0 = 1_700_000_000_000i64;
+        let card_id = sense_card_id("fc_step_test");
+
+        let previews =
+            preview_flashcard_intervals(&card_id, None, None, t0, DEFAULT_DESIRED_RETENTION, true);
+        assert_eq!(previews[0].due_in_ms, 60_000);
+        assert!(previews[0].requeue_in_session);
+        assert_eq!(previews[1].due_in_ms, 300_000);
+        assert!(previews[1].requeue_in_session);
+        assert_eq!(previews[2].due_in_ms, 600_000);
+        assert!(previews[2].requeue_in_session);
+        assert!(previews[3].due_in_ms >= MS_PER_DAY);
+        assert!(!previews[3].requeue_in_session);
+
+        let step1 = schedule_flashcard_review(
+            &card_id,
+            None,
+            None,
+            FsrsRating::Good,
+            t0,
+            DEFAULT_DESIRED_RETENTION,
+            true,
+        );
+        assert_eq!(step1.next_learning_step, Some(1));
+        assert!(step1.requeue_in_session);
+        assert_eq!(step1.next_state.due_at, t0 + 600_000);
+
+        let grad = schedule_flashcard_review(
+            &card_id,
+            Some(&step1.next_state),
+            step1.next_learning_step,
+            FsrsRating::Good,
+            t0 + 600_000,
+            DEFAULT_DESIRED_RETENTION,
+            true,
+        );
+        assert_eq!(grad.next_learning_step, None);
+        assert!(!grad.requeue_in_session);
+        assert!(grad.next_state.due_at >= t0 + 600_000 + MS_PER_DAY);
+
+        let lapsed = schedule_flashcard_review(
+            &card_id,
+            Some(&grad.next_state),
+            None,
+            FsrsRating::Again,
+            grad.next_state.due_at,
+            DEFAULT_DESIRED_RETENTION,
+            true,
+        );
+        assert_eq!(lapsed.next_learning_step, Some(0));
+        assert!(lapsed.requeue_in_session);
+        assert_eq!(lapsed.next_state.due_at, grad.next_state.due_at + 60_000);
+    }
+
+    #[test]
+    fn pure_fsrs_mode_bypasses_learning_steps() {
+        let t0 = 1_700_000_000_000i64;
+        let card_id = sense_card_id("fc_pure_fsrs");
+        let outcome = schedule_flashcard_review(
+            &card_id,
+            None,
+            None,
+            FsrsRating::Good,
+            t0,
+            DEFAULT_DESIRED_RETENTION,
+            false,
+        );
+        let base = schedule_review_with_retention(
+            &card_id,
+            None,
+            FsrsRating::Good,
+            t0,
+            DEFAULT_DESIRED_RETENTION,
+        );
+        assert_eq!(outcome.next_learning_step, None);
+        assert!(!outcome.requeue_in_session);
+        assert_eq!(outcome.next_state, base.next_state);
     }
 }

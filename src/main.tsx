@@ -14,7 +14,8 @@ if (typeof document !== "undefined") {
   if (
     windowView === "selection-pill" ||
     windowView === "word-popover" ||
-    windowView === "settings"
+    windowView === "settings" ||
+    windowView === "flashcard-review"
   ) {
     document.documentElement.dataset.windowView = windowView;
   }
@@ -30,7 +31,7 @@ if (rootEl) {
         <WordPopover />
       ) : windowView === "settings" ? (
         <SettingsWindow />
-      ) : (
+      ) : windowView === "flashcard-review" ? null : (
         <App />
       )}
     </StrictMode>,

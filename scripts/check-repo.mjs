@@ -90,7 +90,7 @@ function checkThemeAndTokenParity() {
   }
 
   const tauriConf = JSON.parse(readText("src-tauri/tauri.conf.json"));
-  for (const label of ["main", "settings"]) {
+  for (const label of ["main", "settings", "flashcard-review"]) {
     const win = tauriConf.app?.windows?.find((entry) => entry.label === label);
     if (!win) {
       errors.push(`src-tauri/tauri.conf.json is missing the "${label}" window definition.`);
@@ -121,7 +121,7 @@ function checkThemeAndTokenParity() {
       errors.push("src-tauri/tauri.opaque.conf.json must set app.macOSPrivateApi to false.");
     }
     const opaqueWindows = opaqueConf.app?.windows ?? [];
-    for (const label of ["main", "selection-pill", "word-popover", "settings"]) {
+    for (const label of ["main", "selection-pill", "word-popover", "settings", "flashcard-review"]) {
       const win = opaqueWindows.find((entry) => entry.label === label);
       if (!win) {
         errors.push(`src-tauri/tauri.opaque.conf.json is missing the "${label}" window definition.`);
@@ -133,7 +133,10 @@ function checkThemeAndTokenParity() {
       if (win.windowEffects !== undefined) {
         errors.push(`src-tauri/tauri.opaque.conf.json "${label}" window must omit windowEffects.`);
       }
-      if ((label === "main" || label === "settings") && win.backgroundColor !== defaultDef.solidBackground) {
+      if (
+        (label === "main" || label === "settings" || label === "flashcard-review") &&
+        win.backgroundColor !== defaultDef.solidBackground
+      ) {
         errors.push(
           `src-tauri/tauri.opaque.conf.json "${label}" backgroundColor="${win.backgroundColor ?? "<missing>"}" does not match DEFAULT_THEME solidBackground="${defaultDef.solidBackground}".`,
         );

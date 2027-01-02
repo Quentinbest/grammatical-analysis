@@ -164,6 +164,7 @@ fn validate_snapshot_rejects_future_schema_and_unsafe_provider_urls() {
         word_lookup_contexts: vec![],
         fsrs_state: vec![],
         review_logs: vec![],
+        flashcards: vec![],
     };
     assert!(validate_snapshot(&bad_version).is_err());
 
@@ -229,6 +230,7 @@ fn merge_handles_id_collisions_and_preserves_non_empty_local_metadata() {
         word_lookup_contexts: vec![],
         fsrs_state: vec![],
         review_logs: vec![],
+        flashcards: vec![],
     };
     let snap_path = dir.join("collision.json");
     fs::write(&snap_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
@@ -289,6 +291,7 @@ fn validate_snapshot_rejects_unnormalized_word_lower_u64_overflow_empty_pref_and
         word_lookup_contexts: vec![],
         fsrs_state: vec![],
         review_logs: vec![],
+        flashcards: vec![],
     };
     snap.preferences.insert("   ".into(), "bad".into());
     assert!(validate_snapshot(&snap).is_err());
@@ -341,6 +344,170 @@ fn replace_preserves_distinct_review_logs_with_same_timestamp_and_rating() {
         .unwrap();
     assert_eq!(res.applied.review_logs, 2);
     assert_eq!(res.skipped.review_logs, 0);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_v2_round_trips_flashcards_and_accepts_v1_payloads() {
+    let dir = temp_test_dir("flashcards-v2");
+    let src = Storage::open_in_memory().expect("open src");
+    let card = src
+        .create_flashcard(&crate::storage::CreateFlashcardInput {
+            word: "sanction".into(),
+            lemma: "sanction".into(),
+            pos: "v.".into(),
+            phonetic: "/ˈsæŋkʃən/".into(),
+            source_sentence: "The board refused to sanction the overrun.".into(),
+            sense_meaning: "批准；认可".into(),
+            dict_gloss: "approve".into(),
+            source_app: "Safari".into(),
+        })
+        .expect("create flashcard");
+    src.submit_flashcard_review(&card.id, FsrsRating::Good, 1_700_000_000_000)
+        .expect("review flashcard");
+
+    let (exported_path, counts) = src.export_json_snapshot_to_dir(&dir, "0.12.1").unwrap();
+    assert_eq!(counts.flashcards, 1);
+    assert_eq!(counts.fsrs_state, 1);
+    assert_eq!(counts.review_logs, 1);
+
+    let dst = Storage::open_in_memory().expect("open dst");
+    let first = dst
+        .import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Merge, None)
+        .expect("merge v2");
+    assert_eq!(first.applied.flashcards, 1);
+    let second = dst
+        .import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Merge, None)
+        .expect("merge v2 idempotent");
+    assert_eq!(second.applied.flashcards, 0);
+    assert_eq!(second.skipped.flashcards, 1);
+
+    let imported = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].id, card.id);
+    assert_eq!(imported[0].learning_step, Some(1));
+
+    // Legacy v1 JSON without `flashcards` key must still deserialize and import cleanly.
+    let v1_json = serde_json::json!({
+        "schemaVersion": 1,
+        "appVersion": "0.11.0",
+        "exportedAtUnixSecs": 1_700_000_000,
+        "providers": [],
+        "customActions": [],
+        "preferences": { "ankiconnect_deck": "V1Deck" },
+        "history": [],
+        "wordLookups": [],
+        "wordLookupContexts": [],
+        "fsrsState": [],
+        "reviewLogs": []
+    });
+    let v1_path = dir.join("legacy-v1.json");
+    fs::write(&v1_path, serde_json::to_vec(&v1_json).unwrap()).unwrap();
+    let v1_dst = Storage::open_in_memory().expect("open v1 dst");
+    let v1_res = v1_dst
+        .import_json_snapshot_from_path(&v1_path, SnapshotImportMode::Merge, None)
+        .expect("import v1 snapshot");
+    assert_eq!(v1_res.applied.flashcards, 0);
+    assert_eq!(
+        v1_dst.get_preference("ankiconnect_deck").unwrap().as_deref(),
+        Some("V1Deck")
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_v2_merge_preserves_local_learning_step_on_content_only_edit() {
+    let dir = temp_test_dir("flashcards-learning-step-merge");
+    let dst = Storage::open_in_memory().expect("open dst");
+    let card = dst
+        .create_flashcard(&crate::storage::CreateFlashcardInput {
+            word: "sanction".into(),
+            lemma: "sanction".into(),
+            pos: "v.".into(),
+            phonetic: "/ˈsæŋkʃən/".into(),
+            source_sentence: "The board refused to sanction the overrun.".into(),
+            sense_meaning: "批准".into(),
+            dict_gloss: "approve".into(),
+            source_app: "Safari".into(),
+        })
+        .expect("create flashcard");
+    let review = dst
+        .submit_flashcard_review(&card.id, FsrsRating::Good, 2_000)
+        .expect("review enters learning step 1");
+    assert_eq!(review.next_learning_step, Some(1));
+
+    // Incoming content edit is newer (updated_at = 5_000) with learning_step = None,
+    // while its fsrs_state is older (updated_at = 1_500, reps = 0) -> must keep local learning_step = Some(1).
+    let mut edited_card = card.clone();
+    edited_card.sense_meaning = "正式批准".into();
+    edited_card.learning_step = None;
+    edited_card.updated_at = 5_000;
+
+    let mut older_fsrs = review.next_state.clone();
+    older_fsrs.updated_at = 1_500;
+    older_fsrs.reps = 0;
+
+    let content_only_snap = PortableSnapshot {
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
+        app_version: "0.12.1".into(),
+        exported_at_unix_secs: 1_700_000_000,
+        providers: vec![],
+        custom_actions: vec![],
+        preferences: Default::default(),
+        history: vec![],
+        word_lookups: vec![],
+        word_lookup_contexts: vec![],
+        fsrs_state: vec![older_fsrs],
+        review_logs: vec![],
+        flashcards: vec![edited_card.clone()],
+    };
+    let snap_path = dir.join("content-edit.json");
+    fs::write(&snap_path, serde_json::to_vec(&content_only_snap).unwrap()).unwrap();
+    dst.import_json_snapshot_from_path(&snap_path, SnapshotImportMode::Merge, None)
+        .expect("merge content edit");
+
+    let after_content = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(after_content[0].sense_meaning, "正式批准");
+    assert_eq!(after_content[0].updated_at, 5_000);
+    assert_eq!(
+        after_content[0].learning_step,
+        Some(1),
+        "older incoming fsrs_state must not overwrite local learning_step"
+    );
+
+    // Same fsrs_state timestamp/reps with another content edit also preserves local learning_step.
+    edited_card.sense_meaning = "正式核准".into();
+    edited_card.updated_at = 6_000;
+    let equal_fsrs_snap = PortableSnapshot {
+        fsrs_state: vec![review.next_state.clone()],
+        flashcards: vec![edited_card.clone()],
+        ..content_only_snap.clone()
+    };
+    fs::write(&snap_path, serde_json::to_vec(&equal_fsrs_snap).unwrap()).unwrap();
+    dst.import_json_snapshot_from_path(&snap_path, SnapshotImportMode::Merge, None)
+        .expect("merge equal fsrs edit");
+    let after_equal = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(after_equal[0].sense_meaning, "正式核准");
+    assert_eq!(after_equal[0].learning_step, Some(1));
+
+    // Newer incoming fsrs_state (updated_at = 7_000, reps = 2) MUST update learning_step.
+    edited_card.learning_step = None;
+    edited_card.updated_at = 7_000;
+    let mut newer_fsrs = review.next_state;
+    newer_fsrs.updated_at = 7_000;
+    newer_fsrs.reps = 2;
+    let newer_review_snap = PortableSnapshot {
+        fsrs_state: vec![newer_fsrs],
+        flashcards: vec![edited_card],
+        ..content_only_snap
+    };
+    fs::write(&snap_path, serde_json::to_vec(&newer_review_snap).unwrap()).unwrap();
+    dst.import_json_snapshot_from_path(&snap_path, SnapshotImportMode::Merge, None)
+        .expect("merge newer review");
+    let after_review = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(after_review[0].learning_step, None);
 
     let _ = fs::remove_dir_all(&dir);
 }

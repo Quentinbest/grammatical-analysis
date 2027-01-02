@@ -300,7 +300,8 @@ pub fn run() {
                     hide_word_popover(window.app_handle());
                 } else if (label == "main"
                     || label == SELECTION_PILL_WINDOW_LABEL
-                    || label == "settings")
+                    || label == "settings"
+                    || label == commands::FLASHCARD_REVIEW_WINDOW_LABEL)
                     && !assistant_for_window.is_exiting()
                 {
                     api.prevent_close();
@@ -487,6 +488,22 @@ pub fn run() {
             commands::open_settings_window,
             commands::close_settings_window,
             commands::focus_main_window,
+            commands::create_flashcard,
+            commands::quick_create_flashcard,
+            commands::bulk_create_flashcards,
+            commands::update_flashcard_content,
+            commands::set_flashcard_status,
+            commands::delete_flashcard,
+            commands::list_flashcards_for_word,
+            commands::list_all_flashcards,
+            commands::get_flashcard_queue_summary,
+            commands::list_due_flashcard_queue,
+            commands::submit_flashcard_review,
+            commands::undo_flashcard_review,
+            commands::get_flashcard_settings,
+            commands::set_flashcard_settings,
+            commands::open_flashcard_review_window,
+            commands::close_flashcard_review_window,
             commands::export_diagnostics_bundle,
             commands::backup_database,
             commands::restore_database,

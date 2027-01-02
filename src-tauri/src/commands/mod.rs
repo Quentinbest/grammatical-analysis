@@ -2,6 +2,8 @@ mod analysis;
 mod analysis_alt;
 mod deep_link;
 mod dict;
+mod flashcard_import;
+mod flashcards;
 mod review;
 mod state;
 mod storage;
@@ -14,6 +16,12 @@ pub use analysis::*;
 pub use analysis_alt::*;
 pub use deep_link::*;
 pub use dict::*;
+pub use flashcard_import::{
+    build_batch_example_sentences_prompt, build_example_sentence_prompt,
+    fallback_example_sentence, BulkCreateFlashcardsResult, QuickCreateFlashcardInput,
+    QuickCreateFlashcardResult,
+};
+pub use flashcards::*;
 pub use review::*;
 pub use state::AppState;
 pub use storage::*;
