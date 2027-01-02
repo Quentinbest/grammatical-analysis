@@ -1,6 +1,7 @@
 pub mod alternatives;
 pub mod backup;
 pub mod dicts;
+pub mod flashcards;
 pub mod fsrs;
 pub mod history;
 pub mod providers;
@@ -9,6 +10,8 @@ pub mod snapshot;
 pub mod vocab;
 pub mod vocab_contexts;
 
+#[cfg(test)]
+mod flashcards_tests;
 #[cfg(test)]
 mod snapshot_tests;
 
@@ -23,10 +26,19 @@ pub use alternatives::{
     compute_analysis_hash, CachedAlternativeParse, MAX_ANALYSIS_ALTERNATIVES,
 };
 pub use dicts::ImportedDictRecord;
+pub use flashcards::{
+    clamp_daily_new_limit, CreateFlashcardInput, FlashcardEntry, FlashcardQueueSummary,
+    FlashcardRatingMode, FlashcardReviewItem, FlashcardSenseSummary, FlashcardSettings,
+    FlashcardStatus, ReviewReceipt, SubmitFlashcardReviewResult,
+    DEFAULT_FLASHCARD_DAILY_NEW_LIMIT, MAX_FLASHCARD_DAILY_NEW_LIMIT,
+    MIN_FLASHCARD_DAILY_NEW_LIMIT, PREF_FLASHCARD_DAILY_NEW_LIMIT,
+    PREF_FLASHCARD_LEARNING_STEPS_ENABLED, PREF_FLASHCARD_RATING_MODE,
+};
 pub use fsrs::{
-    clamp_desired_retention, word_card_id, FsrsCardState, FsrsRating, ScheduleOutcome,
-    DEFAULT_DESIRED_RETENTION, MAX_DESIRED_RETENTION, MIN_DESIRED_RETENTION, MS_PER_DAY,
-    WORD_CARD_PREFIX,
+    clamp_desired_retention, preview_flashcard_intervals, schedule_flashcard_review,
+    sense_card_id, word_card_id, FlashcardScheduleOutcome, FsrsCardState, FsrsRating,
+    IntervalPreview, ScheduleOutcome, DEFAULT_DESIRED_RETENTION, MAX_DESIRED_RETENTION,
+    MIN_DESIRED_RETENTION, MS_PER_DAY, MS_PER_MINUTE, SENSE_CARD_PREFIX, WORD_CARD_PREFIX,
 };
 pub use history::{HistoryEntry, HistoryEntryInput};
 pub use providers::{default_actions, default_providers};
@@ -54,6 +66,8 @@ pub const FSRS_REVIEW_LOGS_MIGRATION_SQL: &str =
     include_str!("../../migrations/005_fsrs_review_logs.sql");
 pub const ANALYSIS_ALTERNATIVES_MIGRATION_SQL: &str =
     include_str!("../../migrations/006_analysis_alternatives.sql");
+pub const SENSE_FLASHCARDS_MIGRATION_SQL: &str =
+    include_str!("../../migrations/007_sense_flashcards.sql");
 pub const DEFAULT_PROVIDERS_JSON: &str = include_str!("../../../src/domain/default-providers.json");
 
 pub const PREF_WORD_LOOKUP_PROVIDER_ID: &str = "word_lookup_provider_id";
@@ -178,6 +192,7 @@ impl Storage {
         conn.execute_batch(VOCAB_REVIEW_MIGRATION_SQL)?;
         conn.execute_batch(FSRS_REVIEW_LOGS_MIGRATION_SQL)?;
         conn.execute_batch(ANALYSIS_ALTERNATIVES_MIGRATION_SQL)?;
+        conn.execute_batch(SENSE_FLASHCARDS_MIGRATION_SQL)?;
         Self::init_api_key_refs_schema(&conn)?;
         Self::backfill_v030_contexts_once(&conn)?;
         Ok(())

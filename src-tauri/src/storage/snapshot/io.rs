@@ -9,6 +9,7 @@ use crate::storage::{
     WordLookupContextEntry, WordLookupEntry, CARD_ID_COUNTER,
 };
 
+use super::flashcards_io::{apply_flashcards_tx, read_flashcards_from_conn};
 use super::{
     is_non_portable_preference_key, PortableSnapshot, SnapshotCounts, SnapshotImportMode,
     SNAPSHOT_SCHEMA_VERSION,
@@ -290,6 +291,8 @@ pub(super) fn read_snapshot_from_conn(
         }
     }
 
+    let flashcards = read_flashcards_from_conn(conn)?;
+
     Ok(PortableSnapshot {
         schema_version: SNAPSHOT_SCHEMA_VERSION,
         app_version: app_version.to_string(),
@@ -302,6 +305,7 @@ pub(super) fn read_snapshot_from_conn(
         word_lookup_contexts,
         fsrs_state,
         review_logs,
+        flashcards,
     })
 }
 
@@ -316,7 +320,8 @@ pub(super) fn apply_snapshot_tx(
 
     if matches!(mode, SnapshotImportMode::Replace) {
         conn.execute_batch(
-            "DELETE FROM word_lookup_contexts;
+            "DELETE FROM flashcards;
+             DELETE FROM word_lookup_contexts;
              DELETE FROM word_lookups;
              DELETE FROM review_logs;
              DELETE FROM fsrs_state;
@@ -675,6 +680,10 @@ pub(super) fn apply_snapshot_tx(
         )?;
         applied.review_logs += 1;
     }
+
+    let (fc_applied, fc_skipped) = apply_flashcards_tx(conn, &snapshot.flashcards)?;
+    applied.flashcards = fc_applied;
+    skipped.flashcards = fc_skipped;
 
     Ok((applied, skipped))
 }

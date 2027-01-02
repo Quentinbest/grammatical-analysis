@@ -1,3 +1,4 @@
+mod flashcards_io;
 mod io;
 
 use std::collections::BTreeMap;
@@ -13,13 +14,13 @@ use crate::llm::validate_provider_base_url;
 
 use super::backup;
 use super::{
-    unix_timestamp_millis, unix_timestamp_secs, FsrsCardState, HistoryEntry, ReviewLogEntry,
-    Storage, StorageError, WordLookupContextEntry, WordLookupEntry,
+    unix_timestamp_millis, unix_timestamp_secs, FlashcardEntry, FsrsCardState, HistoryEntry,
+    ReviewLogEntry, Storage, StorageError, WordLookupContextEntry, WordLookupEntry,
 };
 
 static SNAPSHOT_EXPORT_SEQ: AtomicU64 = AtomicU64::new(1);
 
-pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
 pub const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 pub const PREF_SNAPSHOT_DIR: &str = "snapshot_dir";
 
@@ -44,6 +45,8 @@ pub struct PortableSnapshot {
     pub word_lookup_contexts: Vec<WordLookupContextEntry>,
     pub fsrs_state: Vec<FsrsCardState>,
     pub review_logs: Vec<ReviewLogEntry>,
+    #[serde(default)]
+    pub flashcards: Vec<FlashcardEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,8 @@ pub struct SnapshotCounts {
     pub word_lookup_contexts: usize,
     pub fsrs_state: usize,
     pub review_logs: usize,
+    #[serde(default)]
+    pub flashcards: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +239,29 @@ pub fn validate_snapshot(snapshot: &PortableSnapshot) -> Result<(), StorageError
             ));
         }
     }
+    for card in &snapshot.flashcards {
+        if card.id.trim().is_empty()
+            || card.word.trim().is_empty()
+            || card.word_lower.trim().is_empty()
+            || card.source_sentence.trim().is_empty()
+            || card.context_hash.trim().is_empty()
+            || card.sense_meaning.trim().is_empty()
+        {
+            return Err(StorageError::Validation(
+                "snapshot flashcard has empty required fields".into(),
+            ));
+        }
+        if card.word_lower != card.word_lower.trim().to_ascii_lowercase() {
+            return Err(StorageError::Validation(
+                "snapshot flashcard wordLower must be trimmed lowercase".into(),
+            ));
+        }
+        if card.learning_step.is_some_and(|step| step > 1) {
+            return Err(StorageError::Validation(
+                "snapshot flashcard learningStep must be 0, 1, or null".into(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -287,6 +315,7 @@ fn snapshot_counts(snapshot: &PortableSnapshot) -> SnapshotCounts {
         word_lookup_contexts: snapshot.word_lookup_contexts.len(),
         fsrs_state: snapshot.fsrs_state.len(),
         review_logs: snapshot.review_logs.len(),
+        flashcards: snapshot.flashcards.len(),
     }
 }
 

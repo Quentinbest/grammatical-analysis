@@ -164,6 +164,7 @@ fn validate_snapshot_rejects_future_schema_and_unsafe_provider_urls() {
         word_lookup_contexts: vec![],
         fsrs_state: vec![],
         review_logs: vec![],
+        flashcards: vec![],
     };
     assert!(validate_snapshot(&bad_version).is_err());
 
@@ -229,6 +230,7 @@ fn merge_handles_id_collisions_and_preserves_non_empty_local_metadata() {
         word_lookup_contexts: vec![],
         fsrs_state: vec![],
         review_logs: vec![],
+        flashcards: vec![],
     };
     let snap_path = dir.join("collision.json");
     fs::write(&snap_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
@@ -289,6 +291,7 @@ fn validate_snapshot_rejects_unnormalized_word_lower_u64_overflow_empty_pref_and
         word_lookup_contexts: vec![],
         fsrs_state: vec![],
         review_logs: vec![],
+        flashcards: vec![],
     };
     snap.preferences.insert("   ".into(), "bad".into());
     assert!(validate_snapshot(&snap).is_err());
@@ -341,6 +344,75 @@ fn replace_preserves_distinct_review_logs_with_same_timestamp_and_rating() {
         .unwrap();
     assert_eq!(res.applied.review_logs, 2);
     assert_eq!(res.skipped.review_logs, 0);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn snapshot_v2_round_trips_flashcards_and_accepts_v1_payloads() {
+    let dir = temp_test_dir("flashcards-v2");
+    let src = Storage::open_in_memory().expect("open src");
+    let card = src
+        .create_flashcard(&crate::storage::CreateFlashcardInput {
+            word: "sanction".into(),
+            lemma: "sanction".into(),
+            pos: "v.".into(),
+            phonetic: "/ˈsæŋkʃən/".into(),
+            source_sentence: "The board refused to sanction the overrun.".into(),
+            sense_meaning: "批准；认可".into(),
+            dict_gloss: "approve".into(),
+            source_app: "Safari".into(),
+        })
+        .expect("create flashcard");
+    src.submit_flashcard_review(&card.id, FsrsRating::Good, 1_700_000_000_000)
+        .expect("review flashcard");
+
+    let (exported_path, counts) = src.export_json_snapshot_to_dir(&dir, "0.12.1").unwrap();
+    assert_eq!(counts.flashcards, 1);
+    assert_eq!(counts.fsrs_state, 1);
+    assert_eq!(counts.review_logs, 1);
+
+    let dst = Storage::open_in_memory().expect("open dst");
+    let first = dst
+        .import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Merge, None)
+        .expect("merge v2");
+    assert_eq!(first.applied.flashcards, 1);
+    let second = dst
+        .import_json_snapshot_from_path(&exported_path, SnapshotImportMode::Merge, None)
+        .expect("merge v2 idempotent");
+    assert_eq!(second.applied.flashcards, 0);
+    assert_eq!(second.skipped.flashcards, 1);
+
+    let imported = dst.list_flashcards_for_word("sanction").unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].id, card.id);
+    assert_eq!(imported[0].learning_step, Some(1));
+
+    // Legacy v1 JSON without `flashcards` key must still deserialize and import cleanly.
+    let v1_json = serde_json::json!({
+        "schemaVersion": 1,
+        "appVersion": "0.11.0",
+        "exportedAtUnixSecs": 1_700_000_000,
+        "providers": [],
+        "customActions": [],
+        "preferences": { "ankiconnect_deck": "V1Deck" },
+        "history": [],
+        "wordLookups": [],
+        "wordLookupContexts": [],
+        "fsrsState": [],
+        "reviewLogs": []
+    });
+    let v1_path = dir.join("legacy-v1.json");
+    fs::write(&v1_path, serde_json::to_vec(&v1_json).unwrap()).unwrap();
+    let v1_dst = Storage::open_in_memory().expect("open v1 dst");
+    let v1_res = v1_dst
+        .import_json_snapshot_from_path(&v1_path, SnapshotImportMode::Merge, None)
+        .expect("import v1 snapshot");
+    assert_eq!(v1_res.applied.flashcards, 0);
+    assert_eq!(
+        v1_dst.get_preference("ankiconnect_deck").unwrap().as_deref(),
+        Some("V1Deck")
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
